@@ -476,6 +476,9 @@ export const PRELOAD_API_DOMAINS = {
     'onMobileDevicesChanged',
     'onMobilePairingState',
     'onUpdateProgress',
+    'onPushHeartbeat',
+    'pushHeartbeatConfirm',
+    'pushHeartbeatStatus',
   ],
 } as const;
 

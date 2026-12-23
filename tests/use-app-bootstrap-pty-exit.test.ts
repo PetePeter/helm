@@ -89,6 +89,7 @@ vi.mock('../renderer/session-groups.js', () => ({
 vi.mock('../renderer/plans/plan-screen.js', () => ({
   setPlanScreenFitCallback: vi.fn(),
   setPlanScreenCloseCallback: vi.fn(),
+  refreshCanvasIfVisible: vi.fn().mockResolvedValue(undefined),
   setPlanScreenOpenCallback: vi.fn(),
 }));
 
@@ -232,5 +233,122 @@ describe('useAppBootstrap PTY exit cleanup', () => {
     expect(state.sessions.map((session) => session.id)).not.toContain('sess-1');
 
     mod.teardown();
+  });
+
+  describe('late pushes', () => {
+    const at = (gridIds: string[]) => ({ grids: [{ id: 9, name: 'Grid', sessionIds: gridIds, inMain: [] }] });
+    const row = (id: string, extra = {}) => ({ id, name: id, cliType: 'claude-code', processId: 1, workingDir: '/repo', ...extra });
+    let push: Record<string, (...args: any[]) => void>;
+    let api: any;
+    let status: { late: boolean; period: number };
+    let mod: typeof import('../renderer/composables/useAppBootstrap.js');
+
+    beforeEach(async () => {
+      push = {};
+      status = { late: false, period: 0 };
+      api = (globalThis as unknown as { window: any }).window.gamepadCli;
+      for (const name of ['onPushHeartbeat', 'onGridChanged', 'onSessionUpdated', 'onPtyActivityChange']) {
+        api[name] = vi.fn((cb: (...args: any[]) => void) => { push[name] = cb; return () => { delete push[name]; }; });
+      }
+      api.pushHeartbeatConfirm = vi.fn().mockResolvedValue(undefined);
+      api.pushHeartbeatStatus = vi.fn(async () => status);
+      api.gridGetSnapshot = vi.fn().mockResolvedValue({ grids: [] });
+      state.gridNumbers.clear();
+      mod = await import('../renderer/composables/useAppBootstrap.js');
+      await mod.bootstrap({ terminalContainer: document.createElement('div'), handleButton: vi.fn(), handleRelease: vi.fn() });
+    });
+    afterEach(() => { mod.teardown(); vi.restoreAllMocks(); });
+
+    it('follows main by call while pushes are late, and stops on teardown', async () => {
+      push.onPushHeartbeat(12345);
+      expect(api.pushHeartbeatConfirm).toHaveBeenCalledWith(12345);
+
+      // Main changed, and no push says so.
+      persistedSessions = [row('sess-2', { activityLevel: 'active' })];
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(state.sessions.map(session => session.id)).toEqual(['sess-1']);
+
+      status = { late: true, period: 1 };
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(state.sessions.map(session => session.id)).toEqual(['sess-2']);
+      expect(state.sessionActivityLevels.get('sess-2')).toBe('active');
+
+      mod.teardown();
+      const calls = api.pushHeartbeatStatus.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(api.pushHeartbeatStatus.mock.calls.length).toBe(calls);
+      expect(push.onPushHeartbeat).toBeUndefined();
+    });
+
+    it('does not let an old push undo what was fetched, and trusts pushes again after recovery', async () => {
+      persistedSessions = [row('sess-1', { activityLevel: 'active' })];
+      status = { late: true, period: 1 };
+      await vi.advanceTimersByTimeAsync(60_000);
+      mockTerminalManager.detachTerminal.mockClear();
+
+      push.onGridChanged(at(['sess-1']));
+      push.onSessionUpdated(row('sess-1', { name: 'old name', activityLevel: 'idle' }));
+      push.onPtyActivityChange({ sessionId: 'sess-1', level: 'idle' });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(state.gridNumbers.has('sess-1')).toBe(false);
+      expect(mockTerminalManager.detachTerminal).not.toHaveBeenCalled();
+      expect(state.sessions[0].name).toBe('Sess 1');
+      expect(state.sessionActivityLevels.get('sess-1')).toBe('active');
+
+      // The push is still a sign to look again.
+      api.gridGetSnapshot.mockResolvedValue(at(['sess-1']));
+      push.onGridChanged({ grids: [] });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(state.gridNumbers.get('sess-1')).toBe(9);
+
+      status = { late: false, period: 1 };
+      await vi.advanceTimersByTimeAsync(120_000);
+      push.onPtyActivityChange({ sessionId: 'sess-1', level: 'inactive' });
+      push.onGridChanged({ grids: [] });
+      expect(state.sessionActivityLevels.get('sess-1')).toBe('inactive');
+      expect(state.gridNumbers.has('sess-1')).toBe(false);
+    });
+
+    it('keeps newer activity that arrives during the last fetch', async () => {
+      persistedSessions = [row('sess-1', { activityLevel: 'active' })];
+      let release: () => void = () => {};
+      api.configGetWorkingDirs.mockImplementation(() => new Promise(resolve => { release = () => resolve([]); }));
+      status = { late: false, period: 1 };
+      await vi.advanceTimersByTimeAsync(30_000);
+      push.onPtyActivityChange({ sessionId: 'sess-1', level: 'inactive' });
+      release();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(state.sessionActivityLevels.get('sess-1')).toBe('inactive');
+    });
+
+    it('leaves the sidebar focus on the row the user moved to', async () => {
+      const { buildFlatNavList } = await import('../renderer/session-groups.js');
+      const { sessionsState } = await import('../renderer/screens/sessions-state.js');
+      const order = (...ids: string[]) => ids.map(id => ({ type: 'session-card', id }));
+      vi.mocked(buildFlatNavList).mockReturnValue(order('sess-1', 'sess-2') as never);
+      persistedSessions = [row('sess-1'), row('sess-2')];
+      state.activeSessionId = 'sess-1';
+      await mod.refreshSessions();
+      expect(sessionsState.sessionsFocusIndex).toBe(0);
+      sessionsState.sessionsFocusIndex = 1;
+
+      vi.mocked(buildFlatNavList).mockReturnValue(order('sess-1', 'sess-3', 'sess-2') as never);
+      persistedSessions = [row('sess-1'), row('sess-3'), row('sess-2')];
+      status = { late: true, period: 1 };
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(sessionsState.navList).toHaveLength(3);
+      expect(sessionsState.navList[sessionsState.sessionsFocusIndex].id).toBe('sess-2');
+      vi.mocked(buildFlatNavList).mockReturnValue([]);
+    });
+
+    it('still fetches the grids when the session list keeps failing', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      api.configGetSessionGroupPrefs = vi.fn(() => new Promise(() => {}));
+      api.gridGetSnapshot.mockResolvedValue(at(['sess-1']));
+      status = { late: true, period: 1 };
+      await vi.advanceTimersByTimeAsync(3 * 60_000);
+      expect(state.gridNumbers.get('sess-1')).toBe(9);
+    });
   });
 });

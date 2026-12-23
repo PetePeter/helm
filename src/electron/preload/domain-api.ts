@@ -6,6 +6,7 @@ import type { SessionMission, SessionUpdatedEvent } from '../../types/session.js
 import type { PlanItem } from '../../types/plan.js';
 import type { ArchiveRow } from '../../session/archive-list.js';
 import type { GridSnapshot, GridWindowInfo } from '../../types/grid.js';
+import type { PushStatus } from '../../types/push-heartbeat.js';
 import type { ScheduledTaskHistoryEntry } from '../../types/scheduled-task.js';
 import type { CreateFactoryParams, UpdateFactoryParams } from '../../session/factory-manager.js';
 import type { CloseReadiness } from '../../session/factory-close.js';
@@ -545,6 +546,20 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
     ipcRenderer.on('pty:activity-change', listener);
     return () => ipcRenderer.removeListener('pty:activity-change', listener);
   },
+
+  /** Main's test push: confirm each beat with the value it carries (docs/push-heartbeat.md) */
+  onPushHeartbeat: (callback: (sentAt: number) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, sentAt: number) => { callback(sentAt); };
+    ipcRenderer.on('push-heartbeat:beat', listener);
+    return () => ipcRenderer.removeListener('push-heartbeat:beat', listener);
+  },
+
+  pushHeartbeatConfirm: (sentAt: number): Promise<void> =>
+    ipcRenderer.invoke('push-heartbeat:confirm', sentAt),
+
+  /** Whether main's pushes to this window are late or lost. The first call tells main the window listens. */
+  pushHeartbeatStatus: (): Promise<PushStatus> =>
+    ipcRenderer.invoke('push-heartbeat:status'),
 
   // ========================================================================
   // Compaction Handover

@@ -17,6 +17,7 @@ import { gatePadForMain, setPadFocusedGridId } from '../grid/pad-focus.js';
 import { startTimerRefresh, stopTimerRefresh } from './useTimerRefresh.js';
 import { useFlashAttention } from './useFlashAttention.js';
 import { checkForAppUpdate } from './useUpdateCheck.js';
+import { watchPushes, withinLimit, type PushWatch } from './usePushWatch.js';
 import { TerminalManager } from '../terminal/terminal-manager.js';
 import { formatElapsed } from '../../src/utils/time-parser.js';
 import { setTerminalManager, getTerminalManager } from '../runtime/terminal-provider.js';
@@ -169,7 +170,7 @@ function scheduleListFollowUp(): void {
     listFollowUpTimer = null;
     listFollowUpDelay = Math.min(listFollowUpDelay * 2, LIST_FOLLOW_UP_MAX_MS);
     try {
-      await refreshSessions();
+      await refreshSessions({ keepFocus: true });
     } catch (e) { console.error('[Bootstrap] Follow-up session refresh failed:', e); }
     if (getTerminalManager()?.isListCurrent()) listFollowUpDelay = LIST_FOLLOW_UP_MS;
   }, listFollowUpDelay);
@@ -181,7 +182,8 @@ function cancelListFollowUp(): void {
   listFollowUpDelay = LIST_FOLLOW_UP_MS;
 }
 
-export async function refreshSessions(): Promise<void> {
+/** `keepFocus`: a background refresh, which must not move the sidebar focus back to the active session. */
+export async function refreshSessions({ keepFocus = false }: { keepFocus?: boolean } = {}): Promise<void> {
   // The factory tree claims its members' rows, so it must be as fresh as the list.
   useFactories().refreshIfFollowing();
 
@@ -244,9 +246,14 @@ export async function refreshSessions(): Promise<void> {
     }
   }
 
+  const focused = keepFocus ? sessionsState.navList[sessionsState.sessionsFocusIndex] : undefined;
   state.sessions = sortSessions(
     nextSessions, sortField, sortDirection, getSessionState, getSessionCwd, getSessionActivity,
   );
+  if (focused) {
+    const index = sessionsState.navList.findIndex(item => item.type === focused.type && item.id === focused.id);
+    if (index >= 0) sessionsState.sessionsFocusIndex = index;
+  }
 
   // groups/navList derive from state.sessions — see stores/sessions-screen.ts.
 
@@ -259,7 +266,7 @@ export async function refreshSessions(): Promise<void> {
   } catch (e) { console.error('[Bootstrap] Failed to load directories:', e); }
 
   // Clamp focus indices
-  const activeIdx = state.activeSessionId
+  const activeIdx = state.activeSessionId && !keepFocus
     ? findNavIndexBySessionId(sessionsState.navList, state.activeSessionId) : -1;
   sessionsState.sessionsFocusIndex = activeIdx >= 0
     ? activeIdx
@@ -593,12 +600,65 @@ export function applyGridSnapshot(snapshot: GridSnapshot): void {
   }
 }
 
+let pushWatch: PushWatch | null = null;
+
+/** Read by call what pushes normally keep current, for when pushes are late or lost. */
+const PUSHED_STATE_SOURCES = {
+  sessions: refetchSessions,
+  grids: readGrids,
+  factories: async () => {
+    const factories = useFactories();
+    if (factories.loaded) await factories.refresh();
+  },
+  plans: () => refreshCanvasIfVisible(),
+};
+
+async function refetchSessions(): Promise<void> {
+  const watch = pushWatch;
+  const before = new Map(state.sessionActivityLevels);
+  await refreshSessions({ keepFocus: true });
+  if (watch !== pushWatch) return;
+  for (const { id, activityLevel } of state.sessions) {
+    // A level that changed meanwhile came from a push, which is newer than this list.
+    const untouched = getSessionActivity(id) === (before.get(id) ?? 'idle');
+    if (activityLevel && untouched) state.sessionActivityLevels.set(id, activityLevel);
+  }
+}
+
+let gridRead: Promise<void> | null = null;
+let gridPushes = 0;
+
+/** Apply main's current grid placement; a push during the call asks for another read, or is newer itself. */
+function readGrids(): Promise<void> {
+  gridRead ??= (async () => {
+    const watch = pushWatch;
+    let seen: number;
+    do {
+      seen = gridPushes;
+      const snapshot = await withinLimit(Promise.resolve(gridClient.gridGetSnapshot?.()));
+      if (watch !== pushWatch) return;
+      if (snapshot && (seen === gridPushes || watch?.distrustsPushes())) applyGridSnapshot(snapshot);
+    } while (seen !== gridPushes && watch?.distrustsPushes());
+  })().finally(() => { gridRead = null; });
+  return gridRead;
+}
+
+function onGridPush(snapshot: GridSnapshot): void {
+  gridPushes++;
+  if (!pushWatch?.distrustsPushes()) {
+    applyGridSnapshot(snapshot);
+    return;
+  }
+  readGrids().catch((error: unknown) => console.warn('[Bootstrap] Failed to read the grids:', error));
+}
+
 // ============================================================================
 // IPC Listeners
 // ============================================================================
 
 function setupIpcListeners(): void {
   eventsClient.onPtyActivityChange((event) => {
+    if (pushWatch?.distrustsPushes()) return;
     if (event.lastOutputAt !== undefined && event.lastOutputAt > 0) {
       state.lastOutputTimes.set(event.sessionId, event.lastOutputAt);
     }
@@ -608,7 +668,7 @@ function setupIpcListeners(): void {
     }
   });
 
-  gridClient.onGridChanged?.(applyGridSnapshot);
+  gridClient.onGridChanged?.(onGridPush);
   void gridClient.gridGetSnapshot?.().then(applyGridSnapshot).catch(() => undefined);
 
   // The pad reaches every visible window; while a grid window has OS focus it is the grid's, not ours.
@@ -660,6 +720,8 @@ function setupIpcListeners(): void {
   );
 
   eventsClient.onSessionUpdated?.((session) => {
+    // Possibly older than the fetched row; the next fetch brings the current one.
+    if (pushWatch?.distrustsPushes()) return;
     sessionRowBatcher.push(session.id, session);
     const displayState = session.state;
     if (displayState) {
@@ -824,6 +886,9 @@ export async function bootstrap(opts: BootstrapOptions): Promise<void> {
   // IPC push listeners
   setupIpcListeners();
 
+  pushWatch?.stop();
+  pushWatch = watchPushes(PUSHED_STATE_SOURCES);
+
   // Gamepad
   setupGamepad(gatePadForMain(handleButton), handleRelease);
 
@@ -890,6 +955,8 @@ export function teardown(): void {
   stopNavListWatch?.();
   stopNavListWatch = null;
   stopTimerRefresh();
+  pushWatch?.stop();
+  pushWatch = null;
   cancelListFollowUp();
   const tm = getTerminalManager();
   tm?.dispose();

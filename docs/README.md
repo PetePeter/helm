@@ -30,6 +30,7 @@
 | [uat-review-mode.md](uat-review-mode.md) | Walkthroughs for live UAT, saved evidence and designs, Android controls, annotated issues and the fixed-step recap |
 | [keyboard-routing.md](keyboard-routing.md) | Keyboard router — one listener, declared precedence, per-screen handlers, focused-vs-visible ownership |
 | [terminal-architecture.md](terminal-architecture.md) | PTY stack, input/output routing, activity dots, key modules |
+| [push-heartbeat.md](push-heartbeat.md) | Push heartbeat — detects late or lost main-to-window pushes, one log warning, throttled state fetch by call; cause of the fault not found |
 | [api-tools.md](api-tools.md) | API tools — Helm-hosted agent loop over an OpenAI-compatible endpoint, ticked tools, cache-first prompt, auto chat reply |
 | [comfyui.md](comfyui.md) | ComfyUI sessions — profiles and sizes, the serialized GPU queue, and the reply an LLM gets when it asks for an image or video |
 | [pattern-matcher.md](pattern-matcher.md) | Per-CLI regex rules over PTY output — send-text and wait-until schedules |

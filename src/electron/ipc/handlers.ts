@@ -25,6 +25,7 @@ const SNAPSHOT_SETTLE_MS = 2000;
 import { ChatBroker } from '../../session/chat/chat-broker.js';
 import { createProfileChatBrokerOptions } from '../../session/chat/profile-chat-broker-options.js';
 import { setupHandoverHandlers } from './handover-handlers.js';
+import { setupPushHeartbeatHandlers } from './push-heartbeat-handlers.js';
 import { RuntimeGroupManager } from '../../session/runtime-group-manager.js';
 import { saveRuntimeGroups, loadRuntimeGroups } from '../../session/runtime-group-persistence.js';
 import { artifactIdsToKeep, pruneOrphanArtifacts } from '../../session/artifact-orphan-prune.js';
@@ -750,6 +751,7 @@ export function registerIPCHandlers(
   const activeHandoverDelivery = createActiveServiceProxy(() =>
     profileComposition.handoverDeliveries.get(userProfileStore.getActiveProfileId()) ?? handoverDelivery);
   const cleanupHandover = setupHandoverHandlers(activeHandoverDelivery, windowManager);
+  const cleanupPushHeartbeat = setupPushHeartbeatHandlers(windowManager);
 
   profileComposition.registerProfileServices({
     stateDetector,
@@ -1404,6 +1406,7 @@ export function registerIPCHandlers(
         sweepSubagents();
         cleanupTimeTracking();
         cleanupHandover();
+        cleanupPushHeartbeat();
         operatorSessionManager.dispose();
         mobileChatBridge.stop();
         chatBroker.unregister(mobileChatBridge.provider);
