@@ -249,9 +249,11 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     liveSessionCount: factoryId => sessionManager.getAllSessions().filter(session => session.factoryId === factoryId).length,
   });
   const startupPromptWatcher = new StartupPromptWatcher({
-    getPrompts: cliType => configLoader.getStartupPrompts(cliType),
+    // `startupPrompts: []` is the user's off switch; a CLI type without rules is still watched.
+    getPrompts: cliType => configLoader.getCliTypeEntry(cliType)?.startupPrompts?.length === 0 ? null : configLoader.getStartupPrompts(cliType),
     updateSession: (sessionId, updates) => sessionManager.updateSession(sessionId, updates),
     readScreen: sessionId => ptyManager.getTerminalViewport(sessionId),
+    hasCliExited: sessionId => ptyManager.hasCliLeftShell(sessionId),
     awaitsReady: (sessionId) => {
       const session = sessionManager.getSession(sessionId);
       return awaitsHookReady(session, session ? configLoader.getCliTypeEntry(session.cliType) : null);

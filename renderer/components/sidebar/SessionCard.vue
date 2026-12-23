@@ -63,6 +63,8 @@ export interface SessionCardSession {
   createdByPeerId?: string;
   remote?: { peerId: string; sessionId: string };
   locked?: boolean;
+  /** The CLI waits on a startup choice: the row reads Waiting whatever its pipeline state. */
+  blockedOn?: 'startup-prompt';
   /** No input reaches it; drives the ❄ toggle's on state and the hatched row. */
   frozen?: boolean;
   /** Epoch ms of the last prompt (timer tooltip, cache fade). */
@@ -324,7 +326,9 @@ const peerTitle = computed(() => {
   if (props.session.remote) return `Remote — running on peer: ${props.session.remote.peerId}`;
   return props.session.createdByPeerId ? `Opened by peer: ${props.session.createdByPeerId}` : undefined;
 });
-const stateLabel = computed(() => STATE_LABELS[props.sessionState] || '💤 Idle');
+/** What the row shows; the dropdown keeps marking the pipeline state itself. */
+const shownState = computed(() => props.session.blockedOn ? 'waiting' : props.sessionState);
+const stateLabel = computed(() => STATE_LABELS[shownState.value] || '💤 Idle');
 /** Frozen / locked / scheduled / keep-warm collapse to one icon; the tooltip lists every one that applies. */
 const statusInfo = computed(() => rowStatusIcons({
   frozen: props.session.frozen,
@@ -382,7 +386,7 @@ const rowTooltip = computed(() => {
 });
 
 /** The non-idle state as a small flag on line 2; the button that changes it lives in the hover actions. */
-const stateFlag = computed(() => props.sessionState && props.sessionState !== 'idle' ? stateLabel.value : '');
+const stateFlag = computed(() => shownState.value && shownState.value !== 'idle' ? stateLabel.value : '');
 const stateIcon = computed(() => stateLabel.value.split(' ')[0] ?? '');
 
 /** The selected row ends line 2 with everything that did not fit on line 1. */

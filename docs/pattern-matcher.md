@@ -100,7 +100,20 @@ factory member answers its own folder-trust prompt. The shipped rules live in
 option's label (`acceptOption`), the cursor glyph of the selected row (`selectedMarker`) and
 the key that steps toward it (`moveKey`), so the answer is verified on the rendered screen
 before any Enter. A CLI type with no `startupPrompts` value
-inherits its stored `provider`'s defaults; `startupPrompts: []` disables them.
+inherits its stored `provider`'s defaults; `startupPrompts: []` turns start-up prompt detection
+off, the shape check below included.
+
+**Prompts no rule knows.** CLIs reword their prompts (Codex 0.178 did), so the watcher also looks at
+the screen's shape, for every CLI type: `findOpenPrompt` (`src/session/open-prompt.ts`) takes the last
+row marked `❯`, `›` or `>` and calls it an open prompt when it is one of several options at the live
+bottom of the screen, numbered or above a menu footer (*enter to select*, *esc to cancel*). A composer
+or status line below means none is open. Such a prompt blocks and alerts like a known one, but Helm
+never answers it.
+
+Known gaps: a start-up screen without that shape (free text, "press any key") is not noticed, and text
+is released into it once the CLI reports ready or the 60 seconds are over; so is a prompt that first
+paints after that. A numbered draft in a composer with nothing at all below it reads as a prompt until
+it is sent.
 
 On Windows the PTY is an interactive cmd.exe, so it outlives a CLI that quits during startup
 (*No, exit* on its trust dialog). A delivery that was held is therefore checked when it is
@@ -108,7 +121,8 @@ released: if the CLI had turned bracketed paste (DEC 2004) on and it is still of
 settle, the CLI is gone and cmd.exe owns the PTY. The text is dropped (`CliExitedError`), and
 the creator session is told once, or an alert is raised (UAT U14c). The settle exists because
 Claude Code turns the mode off for a moment while its trust dialog is answered. Known gap: a CLI
-that crashes before it ever turns the mode on is not detected this way.
+that quits before it ever turns the mode on is not detected this way. The start-up rename is left out
+then ([config-system.md](config-system.md)); any other start-up text is still typed into the shell.
 
 ## Matching pipeline
 

@@ -393,16 +393,36 @@ flowchart LR
 
 - **Every session** is protected: while a startup prompt shows, text deliveries wait (payload and
   submit both), and `session_send_text`, or `session_send_input` with an Enter, is refused with
-  "*name* is showing a startup prompt …; it must be answered first". Bare keys still pass.
+  "*name* is showing a startup prompt …; it must be answered first". Bare keys sent with `session_send_input` still pass; a key inside text Helm
+  delivers itself (a first prompt starting with `{Down}`) waits like the text.
 - **The first prompt waits for readiness.** For a CLI with hooks the gate also holds text until its
-  `SessionStart` hook (or the 60-second startup window): a prompt sent a second after spawn lands
+  `SessionStart` hook (or the 60-second startup window; Codex starts have reported just after it, so
+  there the window is what releases the text): a prompt sent a second after spawn lands
   before the dialog paints, and its Enter would answer the dialog. Before each write and each submit
   the gate re-reads the screen, so a hook that arrives while the dialog still shows releases nothing.
   Activity never marks a CLI ready: Helm's own first-prompt keystrokes are activity (UAT U14).
+- **An open choice outlasts the window.** While a prompt shows, known or recognised by its shape
+  ([pattern-matcher.md](pattern-matcher.md)), text stays held however long nobody answers. The start-up
+  rename and its second Enter pass the same gate, on a fresh start and on a resume. Cancelling the
+  start-up (the session closed, a resume fell back to a fresh spawn) also ends a hold: nothing held is
+  written afterwards.
+- **A CLI that quits while its start-up is held ends that start-up.** The PTY then runs the bare shell,
+  so the remaining init items and the context text are dropped, and chat messages queued behind the
+  start-up fail with an error instead of being typed there. The same holds for a CLI that quit at a
+  prompt before anything was waiting: automatic text is refused until a CLI runs there again. One that
+  got past its start-up and quits later is not affected. Refused text includes chat; the desktop
+  terminal and the paired phone's Terminal still reach the shell. Known gap: a CLI that reports
+  `SessionStart` with its prompt still open, then quits and clears the screen before it turns bracketed
+  paste off, is taken for one that got past it. A delivery already waiting is still stopped.
+- **Held texts stay separate messages.** The rename and each init item take the session's delivery lock
+  like any other text, so texts released together are each submitted before the next is typed.
+- **It is visible**: the session row reads *Waiting*, and `session_get` / `session_list` carry
+  `blockedOn: startup-prompt`. The mark is never saved, so a restart starts without it.
 - **Folder trust** applies to ordinary sessions when the dialog shows the session's working
   directory. Factory members must be in the factory repository or a Helm worktree. Helm logs
   factory answers as trust events. The paired phone's Terminal stays interactive while queued
-  messages wait for startup.
+  messages wait for startup. Codex 0.178's dialog names no folder, so an ordinary Codex session's is
+  left to the user.
 - **Trust choices** are Claude *Yes, I trust this folder*, Codex *Trust and continue* and
   Copilot CLI *Yes* for this session.
 - **Never a blind Enter** (UAT U14b). Sent on the dialog's first paint, Claude's arrow was lost
@@ -415,7 +435,8 @@ flowchart LR
 - **A dead dialog is not a prompt** (UAT U14d). After *No, exit* and a relaunch in the same inline
   terminal, the old dialog stays on screen above the exit text and the new CLI. A match counts
   only with at most four non-blank lines below it, so content below clears `blockedOn` and
-  deliveries flow again.
+  deliveries flow again. Nor does a match above the CLI's idle composer count: a resumed conversation
+  can quote "Trust and continue".
 - A prompt still showing 30 seconds after an answer is left to the person: Helm does not press again.
 
 ## Merging and the close gate

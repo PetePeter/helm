@@ -39,7 +39,7 @@ export function bindWalkthroughIssues(
           waiting.add(startup);
           void startup.then(() => {
             if (waiting.delete(startup)) refreshIssues();
-          });
+          }, () => { waiting.delete(startup); }); // Its CLI quit: nobody is there to notify.
         }
         return 'no factory';
       }

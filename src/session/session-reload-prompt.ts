@@ -5,7 +5,9 @@ import { parseSubmitSuffix } from '../mcp/submit-suffix.js';
 import { logger } from '../utils/logger.js';
 import { fillTemplate, sessionTemplateValues } from '../config/template-placeholders.js';
 import { scheduleInitialPrompt } from './initial-prompt.js';
+import { CliExitedError } from './startup-prompt-gate.js';
 import type { DeliveryContext } from './delivery-context.js';
+import { deliveryLock } from './delivery-lock.js';
 import { deliverPromptSequenceToSession } from './sequence-delivery.js';
 import type { SessionManager } from './manager.js';
 import type { PtyManager } from './pty-manager.js';
@@ -31,6 +33,8 @@ export interface SessionReloadPromptParams {
   contextDeliveryContext?: DeliveryContext;
   onPromptComplete?: () => void;
   onPromptCancel?: (cancel: () => void) => void;
+  /** The CLI quit while its start-up was held: neither the context nor onPromptComplete follows. */
+  onPromptAborted?: () => void;
   fallbackCompleteDelayMs?: number;
   markRestored?: (sessionId: string) => void;
 }
@@ -39,6 +43,7 @@ export interface SessionReloadPromptParams {
 // never inherit a previous process's startup wait.
 const pendingStartups = new WeakMap<SessionInfo, Promise<void>>();
 
+/** Resolves once start-up input is through; rejects with CliExitedError when the CLI quit first. */
 export function pendingStartup(session: SessionInfo): Promise<void> | undefined {
   return pendingStartups.get(session);
 }
@@ -46,20 +51,33 @@ export function pendingStartup(session: SessionInfo): Promise<void> | undefined 
 export const pendingRolePrompt = pendingStartup;
 
 export function scheduleSessionReloadPrompt(params: SessionReloadPromptParams): void {
+  // Shared with every held write, so a cancel also stops one already waiting at the gate.
+  let cancelled = false;
+  const isCancelled = () => cancelled;
+  const registerCancel = (cancel: () => void) => params.onPromptCancel?.(() => { cancelled = true; cancel(); });
   const deliverText = (sessionId: string, text: string): Promise<void> => {
     const maybeDeliver = (params.ptyManager as Partial<PtyManager>).deliverText;
     if (typeof maybeDeliver === 'function') {
-      return maybeDeliver.call(params.ptyManager, sessionId, text);
+      return maybeDeliver.call(params.ptyManager, sessionId, text, { isCancelled });
     }
     params.ptyManager.write(sessionId, text, 'system');
     return Promise.resolve();
+  };
+  // Keys too (the rename's second Enter, {Down} in an init sequence): written raw, they would answer a
+  // startup prompt. As a delivery's suffix they go out unframed, behind the same gate as text.
+  const writeKeys = (sessionId: string, data: string): void | Promise<void> => {
+    const maybeDeliver = (params.ptyManager as Partial<PtyManager>).deliverText;
+    if (typeof maybeDeliver === 'function') {
+      return maybeDeliver.call(params.ptyManager, sessionId, '', { submitSuffix: data, isCancelled });
+    }
+    params.ptyManager.write(sessionId, data, 'system');
   };
   const submit = async (sessionId: string): Promise<void> => {
     await new Promise<void>((resolve) => setTimeout(resolve, SUBMIT_DELAY_MS));
     const submitSuffix = parseSubmitSuffix(params.cfg?.submitSuffix);
     const maybeDeliver = (params.ptyManager as Partial<PtyManager>).deliverText;
     if (typeof maybeDeliver === 'function') {
-      return maybeDeliver.call(params.ptyManager, sessionId, '', { submitSuffix });
+      return maybeDeliver.call(params.ptyManager, sessionId, '', { submitSuffix, isCancelled });
     }
     params.ptyManager.write(sessionId, submitSuffix, 'system');
   };
@@ -69,6 +87,41 @@ export function scheduleSessionReloadPrompt(params: SessionReloadPromptParams): 
     const maybeWait = (params.ptyManager as Partial<PtyManager>).waitForQuiet;
     if (typeof maybeWait === 'function') await maybeWait.call(params.ptyManager, sessionId);
   };
+
+  // A CLI that quits before it ever turns paste mode on shows no other sign that only the shell is left,
+  // and a start-up rename is the text that would be typed there on every such resume. Judged right before
+  // the write, since the gate can hold it for a minute; the short wait first is for a CLI still starting.
+  // Its second Enter is judged again: the CLI can quit in between.
+  const deliverRename = async (sessionId: string, data: string, part: 'text' | 'enter'): Promise<boolean> => {
+    const pty = params.ptyManager as Partial<PtyManager>;
+    if (typeof pty.deliverText !== 'function' || typeof pty.isBracketedPasteEnabled !== 'function') {
+      await (part === 'text' ? deliverText(sessionId, data) : writeKeys(sessionId, data));
+      return true;
+    }
+    if (part === 'text') await pty.waitForBracketedPaste?.(sessionId);
+    let skipped = false;
+    try {
+      await pty.deliverText(sessionId, part === 'text' ? data : '', {
+        ...(part === 'enter' ? { submitSuffix: data } : {}),
+        isCancelled,
+        guard: {
+          check: async () => {
+            skipped = !isCancelled() && !params.ptyManager.isBracketedPasteEnabled(sessionId);
+            if (skipped) throw new Error('paste mode is off');
+          },
+          onTextWritten: () => {},
+        },
+      });
+    } catch (error) {
+      if (!skipped) throw error;
+      logger.info(`[InitialPrompt] Rename ${part === 'text' ? '' : 'Enter '}skipped for session ${sessionId}: paste mode is off, so no CLI is known to be running`);
+      return false;
+    }
+    return true;
+  };
+
+  // Two texts held at the gate are released together: without the lock the rename joins another message.
+  const runExclusive = (task: () => Promise<void>) => deliveryLock.run(params.sessionId, task);
 
   const promptConfig = resolveInitialPromptConfig(params.cfg, params.cliSessionName, params.factoryRole);
   if (params.isResume) {
@@ -80,13 +133,18 @@ export function scheduleSessionReloadPrompt(params: SessionReloadPromptParams): 
         initialPromptDelay: promptConfig.initialPromptDelay,
         renameCommand: promptConfig.renameCommand,
       },
-      (sid, data) => params.ptyManager.write(sid, data, 'system'),
+      writeKeys,
       (sid, text) => deliverText(sid, text),
-      undefined,
+      // Required: without a completion scheduleInitialPrompt takes the argument above for one and
+      // writes the rename raw, past the startup-prompt gate.
+      () => {},
       submit,
       waitForQuiet,
+      undefined,
+      runExclusive,
+      deliverRename,
     );
-    if (cancel) params.onPromptCancel?.(cancel);
+    if (cancel) registerCancel(cancel);
     return;
   }
 
@@ -96,26 +154,29 @@ export function scheduleSessionReloadPrompt(params: SessionReloadPromptParams): 
     ? params.sessionManager.getSession(params.sessionId) : null;
   const readyAt = Date.now() + (promptConfig.initialPromptDelay ?? 2000);
   let floorTimer: ReturnType<typeof setTimeout> | undefined;
-  let finish: (() => void) | undefined;
-  let settled: (() => void) | undefined;
+  let finish: ((error?: CliExitedError) => void) | undefined;
+  let settled: ((error?: CliExitedError) => void) | undefined;
   if (session) {
-    const pending = new Promise<void>(resolve => {
-      finish = () => {
+    const pending = new Promise<void>((resolve, reject) => {
+      finish = (error) => {
         if (pendingStartups.get(session) === pending) pendingStartups.delete(session);
-        resolve();
+        if (error) reject(error);
+        else resolve();
       };
     });
+    pending.catch(() => undefined); // Often nobody waits on it.
     pendingStartups.set(session, pending);
-    settled = () => {
+    settled = (error) => {
+      if (error) return finish!(error);
       // Empty init sequences skip scheduleInitialPrompt's timer. Preserve the
       // configured floor without changing when existing spawn callbacks run.
       const remaining = readyAt - Date.now();
-      if (remaining > 0) floorTimer = setTimeout(finish!, remaining);
+      if (remaining > 0) floorTimer = setTimeout(() => finish!(), remaining);
       else finish!();
     };
   }
   const cancelWait = () => { clearTimeout(floorTimer); finish?.(); };
-  const complete = buildPromptCompleteHandler(params, deliverText, settled);
+  const complete = buildPromptCompleteHandler(params, deliverText, isCancelled, settled);
   const onComplete = () => {
     complete?.();
     if (!params.contextText) settled?.();
@@ -123,24 +184,29 @@ export function scheduleSessionReloadPrompt(params: SessionReloadPromptParams): 
   const cancel = scheduleInitialPrompt(
     params.sessionId,
     promptConfig,
-    (sid, data) => params.ptyManager.write(sid, data, 'system'),
+    writeKeys,
     (sid, text) => deliverText(sid, text),
     onComplete,
     submit,
     waitForQuiet,
+    (error) => { settled?.(error); params.onPromptAborted?.(); },
+    runExclusive,
+    deliverRename,
   );
 
   if (cancel) {
-    params.onPromptCancel?.(() => { cancel(); cancelWait(); });
+    registerCancel(() => { cancel(); cancelWait(); });
   } else if (!complete) {
     settled?.();
-    if (floorTimer) params.onPromptCancel?.(cancelWait);
+    if (floorTimer) registerCancel(cancelWait);
   } else {
     const delay = params.fallbackCompleteDelayMs ?? 500;
-    if (delay <= 0) onComplete();
-    else {
+    if (delay <= 0) {
+      registerCancel(cancelWait);
+      onComplete();
+    } else {
       const timeout = setTimeout(onComplete, delay);
-      params.onPromptCancel?.(() => { clearTimeout(timeout); cancelWait(); });
+      registerCancel(() => { clearTimeout(timeout); cancelWait(); });
     }
   }
 }
@@ -165,12 +231,14 @@ export function resolveInitialPromptConfig(
 function buildPromptCompleteHandler(
   params: SessionReloadPromptParams,
   deliverText: (sessionId: string, text: string) => Promise<void>,
-  settled?: () => void,
+  isCancelled: () => boolean,
+  settled?: (error?: CliExitedError) => void,
 ): (() => void) | undefined {
   const contextText = typeof params.contextText === 'string' && params.contextText.length > 0
     ? params.contextText
     : undefined;
   const callbacks: Array<() => void> = [];
+  const settleAfter = (error: unknown) => settled?.(error instanceof CliExitedError ? error : undefined);
 
   if (contextText) {
     callbacks.push(() => {
@@ -187,6 +255,7 @@ function buildPromptCompleteHandler(
           ptyManager: params.ptyManager,
           sessionManager: params.sessionManager,
           configLoader: params.configLoader,
+          isCancelled,
           ...(params.contextDeliveryContext ? { deliveryContext: params.contextDeliveryContext } : {}),
           verifyDelivery: {
             label: 'spawn initial prompt',
@@ -201,9 +270,13 @@ function buildPromptCompleteHandler(
         }).catch((error) => {
           // A session closed before its first prompt lands (a factory merge can do that) has nowhere to deliver it.
           logger.warn(`[ConfiguredSessionSpawn] Initial prompt for ${params.sessionId} not delivered: ${error}`);
-        }).finally(settled);
+          return error;
+        }).then(settleAfter);
       } else {
-        void deliverText(params.sessionId, contextText).finally(settled);
+        void deliverText(params.sessionId, contextText).catch((error: unknown) => {
+          logger.warn(`[ConfiguredSessionSpawn] Context for ${params.sessionId} not delivered: ${error}`);
+          return error;
+        }).then(settleAfter);
       }
       logger.info(`[ConfiguredSessionSpawn] Context prompt delivered to ${params.sessionId} (${contextText.length} chars)`);
     });

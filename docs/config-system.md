@@ -203,6 +203,8 @@ No `terminal` field — all CLIs run as embedded PTY sessions (no external windo
 
 `renameCommand` runs **before** the `initialPrompt` items, onto a guaranteed-empty composer, and only once the PTY's output has been quiet for a beat (`waitForQuiet`): a full-screen TUI re-render landing mid-paste (e.g. a SessionStart hook reply) splits the paste and submits its tail as a stray user message. A wedge-proof second CR follows the rename for composers that swallow the submit after a paste. For Codex, the caller's spawn-time context prompt is delivered after these configured items through hook-based verification; `onComplete` means the startup Enter was written, not that its turn finished.
 
+The rename is typed only while the CLI has bracketed paste on, judged right before the write (a fresh start and a resume alike). A resume that fails at once leaves the bare shell without ever turning the mode on, and the rename would otherwise be run there. The cost: a CLI type whose CLI never announces bracketed paste is not renamed, and neither is an unhooked one that takes longer than `initialPromptDelay` plus about two seconds to announce it. Helm logs `Rename skipped`. Codex is the only shipped type with a rename command.
+
 ### Resume fallback
 
 A resume can fail for a session that never held a conversation (Claude answers "No conversation found" for a

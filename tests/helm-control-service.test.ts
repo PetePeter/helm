@@ -476,9 +476,9 @@ describe('HelmControlService.spawnCli', () => {
 
       expect(ptyManager.deliverText).toHaveBeenCalledWith(
         expect.any(String),
-        'Hello world',
+        'Hello world', expect.anything(),
       );
-      expect(ptyManager.deliverText).toHaveBeenCalledWith(expect.any(String), '', { submitSuffix: '\r' });
+      expect(ptyManager.deliverText).toHaveBeenCalledWith(expect.any(String), '', expect.objectContaining({ submitSuffix: '\r' }));
     });
 
     it('delivers initialPrompt sequence after delay', async () => {
@@ -496,9 +496,9 @@ describe('HelmControlService.spawnCli', () => {
 
       expect(ptyManager.deliverText).toHaveBeenCalledWith(
         expect.any(String),
-        'init',
+        'init', expect.anything(),
       );
-      expect(ptyManager.deliverText).toHaveBeenCalledWith(expect.any(String), '', { submitSuffix: '\r' });
+      expect(ptyManager.deliverText).toHaveBeenCalledWith(expect.any(String), '', expect.objectContaining({ submitSuffix: '\r' }));
     });
   });
 

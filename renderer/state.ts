@@ -50,6 +50,8 @@ export interface Session {
   locked?: boolean;
   /** Hide from the local Session List while keeping the session alive. */
   hidden?: boolean;
+  /** The CLI sits on a startup choice someone must answer. */
+  blockedOn?: 'startup-prompt';
   frozen?: boolean;
   /** The session's mission TL;DR (docs/mission-statement.md). Untrusted when setBy is 'ai'. */
   mission?: { text: string; setBy: 'user' | 'ai'; setAt: number };

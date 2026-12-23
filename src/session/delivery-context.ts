@@ -24,6 +24,8 @@ export interface TextDeliveryOptions {
   /** How the write should affect activity tracking. */
   writeIntent?: WriteIntent;
   guard?: DeliveryGuard;
+  /** True once the delivery was called off: nothing more is written, however long it was held. */
+  isCancelled?: () => boolean;
 }
 
 /**

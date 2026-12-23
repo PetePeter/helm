@@ -24,7 +24,7 @@ export function isShowingStartupPrompt(session: Pick<SessionInfo, 'blockedOn'> |
 
 /** Why a send to a session on a startup prompt is refused rather than delivered into it. */
 export function startupPromptRefusal(session: Pick<SessionInfo, 'name'>): string {
-  return `${session.name} is showing a startup prompt (such as Claude's folder-trust prompt); it must be answered first`;
+  return `${session.name} is showing a startup prompt (such as a folder-trust or sign-in choice); it must be answered first`;
 }
 
 /**
@@ -41,27 +41,31 @@ export async function waitWhileStartupPrompt(
     isHeld?: (sessionId: string) => Promise<boolean>;
     /**
      * The CLI announced bracketed paste and has dropped it since. Asked only of a delivery that was
-     * actually held (UAT U14c): on Windows the PTY outlives its CLI as cmd.exe, so a CLI that quit at
+     * held, or whose start showed a prompt (UAT U14c): on Windows the PTY outlives its CLI as cmd.exe, so a CLI that quit at
      * its trust dialog would otherwise have its first prompt typed into the shell.
      */
     hasCliExited?: (sessionId: string) => boolean;
+    /** This start showed a prompt: the CLI may have quit there before this delivery came to look. */
+    wasPrompted?: (sessionId: string) => boolean;
     onCliExited?: (sessionId: string) => void;
     pollMs?: number;
     exitSettleMs?: number;
   },
+  /** The delivery was called off: stop waiting. The writer checks it again right before it writes. */
+  isCancelled: () => boolean = () => false,
 ): Promise<void> {
   const pollMs = deps.pollMs ?? STARTUP_PROMPT_POLL_MS;
   const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
   const held = async () => isShowingStartupPrompt(deps.getSession(sessionId)) || (await deps.isHeld?.(sessionId) ?? false);
   let wasHeld = false;
-  while (deps.isAlive(sessionId) && await held()) {
+  while (!isCancelled() && deps.isAlive(sessionId) && await held()) {
     wasHeld = true;
     await sleep(pollMs);
   }
-  if (!wasHeld || !deps.hasCliExited?.(sessionId)) return;
+  if (isCancelled() || !(wasHeld || deps.wasPrompted?.(sessionId)) || !deps.hasCliExited?.(sessionId)) return;
   // Claude Code turns the mode off while its trust dialog is answered, then on again as it starts.
   await sleep(deps.exitSettleMs ?? CLI_EXIT_SETTLE_MS);
-  if (!deps.isAlive(sessionId) || !deps.hasCliExited(sessionId)) return;
+  if (isCancelled() || !deps.isAlive(sessionId) || !deps.hasCliExited(sessionId)) return;
   deps.onCliExited?.(sessionId);
   throw new CliExitedError(sessionId);
 }

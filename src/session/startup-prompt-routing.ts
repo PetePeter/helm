@@ -13,7 +13,9 @@ export async function routeStartupPrompt(
   event: StartupPromptBlockedEvent,
   dependencies: StartupPromptRoutingDependencies,
 ): Promise<void> {
-  const message = `Session ${event.sessionId} (${event.cliType}) is blocked by a startup prompt: ${event.excerpt}`;
+  // No rule: a menu Helm knows only by its shape, so it says what the options are.
+  const what = event.rule ? 'a startup prompt' : 'a startup choice Helm does not know';
+  const message = `Session ${event.sessionId} (${event.cliType}) is blocked by ${what}: ${event.excerpt}`;
   await routeToCreator(event, message, 'Startup prompt blocked', dependencies);
 }
 

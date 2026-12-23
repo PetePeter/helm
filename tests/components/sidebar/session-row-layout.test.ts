@@ -110,3 +110,13 @@ describe('SessionList navigation anchors', () => {
     expect(w.findAll('.session-card__preview')).toHaveLength(2);
   });
 });
+
+describe('SessionCard on a startup choice', () => {
+  it('reads Waiting while the CLI waits for an answer, although its pipeline state is idle', async () => {
+    const session = { id: 's1', name: 'worker', cliType: 'claude-code', blockedOn: 'startup-prompt' };
+    const w = mount(SessionCard, { props: cardProps({ session }) });
+    expect(w.find('[title="⏳ Waiting"]').exists()).toBe(true);
+    await w.setProps({ session: { ...session, blockedOn: undefined } } as never);
+    expect(w.find('[title="⏳ Waiting"]').exists()).toBe(false);
+  });
+});

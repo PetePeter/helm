@@ -80,7 +80,7 @@
   startupPrompts:
     - regex: 'do\s+you\s+trust\s+the\s+contents\s+of\s+this\s+directory\?'
     - regex: 'allow\s+Codex\s+to\s+work\s+in\s+this\s+folder'
-    - regex: 'open\s+restricted'
+    - regex: 'trust\s+and\s+continue'
   provider: codex
   hooks:
     provider: codex

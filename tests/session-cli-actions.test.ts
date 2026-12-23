@@ -303,7 +303,7 @@ describe('session_quick_compact', () => {
     await vi.waitFor(() => expect(armed).toHaveLength(1));
 
     expect(deliveredText(1)).toBe('/clear{Enter}');
-    expect(ptyManager.deliverText).toHaveBeenCalledWith('s1', 'Load the configured rules');
+    expect(ptyManager.deliverText).toHaveBeenCalledWith('s1', 'Load the configured rules', expect.anything());
     // The shared reload scheduler arms the transcript pointer only after the configured sequence.
     expect(reloadEvents).toEqual(['Load the configured rules', 'arm']);
     expect(armed[0].deliveriesBefore).toBe(2);

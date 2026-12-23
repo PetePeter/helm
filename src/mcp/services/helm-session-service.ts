@@ -698,6 +698,7 @@ export class HelmSessionService {
         ? { lastActiveAtEpochMs: lastActiveMs }
         : {}),
       ...(session.activityLevel ? { activityLevel: session.activityLevel } : {}),
+      ...(session.blockedOn ? { blockedOn: session.blockedOn } : {}),
       ...(session.createdByPeerId ? { createdByPeerId: session.createdByPeerId } : {}),
       ...(session.remote ? { remote: { ...session.remote } } : {}),
       ...(session.locked ? { locked: true } : {}),

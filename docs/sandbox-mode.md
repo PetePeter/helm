@@ -145,9 +145,18 @@ Two things a sandbox cannot isolate: your CLI types' own commands run as configu
 `codex-profiles load …` prefix switches the real Codex profile), and Claude itself records folder trust and
 transcripts for the workspace path under your real `~/.claude`.
 
+### Testing with real CLIs
+
+A sandbox isolates Helm, not the CLI it starts: a real CLI still uses your real login folder. Prefer the
+[mock CLIs](#mock-clis). For testers, people and agents alike:
+
+- A sandbox test must not write to the user's real CLI config. Answering a folder-trust prompt already does.
+- Do not copy sign-in files into a sandbox.
+- Where a CLI cannot be kept away from the real config, ask the user before starting it.
+
 ## Mock CLIs
 
-A real CLI in a sandbox still uses your real login folder. For tests, start a sandbox that has no real CLI at all:
+For tests, start a sandbox that has no real CLI at all:
 
 ```bash
 npm run sandbox:drive -- launch --mock-clis --name=my-test

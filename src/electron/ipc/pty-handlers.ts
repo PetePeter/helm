@@ -146,13 +146,14 @@ export function setupPtyHandlers(
     return !!ownerManager && !ownerManager.getSession(sessionId)?.frozen;
   });
   // Held, not dropped: a queued first prompt waits out the CLI's startup prompt (or, for a hooked CLI, its readiness), then lands.
-  ptyManager.setDeliveryGate(sessionId => waitWhileStartupPrompt(sessionId, {
+  ptyManager.setDeliveryGate((sessionId, isCancelled) => waitWhileStartupPrompt(sessionId, {
     getSession: sid => managerFor(sid)?.getSession(sid),
     isAlive: sid => ptyManager.has(sid),
     isHeld: sid => ownerFor(sid)?.startupPromptWatcher.isHoldingDelivery(sid) ?? Promise.resolve(false),
     hasCliExited: sid => ptyManager.hasCliLeftShell(sid),
+    wasPrompted: sid => ownerFor(sid)?.startupPromptWatcher.wasPrompted(sid) ?? false,
     onCliExited: sid => ownerFor(sid)?.startupPromptWatcher.reportCliExited(sid),
-  }));
+  }, isCancelled));
 
   // pty:write - Write data to a session's PTY stdin
   ipcMain.handle('pty:write', (event, sessionId: string, data: string, options?: PtyWriteOptions) => {

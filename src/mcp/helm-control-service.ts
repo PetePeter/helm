@@ -201,6 +201,8 @@ export interface SessionSummary {
    * phone) that cannot see the renderer's own activity mirror.
    */
   activityLevel?: 'active' | 'inactive' | 'idle';
+  /** Set while the CLI sits on a startup choice (folder trust, sign-in): someone must answer it. */
+  blockedOn?: 'startup-prompt';
   /** Remote Fleet peer that created this session, when spawned over the peer proxy. */
   createdByPeerId?: string;
   /** Set on a Remote row (`peer_attach`): the peer and ITS session id this row views. */

@@ -26,7 +26,7 @@ import {
 import { buildTranscriptResumePrompt, writeStrippedTranscript } from '../../session/transcript-strip.js';
 import { pendingStartup, scheduleSessionReloadPrompt } from '../../session/session-reload-prompt.js';
 import { promptTimerStamp } from '../../session/prompt-staleness.js';
-import { isShowingStartupPrompt, startupPromptRefusal } from '../../session/startup-prompt-gate.js';
+import { CliExitedError, isShowingStartupPrompt, startupPromptRefusal } from '../../session/startup-prompt-gate.js';
 import { parseSequence } from '../../input/sequence-parser.js';
 import {
   buildLargeTextTempFileNotice,
@@ -312,7 +312,11 @@ export class HelmSessionDeliveryService {
       }
       return send();
     });
-    const tail = result.then(() => undefined, () => undefined);
+    // But one whose CLI quit leaves the bare shell: what is queued behind it must not run there.
+    const tail = result.then(() => undefined, (error: unknown) => {
+      if (error instanceof CliExitedError) throw error;
+    });
+    tail.catch(() => undefined);
     this.startupChat.set(target, tail);
     try {
       return await result;
@@ -617,6 +621,7 @@ export class HelmSessionDeliveryService {
       sessionId: session.id,
       text: sequence,
       directTerminal,
+      explicitKeys: true,
       origin: directTerminal ? 'user' : 'system',
       ptyManager: this.ptyManager,
       sessionManager: this.sessionManager,
@@ -810,6 +815,7 @@ export class HelmSessionDeliveryService {
             void this.handover?.whenSettled(sessionId).finally(landed);
           },
         } : {}),
+        onPromptAborted: landed,
         fallbackCompleteDelayMs: 0,
       });
       if (!this.handover) landed();

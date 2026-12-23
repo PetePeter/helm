@@ -700,3 +700,15 @@ describe('HelmSessionService session times', () => {
     expect(service.getSession('s1')!.activityLevel).toBeUndefined();
   });
 });
+
+describe('HelmSessionService startup choice', () => {
+  it('says while a session waits on one, and drops the field once it is answered', () => {
+    const sessions = new SessionManager();
+    sessions.addSession({ id: 's1', name: 'A', cliType: 'claude-code', processId: 1 });
+    const service = new HelmSessionService(sessions, makePtyManager() as any, makeConfigLoader() as any, makePlanManager() as any);
+    sessions.updateSession('s1', { blockedOn: 'startup-prompt' });
+    expect(service.getSession('s1')).toMatchObject({ blockedOn: 'startup-prompt' });
+    sessions.updateSession('s1', { blockedOn: undefined });
+    expect(service.getSession('s1')).not.toHaveProperty('blockedOn');
+  });
+});

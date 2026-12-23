@@ -99,7 +99,7 @@ export interface SessionInfo {
   lastActiveAt?: number;
   /** Current activity dot level. Ephemeral — NOT persisted; kept in sync by the pty activity-change listener. */
   activityLevel?: ActivityLevel;
-  /** Runtime-only reason the session is blocked before its first prompt. */
+  /** Runtime-only (never saved): the CLI sits on a startup choice, known or not, that someone must answer. */
   blockedOn?: 'startup-prompt';
   /** BrowserWindow ID of the grid window that holds this session's terminal. Undefined means the main window. */
   windowId?: number;

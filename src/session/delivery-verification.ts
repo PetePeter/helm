@@ -1,6 +1,7 @@
 import { logger } from '../utils/logger.js';
 import type { WriteIntent } from './pty-manager.js';
 import type { DeliveryGuard } from './delivery-context.js';
+import { CliExitedError } from './startup-prompt-gate.js';
 
 /**
  * Delivery verification status.
@@ -38,6 +39,8 @@ export interface DeliveryVerificationRequest {
   writeIntent?: WriteIntent;
   /** Checked before every recovery write as well: the CLI can quit while its answer is awaited. */
   guard?: DeliveryGuard;
+  /** The delivery was called off: no recovery write may follow. */
+  isCancelled?: () => boolean;
   /**
    * Replays the original delivery. Required for callers whose `text` is a sequence
    * string ({Wait 500}, {Enter}, …): writing that raw would put the tokens on the
@@ -45,6 +48,11 @@ export interface DeliveryVerificationRequest {
    * `text` directly, which is only correct for plain payloads.
    */
   resendPayload?: () => Promise<void>;
+  /**
+   * Runs a submit-only retry apart from every other delivery to the session: a bare Enter landing
+   * inside another one submits its first half alone. `resendPayload` takes the same lock itself.
+   */
+  runExclusive?: <T>(task: () => Promise<T>) => Promise<T>;
   /**
    * The CLI's own "prompt submitted" hook, when the session has one. Tail activity
    * cannot tell a submit from a composer repaint (a pasted message in Codex ticks
@@ -66,7 +74,7 @@ export interface DeliveryVerificationRequest {
   requirePromptSubmit?: boolean;
   ptyManager: {
     getTerminalTail?: (sessionId: string, lines: number, mode: 'raw' | 'stripped' | 'both', stripBlankLines?: boolean) => { lastOutputAt?: number } | undefined;
-    deliverText?: (sessionId: string, text: string, options?: { submitSuffix?: string; deliveryContext?: 'background' | 'interactive'; guard?: DeliveryGuard }) => Promise<void>;
+    deliverText?: (sessionId: string, text: string, options?: { submitSuffix?: string; deliveryContext?: 'background' | 'interactive'; guard?: DeliveryGuard; isCancelled?: () => boolean }) => Promise<void>;
     write?: (sessionId: string, data: string, intent?: WriteIntent) => void;
   };
 }
@@ -117,6 +125,8 @@ const RECOVERY_BUDGET_SCALE = 0.5;
 
 /** Outcome of one verification pass, before any recovery decision. */
 type PhaseStatus = 'confirmed' | 'suspected_stuck' | 'no_signal';
+
+type ResendOutcome = 'sent' | 'not_sent' | 'already_submitted';
 
 interface PhaseOutcome {
   status: PhaseStatus;
@@ -202,7 +212,16 @@ export async function verifyDeliveryAfterDelay(
 
   while (retryCount < maxAttempts) {
     const sent = await resend(request, resendText);
-    if (!sent) break;
+    if (sent === 'already_submitted') {
+      return makeResult(
+        request,
+        retryCount === 0 ? 'confirmed' : 'retry_confirmed',
+        'CLI reported the prompt submitted (hook) before the next retry',
+        elapsed(),
+        retryCount,
+      );
+    }
+    if (sent === 'not_sent') break;
     retryCount++;
 
     const pass = await runVerificationPass(request, recoveryBudgets);
@@ -306,14 +325,18 @@ function hookSubmitApplies(request: DeliveryVerificationRequest): boolean {
   return request.requirePromptSubmit === true || request.promptSubmit?.lastAt() !== undefined;
 }
 
+/** True once the CLI's hook reported a prompt submit for this delivery. */
+function submitReported({ promptSubmit }: DeliveryVerificationRequest): boolean {
+  return promptSubmit !== undefined && (promptSubmit.lastAt() ?? 0) >= promptSubmit.since;
+}
+
 /** Hook pass: the CLI reported a prompt submit for this delivery, or it did not. */
 async function runHookPass(
   request: DeliveryVerificationRequest,
   budgets: Budgets,
 ): Promise<PhaseOutcome> {
-  const { since, lastAt } = request.promptSubmit!;
   const submitted = await pollUntil(
-    () => (lastAt() ?? 0) >= since,
+    () => submitReported(request),
     budgets.seen + budgets.notSeen,
     budgets.poll,
   );
@@ -332,38 +355,54 @@ function canResend(request: DeliveryVerificationRequest): boolean {
 /**
  * Re-send to unstick a delivery. `withText` false sends only the submit suffix —
  * the text is already sitting in the CLI's prompt, so re-sending it would duplicate
- * the message. Returns false when there was nothing to send.
+ * the message.
  */
-async function resend(request: DeliveryVerificationRequest, withText: boolean): Promise<boolean> {
+async function resend(
+  request: DeliveryVerificationRequest,
+  withText: boolean,
+): Promise<ResendOutcome> {
   const text = withText ? request.text : '';
-  if (!text && !request.submitSuffix) return false;
+  if ((!text && !request.submitSuffix) || request.isCancelled?.()) return 'not_sent';
 
   const options = {
     ...(request.submitSuffix ? { submitSuffix: request.submitSuffix } : {}),
     ...(request.deliveryContext ? { deliveryContext: request.deliveryContext } : {}),
     ...(request.writeIntent ? { writeIntent: request.writeIntent } : {}),
     ...(request.guard ? { guard: request.guard } : {}),
+    ...(request.isCancelled ? { isCancelled: request.isCancelled } : {}),
   };
 
   try {
     if (withText && typeof request.resendPayload === 'function') {
       await request.resendPayload();
-    } else if (typeof request.ptyManager.deliverText === 'function') {
-      await request.ptyManager.deliverText(request.sessionId, text, options);
-    } else if (typeof request.ptyManager.write === 'function') {
-      request.ptyManager.write(request.sessionId, text + request.submitSuffix, request.writeIntent);
     } else {
-      return false;
+      const runExclusive = request.runExclusive ?? (task => task());
+      const outcome = await runExclusive(async (): Promise<ResendOutcome> => {
+        // Waiting for the lock can take a while: the delivery may be over by now.
+        if (request.isCancelled?.()) return 'not_sent';
+        if (!withText && submitReported(request)) return 'already_submitted';
+        if (typeof request.ptyManager.deliverText === 'function') {
+          await request.ptyManager.deliverText(request.sessionId, text, options);
+        } else if (typeof request.ptyManager.write === 'function') {
+          request.ptyManager.write(request.sessionId, text + request.submitSuffix, request.writeIntent);
+        } else {
+          return 'not_sent';
+        }
+        return 'sent';
+      });
+      if (outcome !== 'sent') return outcome;
     }
   } catch (err) {
+    // Not a failed retry: only the bare shell is left, and the caller must stop what it queued behind this.
+    if (err instanceof CliExitedError) throw err;
     logger.warn(`[DeliveryVerification] recovery re-send failed for ${request.sessionId}: ${err}`);
-    return false;
+    return 'not_sent';
   }
 
   logger.info(
     `[DeliveryVerification] recovery re-send for ${request.sessionId} (${withText ? 'text+submit' : 'submit only'})`,
   );
-  return true;
+  return 'sent';
 }
 
 /**

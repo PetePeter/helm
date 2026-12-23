@@ -18,6 +18,10 @@ const ids = {
   codexSeeded: '91000000-0000-4000-8000-000000000008',
   copilotSeeded: '91000000-0000-4000-8000-000000000009',
   claudeTailed: '91000000-0000-4000-8000-00000000000a',
+  codexShipped: '91000000-0000-4000-8000-00000000000b',
+  codexMixed: '91000000-0000-4000-8000-00000000000c',
+  codexTailed: '91000000-0000-4000-8000-00000000000d',
+  codexOwn: '91000000-0000-4000-8000-00000000000e',
 };
 
 writeFileSync(path.join(profileDir, 'settings.yaml'), YAML.stringify({
@@ -35,6 +39,11 @@ writeFileSync(path.join(profileDir, 'cli-types.yaml'), YAML.stringify({
   [ids.claudeOwn]: { id: ids.claudeOwn, name: 'Claude Own', displayName: 'Claude Own', spawnCommand: 'claude', provider: 'claude', startupPrompts: [{ regex: 'my own rule' }] },
   [ids.codexSeeded]: { id: ids.codexSeeded, name: 'Codex Seeded', displayName: 'Codex Seeded', spawnCommand: 'codex', provider: 'codex', startupPrompts: [{ regex: 'allow\\s+Codex\\s+to\\s+work\\s+in\\s+this\\s+folder' }] },
   [ids.copilotSeeded]: { id: ids.copilotSeeded, name: 'Copilot Seeded', displayName: 'Copilot Seeded', spawnCommand: 'copilot', provider: 'copilot', startupPrompts: [{ regex: 'confirm\\s+folder\\s+trust' }] },
+  // The list shipped until Codex 0.178 dropped "Open restricted".
+  [ids.codexShipped]: { id: ids.codexShipped, name: 'Codex Shipped', displayName: 'Codex Shipped', spawnCommand: 'codex', provider: 'codex', startupPrompts: [{ regex: 'allow\\s+Codex\\s+to\\s+work\\s+in\\s+this\\s+folder' }, { regex: 'open\\s+restricted' }] },
+  [ids.codexMixed]: { id: ids.codexMixed, name: 'Codex Mixed', displayName: 'Codex Mixed', spawnCommand: 'codex', provider: 'codex', startupPrompts: [{ regex: 'my first' }, { regex: 'open\\s+restricted' }, { regex: 'my last' }] },
+  [ids.codexTailed]: { id: ids.codexTailed, name: 'Codex Tailed', displayName: 'Codex Tailed', spawnCommand: 'codex', provider: 'codex', startupPrompts: [{ regex: 'my first' }, { regex: 'open\\s+restricted[\\s\\S]{0,300}' }] },
+  [ids.codexOwn]: { id: ids.codexOwn, name: 'Codex Own', displayName: 'Codex Own', spawnCommand: 'codex', provider: 'codex', startupPrompts: [{ regex: 'my own rule' }, { regex: 'restricted' }] },
   // Seeded when the rule carried a trailing window (the match had to end the output).
   [ids.claudeTailed]: { id: ids.claudeTailed, name: 'Claude Tailed', displayName: 'Claude Tailed', spawnCommand: 'claude', provider: 'claude', startupPrompts: [LEGACY_TRUST_FOLDER_PROMPT, { regex: `${CLAUDE_FOLDER_TRUST.rule.regex}[\\s\\S]{0,300}` }] },
   [ids.copilot]: { id: ids.copilot, name: 'Copilot Custom', displayName: 'Copilot Custom', spawnCommand: 'copilot --agent' },
@@ -71,7 +80,22 @@ describe('ConfigLoader.getStartupPrompts', () => {
       .toEqual([LEGACY_TRUST_FOLDER_PROMPT.regex, CLAUDE_FOLDER_TRUST.rule.regex]);
   });
 
+  it('replaces the Codex rule 0.178 broke, once', () => {
+    const expected = ['allow\\s+Codex\\s+to\\s+work\\s+in\\s+this\\s+folder', 'trust\\s+and\\s+continue'];
+    expect(loader.getStartupPrompts(ids.codexShipped).map(rule => rule.regex)).toEqual(expected);
+    const again = new ConfigLoader(profileDir);
+    again.load();
+    expect(again.getStartupPrompts(ids.codexShipped).map(rule => rule.regex)).toEqual(expected);
+  });
+
+  it("replaces only Helm's own old rule in a list the user added to, with or without its trailing window", () => {
+    const current = CODEX_FOLDER_TRUST.rule.regex;
+    expect(loader.getStartupPrompts(ids.codexMixed).map(rule => rule.regex)).toEqual(['my first', current, 'my last']);
+    expect(loader.getStartupPrompts(ids.codexTailed).map(rule => rule.regex)).toEqual(['my first', current]);
+  });
+
   it('leaves a list the user wrote alone', () => {
+    expect(loader.getStartupPrompts(ids.codexOwn)).toEqual([{ regex: 'my own rule' }, { regex: 'restricted' }]);
     expect(loader.getStartupPrompts(ids.claudeOwn)).toEqual([{ regex: 'my own rule' }]);
   });
 

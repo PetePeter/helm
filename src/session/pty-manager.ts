@@ -98,6 +98,9 @@ export function resolvePtyShell(
   return { file: env.SHELL || 'bash', args: ['-il'] };
 }
 
+/** Resolves once a session may take automatic input, or at once when the delivery was called off. */
+export type DeliveryGate = (sessionId: string, isCancelled?: () => boolean) => Promise<void>;
+
 /**
  * Manages PTY processes for embedded terminals.
  *
@@ -119,7 +122,7 @@ export class PtyManager extends EventEmitter {
   private activityMarker?: (sessionId: string) => void;
   /** False for a session that may not receive stdin (frozen). Injected so PtyManager stays free of SessionManager. */
   private writeGate?: (sessionId: string) => boolean;
-  private deliveryGate?: (sessionId: string) => Promise<void>;
+  private deliveryGate?: DeliveryGate;
   private terminalOutputBuffer = new TerminalOutputBuffer();
   /** The raw stream, deep enough to rebuild a terminal elsewhere with its scrollback. */
   private terminalReplayBuffer = new TerminalReplayBuffer();
@@ -335,8 +338,13 @@ export class PtyManager extends EventEmitter {
    * again before its submit: a CLI on a blocking startup prompt would take that
    * Enter as the prompt's answer (see startup-prompt-gate.ts).
    */
-  setDeliveryGate(gate: ((sessionId: string) => Promise<void>) | undefined): void {
+  setDeliveryGate(gate: DeliveryGate | undefined): void {
     this.deliveryGate = gate;
+  }
+
+  /** The same wait for a key written on its own: in an open menu an arrow is an answer too. */
+  async waitForDeliveryGate(sessionId: string, isCancelled?: () => boolean): Promise<void> {
+    await this.deliveryGate?.(sessionId, isCancelled);
   }
 
   /** Register the activity sink invoked on every stdin write. */
@@ -371,15 +379,11 @@ export class PtyManager extends EventEmitter {
       // line-by-line execution is the point.
       let enabled = this.bracketedPaste.isEnabled(sessionId);
       if (!enabled && text.includes('\n')) {
-        enabled = await this.bracketedPaste.waitUntilEnabled(sessionId, {
-          budgetMs: BRACKETED_PASTE_READY_BUDGET_MS,
-          pollMs: BRACKETED_PASTE_POLL_MS,
-          isAlive: () => this.ptys.has(sessionId),
-        });
+        enabled = await this.waitForBracketedPaste(sessionId);
       }
       // After the paste-mode wait: a CLI announcing the mode is painting its
       // first screen, which is when a startup prompt shows up.
-      if (!options?.directTerminal) await this.deliveryGate?.(sessionId);
+      if (!options?.directTerminal) await this.waitForDeliveryGate(sessionId, options?.isCancelled);
       await this.guardedWrite(sessionId, buildPastePayload(text, enabled), options);
       options?.guard?.onTextWritten();
       // The suffix stays a SEPARATE write after a settle beat: a CR concatenated
@@ -388,13 +392,14 @@ export class PtyManager extends EventEmitter {
       if (suffix) await new Promise<void>(resolve => setTimeout(resolve, SUBMIT_SETTLE_DELAY_MS));
     }
     if (!suffix) return;
-    if (!options?.directTerminal) await this.deliveryGate?.(sessionId);
+    if (!options?.directTerminal) await this.waitForDeliveryGate(sessionId, options?.isCancelled);
     await this.guardedWrite(sessionId, suffix, options);
   }
 
   /** One delivery write. Only a guarded one is checked first and fails loudly when the PTY refuses it. */
   private async guardedWrite(sessionId: string, data: string, options: TextDeliveryOptions | undefined): Promise<void> {
     if (options?.guard) await options.guard.check();
+    if (options?.isCancelled?.()) return;
     const written = this.write(sessionId, data, options?.writeIntent ?? 'system');
     if (!written && options?.guard) throw new Error('The session could not be written to');
   }
@@ -411,6 +416,15 @@ export class PtyManager extends EventEmitter {
   /** Whether the session's CLI announced bracketed paste and has since dropped it (see BracketedPasteTracker.hasExited). */
   hasCliLeftShell(sessionId: string): boolean {
     return this.ptys.has(sessionId) && this.bracketedPaste.hasExited(sessionId);
+  }
+
+  /** Give a CLI that is still starting a short while to turn bracketed paste on; returns the mode after it. */
+  waitForBracketedPaste(sessionId: string): Promise<boolean> {
+    return this.bracketedPaste.waitUntilEnabled(sessionId, {
+      budgetMs: BRACKETED_PASTE_READY_BUDGET_MS,
+      pollMs: BRACKETED_PASTE_POLL_MS,
+      isAlive: () => this.ptys.has(sessionId),
+    });
   }
 
   /** Whether the session's CLI has announced bracketed paste on its output stream. */

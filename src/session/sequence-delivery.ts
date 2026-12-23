@@ -1,4 +1,5 @@
 import { executeSequenceString } from '../input/sequence-executor.js';
+import { parseSequence } from '../input/sequence-parser.js';
 import { assertSessionWritable } from './frozen.js';
 import { parseSubmitSuffix } from '../mcp/submit-suffix.js';
 import type { ConfigLoader } from '../config/loader.js';
@@ -6,6 +7,7 @@ import type { PtyManager, WriteIntent } from './pty-manager.js';
 import type { SessionManager } from './manager.js';
 import { SUBMIT_SETTLE_DELAY_MS, type DeliveryContext, type DeliveryGuard, type TextDeliveryOptions } from './delivery-context.js';
 import { logger } from '../utils/logger.js';
+import { isShowingStartupPrompt } from './startup-prompt-gate.js';
 import { deliveryLock as sharedDeliveryLock, DeliveryLock } from './delivery-lock.js';
 import {
   verifyDeliveryAfterDelay,
@@ -138,6 +140,10 @@ export async function deliverPromptSequenceToSession(input: {
    */
   rawSequence?: boolean;
   directTerminal?: boolean;
+  /** The keys were chosen by a caller looking at the screen (session_send_input): they may answer an open prompt. */
+  explicitKeys?: boolean;
+  /** True once the delivery was called off: nothing more is written, re-sends included. */
+  isCancelled?: () => boolean;
   deliveryContext?: DeliveryContext;
   writeIntent?: WriteIntent;
   /** Covers the verification's re-sends too. */
@@ -172,12 +178,16 @@ export async function deliverPromptSequenceToSession(input: {
   const submitSuffix = parseSubmitSuffix(cliEntry?.submitSuffix);
   let codexBusySubmitRecoverySent = false;
 
-  // A queued first prompt can hold the normal lock until the user answers in Terminal.
-  const lock = input.deliveryLock ?? (input.directTerminal ? terminalLock : sharedDeliveryLock);
   const processedText = input.literal ? text.replace(/[{}]/g, brace => brace + brace) : input.rawSequence ? text : escapeUnrecognizedBraces(text);
-  const textDeliveryOptions: TextDeliveryOptions | undefined = input.directTerminal || deliveryContext || input.writeIntent || input.guard || input.origin === 'user'
+  // A queued first prompt can hold the normal lock until the startup prompt is answered, so what may
+  // answer it must not queue behind it. Elsewhere explicit keys keep their place between deliveries.
+  const answersPrompt = input.explicitKeys === true && isShowingStartupPrompt(session)
+    && parseSequence(processedText).every(action => action.type !== 'text');
+  const lock = input.deliveryLock ?? (input.directTerminal || answersPrompt ? terminalLock : sharedDeliveryLock);
+  const textDeliveryOptions: TextDeliveryOptions | undefined = input.directTerminal || deliveryContext || input.writeIntent || input.guard || input.isCancelled || input.origin === 'user'
     ? {
       ...(input.guard ? { guard: input.guard } : {}),
+      ...(input.isCancelled ? { isCancelled: input.isCancelled } : {}),
       ...(input.directTerminal ? { directTerminal: true } : {}),
       ...(deliveryContext ? { deliveryContext } : {}),
       ...(input.writeIntent || input.origin === 'user' ? { writeIntent } : {}),
@@ -193,14 +203,22 @@ export async function deliverPromptSequenceToSession(input: {
     else await ptyManager.deliverText(sid, chunk);
   };
 
+  // An automatic key waits like text does: raw, a {Down} would move the selection of an open start-up menu.
+  // `chosen`: the caller picked this very key; an Enter Helm adds to it is automatic again.
+  const writeKeys = async (sid: string, data: string, chosen = false): Promise<boolean> => {
+    if (!input.directTerminal && !chosen) {
+      await (ptyManager as Partial<PtyManager>).waitForDeliveryGate?.(sid, input.isCancelled);
+    }
+    return !input.isCancelled?.() && ptyManager.write(sid, data, writeIntent);
+  };
+
   // Last submit this delivery wrote; verification confirms on output after it.
   let submittedAt: number | undefined;
   const runSequence = () => executeSequenceString({
     sessionId,
     input: processedText,
-    write: (sid, data) => {
-      ptyManager.write(sid, data, writeIntent);
-    },
+    write: async (sid, data) => { await writeKeys(sid, data, input.explicitKeys); },
+    isCancelled: input.isCancelled,
     deliverText: (sid, chunk) => deliverText(sid, chunk, textDeliveryOptions),
     submit: async (sid) => {
       await new Promise<void>((resolve) => setTimeout(resolve, SUBMIT_SETTLE_DELAY_MS));
@@ -215,7 +233,7 @@ export async function deliverPromptSequenceToSession(input: {
       const verifierOwnsRecovery = verifyDelivery !== undefined && verifyDelivery.retrySubmit !== false;
       if (cliEntry?.provider === 'codex' && targetWasBusy && submitSuffix === '\r' && !verifierOwnsRecovery) {
         await new Promise<void>((resolve) => setTimeout(resolve, SUBMIT_SETTLE_DELAY_MS));
-        codexBusySubmitRecoverySent = ptyManager.write(sid, submitSuffix, writeIntent);
+        codexBusySubmitRecoverySent = await writeKeys(sid, submitSuffix);
         if (codexBusySubmitRecoverySent) {
           logger.info(`[SequenceDelivery] Codex busy submit fallback sent for ${sid}`);
         }
@@ -264,6 +282,7 @@ export async function deliverPromptSequenceToSession(input: {
     deliveryContext,
     writeIntent,
     ...(input.guard ? { guard: input.guard } : {}),
+    ...(input.isCancelled ? { isCancelled: input.isCancelled } : {}),
     label: verifyDelivery.label,
     delayMs: verifyDelivery.delayMs,
     retrySubmit: verifyDelivery.retrySubmit ?? true,
@@ -279,6 +298,7 @@ export async function deliverPromptSequenceToSession(input: {
     // this resend would be waiting on a gate its own caller still held. Pulling
     // verification inside the lock deadlocks recovery outright.
     resendPayload: () => lock.run(sessionId, runSequence),
+    runExclusive: <T>(task: () => Promise<T>) => lock.run(sessionId, task),
     submittedAt,
     deliveryStartedAt,
     promptSubmit: { since: deliveryStartedAt, lastAt: () => promptSubmitSignal.lastAt(sessionId) },

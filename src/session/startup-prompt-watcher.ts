@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import type { StartupPromptRule } from '../config/loader.js';
+import { findOpenPrompt, hasComposerBelow } from './open-prompt.js';
 import { compileCaseInsensitiveRegex } from './pattern-matcher.js';
 import { logger } from '../utils/logger.js';
 
@@ -14,7 +15,7 @@ export interface StartupPromptBlockedEvent {
   cliType: string;
   creatorSessionId?: string;
   excerpt: string;
-  /** The matched rule's regex source: names which prompt it is. */
+  /** The matched rule's regex source: names which prompt it is. Empty for a choice screen no rule knows. */
   rule: string;
   repeat: boolean;
 }
@@ -27,7 +28,8 @@ export interface StartupCliExitedEvent {
 }
 
 export interface StartupPromptWatcherOptions {
-  getPrompts: (cliType: string) => StartupPromptRule[];
+  /** The CLI type's known prompts; null when its owner switched prompt detection off. */
+  getPrompts: (cliType: string) => StartupPromptRule[] | null;
   updateSession: (sessionId: string, updates: { blockedOn: 'startup-prompt' | undefined }) => void;
   /** The session's visible terminal rows, controls applied (PtyManager.getTerminalViewport). */
   readScreen: (sessionId: string) => Promise<string[]>;
@@ -36,6 +38,8 @@ export interface StartupPromptWatcherOptions {
    * since its startup prompt may not have painted yet. Others are only held while a prompt shows.
    */
   awaitsReady?: (sessionId: string) => boolean;
+  /** The CLI is gone and its shell is left (PtyManager.hasCliLeftShell). */
+  hasCliExited?: (sessionId: string) => boolean;
   startupWindowMs?: number;
   reminderDelayMs?: number;
 }
@@ -44,6 +48,9 @@ interface CompiledPrompt {
   source: string;
   regex: RegExp;
 }
+
+/** A choice screen no rule names: held and reported like the others, never answered. */
+const UNKNOWN_CHOICE: CompiledPrompt = { source: '', regex: /(?!)/ };
 
 interface WatchState extends StartupPromptStart {
   prompts: CompiledPrompt[];
@@ -68,7 +75,8 @@ const MAX_LINES_BELOW_PROMPT = 4;
 /**
  * The lowest match of `regex` on `screen`, only while it is the live bottom of the screen. An inline
  * TUI leaves a dead dialog in place above whatever came next (exit text, a relaunched CLI), so a
- * match with real content below it is gone, not blocking (UAT U14d).
+ * match with real content below it is gone, not blocking (UAT U14d). So is one above the CLI's idle
+ * composer: a resumed conversation can quote a prompt's wording.
  */
 export function livePromptMatch(screen: string, regex: RegExp): RegExpMatchArray | null {
   const all = [...screen.matchAll(new RegExp(regex.source, regex.flags.includes('g') ? regex.flags : `${regex.flags}g`))];
@@ -76,7 +84,9 @@ export function livePromptMatch(screen: string, regex: RegExp): RegExpMatchArray
   if (!match || match.index === undefined) return null;
   const lineEnd = screen.indexOf('\n', match.index + match[0].length);
   const below = lineEnd < 0 ? [] : screen.slice(lineEnd + 1).split('\n').filter(line => line.trim());
-  return below.length <= MAX_LINES_BELOW_PROMPT ? match : null;
+  if (below.length > MAX_LINES_BELOW_PROMPT) return null;
+  const lastRow = screen.slice(0, match.index + match[0].length).split('\n').length - 1;
+  return hasComposerBelow(screen.split('\n'), lastRow) ? null : match;
 }
 
 /**
@@ -91,6 +101,8 @@ export class StartupPromptWatcher extends EventEmitter {
   /** Every watched session's start, kept past the watch so a later exit can still be attributed. */
   private readonly starts = new Map<string, StartupPromptStart>();
   private readonly exitReported = new Set<string>();
+  /** Starts that showed a prompt, until the CLI is seen running past it. Kept for one that quit there. */
+  private readonly prompted = new Set<string>();
   private readonly startupWindowMs: number;
   private readonly reminderDelayMs: number;
 
@@ -100,18 +112,23 @@ export class StartupPromptWatcher extends EventEmitter {
     this.reminderDelayMs = options.reminderDelayMs ?? DEFAULT_REMINDER_DELAY_MS;
   }
 
-  /** Arm only configured CLI types; unknown types stay inert. */
+  /**
+   * Arm for any CLI: known prompts by their rules, others by the shape of a choice screen. A CLI type
+   * whose rules were emptied is left alone.
+   */
   watch(start: StartupPromptStart): void {
     this.finish(start.sessionId, true);
     this.starts.set(start.sessionId, start);
     this.exitReported.delete(start.sessionId);
-    let configured: StartupPromptRule[];
+    this.prompted.delete(start.sessionId);
+    let configured: StartupPromptRule[] | null;
     try {
       configured = this.options.getPrompts(start.cliType);
     } catch (error) {
       logger.warn(`[StartupPromptWatcher] Could not load prompts for ${start.cliType}: ${String(error)}`);
       return;
     }
+    if (!configured) return;
     const prompts = configured.flatMap((rule, index) => {
       if (!rule || typeof rule.regex !== 'string' || !rule.regex.trim()) {
         logger.warn(`[StartupPromptWatcher] Missing regex for ${start.cliType}[${index}]`);
@@ -124,14 +141,12 @@ export class StartupPromptWatcher extends EventEmitter {
       }
       return [{ source: rule.regex, regex }];
     });
-    if (!prompts.length) return;
-
     const state: WatchState = {
       ...start,
       prompts,
       ready: false,
       recheck: false,
-      startupTimer: setTimeout(() => this.endStartupWindow(start.sessionId), this.startupWindowMs),
+      startupTimer: setTimeout(() => { void this.endStartupWindow(start.sessionId); }, this.startupWindowMs),
     };
     this.watches.set(start.sessionId, state);
   }
@@ -163,7 +178,12 @@ export class StartupPromptWatcher extends EventEmitter {
     if (!state) return false;
     await this.check(state);
     if (this.watches.get(sessionId) !== state) return false;
-    return Boolean(state.blockedPrompt) || Boolean(this.options.awaitsReady?.(sessionId));
+    return Boolean(state.blockedPrompt) || (state.prompts.length > 0 && Boolean(this.options.awaitsReady?.(sessionId)));
+  }
+
+  /** Whether this start showed a prompt the CLI is not yet known to have got past. */
+  wasPrompted(sessionId: string): boolean {
+    return this.prompted.has(sessionId);
   }
 
   /** A held delivery found the CLI gone: say so once per spawn, for whoever started it. */
@@ -183,27 +203,32 @@ export class StartupPromptWatcher extends EventEmitter {
     this.finish(sessionId, false);
     this.starts.delete(sessionId);
     this.exitReported.delete(sessionId);
+    this.prompted.delete(sessionId);
   }
 
   dispose(): void {
     for (const sessionId of [...this.watches.keys()]) this.finish(sessionId, true);
     this.starts.clear();
     this.exitReported.clear();
+    this.prompted.clear();
     this.removeAllListeners();
   }
 
   /**
    * The window bounds watching a CLI that never shows a prompt. One still waiting on its answer stays
-   * watched: clearing blockedOn under a live prompt would release a held initial prompt into it.
+   * watched: clearing blockedOn under a live prompt would release a held initial prompt into it. The
+   * screen is read once more first, so a prompt painted a moment ago still holds.
    */
-  private endStartupWindow(sessionId: string): void {
+  private async endStartupWindow(sessionId: string): Promise<void> {
     const state = this.watches.get(sessionId);
     if (!state) return;
+    await this.check(state);
+    if (this.watches.get(sessionId) !== state) return;
     if (!state.blockedPrompt) {
-      this.finish(sessionId, true);
+      this.endWatch(sessionId);
       return;
     }
-    state.startupTimer = setTimeout(() => this.endStartupWindow(sessionId), this.startupWindowMs);
+    state.startupTimer = setTimeout(() => { void this.endStartupWindow(sessionId); }, this.startupWindowMs);
   }
 
   private async repeatIfStillBlocked(state: WatchState): Promise<void> {
@@ -224,41 +249,52 @@ export class StartupPromptWatcher extends EventEmitter {
     const run = async (): Promise<void> => {
       do {
         state.recheck = false;
-        let screen: string;
+        let rows: string[];
         try {
-          screen = (await this.options.readScreen(state.sessionId)).map(line => line.trimEnd()).join('\n');
+          rows = (await this.options.readScreen(state.sessionId)).map(line => line.trimEnd());
         } catch (error) {
           logger.debug(`[StartupPromptWatcher] Could not read screen for ${state.sessionId}: ${String(error)}`);
           return;
         }
         if (this.watches.get(state.sessionId) !== state) return;
-        this.judge(state, screen);
+        this.judge(state, rows);
       } while (state.recheck && this.watches.get(state.sessionId) === state);
     };
     state.checking = run().finally(() => { state.checking = undefined; });
     return state.checking;
   }
 
-  private judge(state: WatchState, screen: string): void {
+  private judge(state: WatchState, rows: string[]): void {
+    const screen = rows.join('\n');
     // A dialog's question sits above its options: when several rules match, the lowest on screen is
     // the one to name, since the current rules (which say how to answer) anchor on option labels.
     const found = state.prompts
       .map(prompt => ({ prompt, match: livePromptMatch(screen, prompt.regex) }))
       .filter(candidate => candidate.match)
       .sort((a, b) => (b.match?.index ?? 0) - (a.match?.index ?? 0))[0];
-    if (!found?.match) {
-      this.clearBlocked(state);
-      if (state.ready) this.finish(state.sessionId, true);
-      return;
-    }
-    state.excerpt = found.match[0];
-    if (state.blockedPrompt === found.prompt) return;
+    if (found?.match) return this.block(state, found.prompt, found.match[0]);
+    const choice = findOpenPrompt(rows);
+    if (choice) return this.block(state, UNKNOWN_CHOICE, choice);
+    this.clearBlocked(state);
+    if (state.ready) this.endWatch(state.sessionId);
+  }
+
+  /** Start-up is over. A CLI still running got past its prompts, so quitting later is no start-up exit. */
+  private endWatch(sessionId: string): void {
+    if (!this.options.hasCliExited?.(sessionId)) this.prompted.delete(sessionId);
+    this.finish(sessionId, true);
+  }
+
+  private block(state: WatchState, prompt: CompiledPrompt, excerpt: string): void {
+    state.excerpt = excerpt;
+    this.prompted.add(state.sessionId);
+    if (state.blockedPrompt === prompt) return;
 
     const wasBlocked = Boolean(state.blockedPrompt);
     this.clearReminder(state);
-    state.blockedPrompt = found.prompt;
+    state.blockedPrompt = prompt;
     if (!wasBlocked) this.updateBlockedOn(state.sessionId, 'startup-prompt');
-    this.emitBlocked(state, found.match[0], false);
+    this.emitBlocked(state, excerpt, false);
     state.reminderTimer = setTimeout(() => { void this.repeatIfStillBlocked(state); }, this.reminderDelayMs);
   }
 

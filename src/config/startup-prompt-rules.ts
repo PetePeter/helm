@@ -33,8 +33,10 @@ export interface FolderTrustPrompt {
   rule: StartupPromptRule;
   /** Case-insensitive regex for the accept option's label, as it reads after the cursor glyph. */
   acceptOption: string;
-  /** The cursor glyph that marks the selected option row. */
+  /** The cursor glyphs that can mark the selected option row, one character each. */
   selectedMarker: string;
+  /** Rules earlier releases shipped for this dialog; `rule` replaces them in a seeded config. */
+  supersededRules?: readonly string[];
   /** Steps the cursor toward the accept option. Absent: the accept option is the default and Helm never moves. */
   moveKey?: string;
 }
@@ -53,16 +55,18 @@ export const CLAUDE_FOLDER_TRUST: FolderTrustPrompt = {
 };
 
 /**
- * Codex (@openai/codex 0.163.0, codex.exe strings): "Trust this folder? Codex can read, edit, and run
- * files here … Your trust decision will be saved.", options "Trust and continue", "Open restricted",
- * …, "Quit". "Open restricted" is the one that saves nothing ("Opening will not change saved
- * trust."). No CLI flag trusts a folder for one run.
+ * Codex: "Trust this folder? Codex can read, edit, and run files here … Your trust decision will be
+ * saved." 0.163.0 offered "Trust and continue", "Open restricted", …, "Quit"; 0.178.0 offers "Trust and
+ * continue" and "Back to Agent Command Center". The rule anchors on the one label both have. Claude
+ * Code asks "Trust this folder?" too, with "No, exit" marked, so the question must never be the
+ * anchor. No CLI flag trusts a folder for one run.
  */
 export const CODEX_FOLDER_TRUST: FolderTrustPrompt = {
   provider: 'codex',
-  rule: { regex: 'open\\s+restricted' },
+  rule: { regex: 'trust\\s+and\\s+continue' },
+  supersededRules: ['open\\s+restricted'],
   acceptOption: '^(\\d+\\.\\s+)?trust\\s+and\\s+continue$',
-  selectedMarker: '\u203a',
+  selectedMarker: '\u203a>',
   moveKey: '\x1b[A',
 };
 
@@ -109,8 +113,10 @@ export function upgradeShippedStartupPrompts(config: CliTypeConfig): boolean {
   const current = FOLDER_TRUST_PROMPTS.find(prompt => prompt.provider === config.provider);
   if (!Array.isArray(rules) || !current) return false;
   // Earlier releases shipped the current rule with a trailing window (match had to end the output).
-  const superseded = rules.findIndex(entry => entry?.regex === `${current.rule.regex}${SUPERSEDED_TAIL}`);
-  if (superseded >= 0) {
+  const replaced = current.supersededRules ?? [];
+  const old = [...replaced, ...[current.rule.regex, ...replaced].map(regex => `${regex}${SUPERSEDED_TAIL}`)];
+  const superseded = rules.findIndex(entry => old.includes(entry?.regex));
+  if (superseded >= 0 && !rules.some(entry => entry?.regex === current.rule.regex)) {
     rules[superseded] = { ...current.rule };
     return true;
   }

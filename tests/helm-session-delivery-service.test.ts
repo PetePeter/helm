@@ -3,7 +3,8 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { scheduleSessionReloadPrompt } from '../src/session/session-reload-prompt.js';
+import { CliExitedError } from '../src/session/startup-prompt-gate.js';
+import { pendingStartup, scheduleSessionReloadPrompt } from '../src/session/session-reload-prompt.js';
 import { HelmSessionDeliveryService } from '../src/mcp/services/helm-session-delivery-service.js';
 import { buildHelmMsgDirective } from '../src/session/intersession-directive.js';
 import { ComfyUiSessionHost, registerComfyUiSessionHost } from '../src/session/comfyui/comfyui-session-host.js';
@@ -122,6 +123,39 @@ describe('HelmSessionDeliveryService', () => {
       await vi.runAllTimersAsync();
       await sent;
       expect(ptyManager.deliverText.mock.calls.some(c => c[1].includes('after-rename'))).toBe(true);
+    });
+
+    it('rejects every queued turn when the CLI quits during start-up, typing none of them', async () => {
+      const { service, receiver, ptyManager } = starting('/rename new');
+      ptyManager.deliverText.mockImplementationOnce(async () => { throw new CliExitedError(receiver.id); });
+      const sent = ['one', 'two'].map(text => service.sendDesktopChatTextToSession(receiver.id, text)
+        .then(() => 'sent', (error: unknown) => error));
+      await vi.runAllTimersAsync();
+      for (const outcome of await Promise.all(sent)) expect(outcome).toBeInstanceOf(CliExitedError);
+      expect(ptyManager.deliverText).toHaveBeenCalledTimes(1);
+      expect(ptyManager.write).not.toHaveBeenCalled();
+    });
+
+    it('rejects a queued turn when the CLI quits while the first prompt is being re-sent', async () => {
+      const deps = makeDeps();
+      const { service, receiver, ptyManager } = deps;
+      (ptyManager as any).getTerminalTail = () => ({ lastOutputAt: 0 });
+      let writes = 0;
+      ptyManager.deliverText.mockImplementation(async () => {
+        // Text and submit land; the verification's re-send finds the CLI gone.
+        if (++writes === 3) throw new CliExitedError(receiver.id);
+      });
+      scheduleSessionReloadPrompt({
+        sessionId: receiver.id, cliSessionName: 'new', isResume: false, contextText: 'first prompt',
+        cfg: { initialPromptDelay: 0 } as any, fallbackCompleteDelayMs: 0,
+        sessionManager: deps.sessionManager as any, ptyManager: ptyManager as any, configLoader: deps.configLoader as any,
+      });
+      const startup = pendingStartup(receiver as any)!.then(() => 'settled', (error: unknown) => error);
+      const sent = service.sendDesktopChatTextToSession(receiver.id, 'dir').then(() => 'sent', (error: unknown) => error);
+      await vi.runAllTimersAsync();
+      expect(await startup).toBeInstanceOf(CliExitedError);
+      expect(await sent).toBeInstanceOf(CliExitedError);
+      expect(writes).toBe(3);
     });
 
     it('rejects a held turn when the session closes before release', async () => {

@@ -14,7 +14,7 @@ import { worktreePathFor } from '../src/session/factory-git.js';
 import { CLAUDE_FOLDER_TRUST, CODEX_FOLDER_TRUST, COPILOT_FOLDER_TRUST, LEGACY_TRUST_FOLDER_PROMPT } from '../src/config/startup-prompt-rules.js';
 import { TerminalScreenBuffer } from '../src/session/terminal-screen-buffer.js';
 import { CLAUDE_TRUST_CAPTURE_SIZE, claudeTrustCapture } from './fixtures/claude-folder-trust-capture.js';
-import { knownStartupPromptText } from './fixtures/startup-prompts.js';
+import { codex178FolderTrust, knownStartupPromptText } from './fixtures/startup-prompts.js';
 import type { HookProvider } from '../src/session/hooks/hook-normaliser.js';
 import type { SessionInfo } from '../src/types/session.js';
 
@@ -186,6 +186,24 @@ describe('answerFactoryFolderTrust', () => {
     await expect(t.answer(CODEX_FOLDER_TRUST.rule.regex)).resolves.toBe(true);
     expect(t.writes).toEqual([ENTER]);
     expect(tui.labels[tui.state.selected]).toBe('1. Trust and continue');
+  });
+
+  it.each(['\u203a', '>'])('codex 0.178: accepts for a factory member with cursor %s, and leaves an ordinary session to its user', async cursor => {
+    const screen = codex178FolderTrust.replace('\u203a', cursor);
+    const member = setup({}, await fakeTui(screen, cursor, 0), 'codex');
+    await expect(member.answer(CODEX_FOLDER_TRUST.rule.regex)).resolves.toBe(true);
+    expect(member.writes).toEqual([ENTER]);
+
+    // The dialog names no folder, so Helm cannot tell which one it would trust.
+    const ordinary = setup({ factoryId: undefined }, await fakeTui(screen, cursor, 0), 'codex');
+    await expect(ordinary.answer(CODEX_FOLDER_TRUST.rule.regex)).resolves.toBe(false);
+    expect(ordinary.writes).toEqual([]);
+  });
+
+  it('answers no choice screen that no rule names', async () => {
+    const t = setup({}, await codexTui(), 'codex');
+    await expect(t.answer('')).resolves.toBe(false);
+    expect(t.writes).toEqual([]);
   });
 
   it('copilot: presses Enter only after seeing "Yes" (this session only) selected', async () => {
