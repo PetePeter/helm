@@ -4,6 +4,7 @@ import type { PlanManager } from '../plan-manager.js';
 import type { SessionRemovedEvent } from '../../types/session.js';
 import { minutesLeft, type NotePoolLimits } from './note-clock.js';
 import { PlanNoteFeed } from './note-feed.js';
+import { isUsersQuestion } from './note-pool.js';
 import { ToldStore } from './told-store.js';
 
 export interface PlanNotes {
@@ -28,7 +29,9 @@ export function attachPlanNotes(options: {
       const plans = [...planManager.getDoingForSession(sessionId), ...(fresh ? [fresh] : [])];
       return [...new Map(plans.map(({ id, humanId }) => [id, { id, humanId }])).values()];
     },
-    notesOf: (sessionId, planId) => memoryManager.listRecordsForSession(sessionId, { planId }),
+    // The plan's conversation brings the user's question itself; here it is news only once somebody worked on it.
+    notesOf: (sessionId, planId) => memoryManager.listRecordsForSession(sessionId, { planId })
+      .filter((note) => !isUsersQuestion(note) || note.taken || note.tried || note.answeredBy),
     getNote: (id) => memoryManager.getRecord(id),
     nameOf: (sessionId) => sessionManager.getSession(sessionId)?.name,
     minutesLeft: (taken) => minutesLeft(taken, options.noteLimits(), Date.now()),

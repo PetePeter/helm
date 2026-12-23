@@ -36,6 +36,7 @@ import { MCP_TOOLS } from '../mcp/tools/definitions.js';
 import { HARD_DENY_TOOLS } from '../mcp/peer/inbound-call-gate.js';
 import { PeerRateLimiter } from '../mcp/peer/rate-limiter.js';
 import { mobileAuthContext } from './mobile-identity.js';
+import type { PlanChat } from '../session/plan-chat/plan-chat.js';
 import type { MobileDeviceStore } from './mobile-device-store.js';
 import type { PcStats } from '../types/pc-stats.js';
 
@@ -108,6 +109,24 @@ export const RESERVED_TIMESHEET_METHOD = '__timesheet__';
  */
 export const RESERVED_BROADCAST_PREVIEW_METHOD = '__broadcast_preview__';
 export const RESERVED_BROADCAST_SEND_METHOD = '__broadcast_send__';
+
+/**
+ * The user's conversation with a plan (docs/plan-chat.md). Reserved for the same reason as the
+ * broadcast: no AI tool may write as the user. Each takes the grant of the tool it resembles, and
+ * always answers for the device's own profile.
+ */
+export const RESERVED_PLAN_CHAT_READ_METHOD = '__plan_chat_read__';
+export const RESERVED_PLAN_NOTEBOOK_METHOD = '__plan_notebook__';
+export const RESERVED_PLAN_CHAT_SEND_METHOD = '__plan_chat_send__';
+
+const PLAN_CHAT_METHODS: ReadonlyMap<string, { grant: string; call: keyof MobilePlanChat }> = new Map([
+  [RESERVED_PLAN_CHAT_READ_METHOD, { grant: 'plan_get', call: 'read' }],
+  [RESERVED_PLAN_NOTEBOOK_METHOD, { grant: 'plan_get', call: 'notebook' }],
+  [RESERVED_PLAN_CHAT_SEND_METHOD, { grant: 'session_send_text', call: 'sendFromUser' }],
+]);
+
+/** The slice of PlanChat a phone reaches. */
+export type MobilePlanChat = Pick<PlanChat, 'read' | 'notebook' | 'sendFromUser'>;
 
 /**
  * How busy the PC is (docs/pc-stats.md). Read-only, so any device the registry trusts may ask.
@@ -300,6 +319,8 @@ export interface MobileGateDeps {
     preview: (userProfileId: string) => Promise<unknown>;
     send: (params: unknown, userProfileId: string) => Promise<unknown>;
   };
+  /** The plan conversations of one profile. Absent means all three methods are denied, the safe default. */
+  planChat?: (userProfileId: string) => MobilePlanChat;
 }
 
 export const RESERVED_WALKTHROUGH_METHOD = '__walkthrough_command__';
@@ -314,6 +335,7 @@ export class MobileGate {
   private readonly ringAnswered: MobileGateDeps['ringAnswered'];
   private readonly timesheet: MobileGateDeps['timesheet'];
   private readonly broadcast: MobileGateDeps['broadcast'];
+  private readonly planChat: MobileGateDeps['planChat'];
   private readonly pcStats: MobileGateDeps['pcStats'];
   private readonly profileExists: MobileGateDeps['profileExists'];
   private readonly adminGuard: MobileGateDeps['adminGuard'];
@@ -328,6 +350,7 @@ export class MobileGate {
     this.ringAnswered = deps.ringAnswered;
     this.timesheet = deps.timesheet;
     this.broadcast = deps.broadcast;
+    this.planChat = deps.planChat;
     this.pcStats = deps.pcStats;
     this.profileExists = deps.profileExists;
     this.adminGuard = deps.adminGuard;
@@ -438,6 +461,21 @@ export class MobileGate {
         const result = method === RESERVED_BROADCAST_PREVIEW_METHOD
           ? await this.broadcast.preview(device.userProfileId)
           : await this.broadcast.send(params, device.userProfileId);
+        this.logOutcome(deviceId, method, 'ok');
+        return result;
+      } catch (err) {
+        this.logOutcome(deviceId, method, 'error', (err as { constructor?: { name?: string } })?.constructor?.name ?? 'Error');
+        throw new GateError(JSONRPC_SERVER_ERROR, err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    // 2b''''''. The user's conversation with a plan.
+    const planCall = PLAN_CHAT_METHODS.get(method);
+    if (planCall) {
+      if (!this.planChat || !this.isToolAllowed(deviceId, planCall.grant)) return this.denied(deviceId, method);
+      this.consumeOrThrow(deviceId, method);
+      try {
+        const result = this.planChat(device.userProfileId)[planCall.call](params);
         this.logOutcome(deviceId, method, 'ok');
         return result;
       } catch (err) {

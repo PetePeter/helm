@@ -419,6 +419,10 @@ export const PRELOAD_API_DOMAINS = {
     'chatSend',
     'broadcastPreview',
     'broadcastSend',
+    'planChatRead',
+    'planChatNotebook',
+    'planChatSend',
+    'onPlanChatChanged',
     'onChatEntry',
   ],
   update: [

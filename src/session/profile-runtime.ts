@@ -16,6 +16,8 @@ import type { NotePool } from './plan-notes/note-pool.js';
 import type { MemoryPersistence } from './memory-persistence.js';
 import type { PlanAttachmentManager } from './plan-attachment-manager.js';
 import type { PlanManager } from './plan-manager.js';
+import type { PlanChat } from './plan-chat/plan-chat.js';
+import type { PlanChatFeed } from './plan-chat/plan-chat-feed.js';
 import type { PlanNoteFeed } from './plan-notes/note-feed.js';
 import type { ProjectStore } from './project-store.js';
 import type { RecycleBinManager } from './recycle-bin-manager.js';
@@ -60,6 +62,8 @@ export interface ProfileRuntime {
   readonly memoryAttachmentManager: MemoryAttachmentManager;
   readonly planAttachmentManager: PlanAttachmentManager;
   readonly planNotes: PlanNoteFeed;
+  readonly planChat: PlanChat;
+  readonly planChatFeed: PlanChatFeed;
   readonly skillManager: SkillManager;
   readonly skillAnalyticsManager: SkillAnalyticsManager;
   readonly timeTracker: TimeTracker;

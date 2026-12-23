@@ -139,6 +139,7 @@ export function writeNote(
     delete next.stuck;
     delete next.emptyReturns;
     delete next.answeredBy;
+    delete next.answeredBySessionId;
   }
   return next;
 }

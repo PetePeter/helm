@@ -152,6 +152,10 @@ export interface MemoryRecord {
   stuck?: NoteStuck;
   /** The checked note that answers this one. */
   answeredBy?: string;
+  /** Who settled this one with it, which need not be who wrote it. */
+  answeredBySessionId?: string;
+  /** The user's request that asked this, so a retry finds the question instead of asking it twice. */
+  userRequestId?: string;
   /** Who first wrote this as a guess; stays when the guess turns out to be a fact or a dead end. */
   guessedBySessionId?: string;
   attachments: MemoryAttachment[];
@@ -414,6 +418,8 @@ export const POOL_FIELD_SHAPES = {
   stuck: (value) => typeof value === 'object' && value !== null
     && isFilledString((value as NoteStuck).by) && isDate((value as NoteStuck).at),
   answeredBy: isFilledString,
+  answeredBySessionId: isFilledString,
+  userRequestId: isFilledString,
   guessedBySessionId: isFilledString,
 } satisfies Partial<Record<keyof MemoryRecord, (value: unknown) => boolean>>;
 export const POOL_FIELDS = Object.keys(POOL_FIELD_SHAPES) as Array<keyof typeof POOL_FIELD_SHAPES>;

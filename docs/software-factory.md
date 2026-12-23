@@ -375,6 +375,10 @@ graph LR
 - **If the lead goes**, the next claimant leads by order but still may not land, and the lead's branch is
   kept. Handing the work over is not built yet.
 
+**The user can write to a plan** ([plan-chat.md](plan-chat.md)). The message goes to the sessions on it, and its
+sequence manager gets a copy; without one, whoever started those sessions does. The copy asks for nothing, but the
+manager must give no order that goes against it.
+
 #### Asking for a huddle
 
 A worker cannot start sessions. The lead of a plan asks its manager with

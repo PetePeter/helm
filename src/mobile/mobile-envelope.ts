@@ -209,6 +209,8 @@ export interface MobileChatRecord {
   contextRed?: number;
   /** The user's message was a broadcast to many sessions (docs/broadcast.md). Absent = a normal message. */
   broadcast?: true;
+  /** The message answers what the user wrote to this plan (docs/plan-chat.md). Absent = a normal message. */
+  planId?: string;
 }
 
 /**
@@ -338,6 +340,8 @@ export interface ChatRecordInput {
   contextRed?: number;
   /** The user's message was a broadcast to many sessions (docs/broadcast.md). Absent = a normal message. */
   broadcast?: true;
+  /** The message answers what the user wrote to this plan (docs/plan-chat.md). Absent = a normal message. */
+  planId?: string;
 }
 
 /**
@@ -435,6 +439,7 @@ export function encodeChat(input: ChatRecordInput): Buffer {
   if (input.contextAmber !== undefined) record.contextAmber = input.contextAmber;
   if (input.contextRed !== undefined) record.contextRed = input.contextRed;
   if (input.broadcast) record.broadcast = true;
+  if (input.planId !== undefined) record.planId = input.planId;
   return encode(record);
 }
 

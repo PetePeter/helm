@@ -44,6 +44,8 @@ export class SessionManager extends EventEmitter {
   constructor(projectStore?: ProjectStore);
   constructor(optionsOrProjectStore?: { userProfileId: string; sessionsFile: string; projectStore?: ProjectStore } | ProjectStore) {
     super();
+    // Each feature of a profile listens once; Node's default of 10 would report that as a leak.
+    this.setMaxListeners(30);
     if (optionsOrProjectStore && 'userProfileId' in optionsOrProjectStore) {
       this.userProfileId = optionsOrProjectStore.userProfileId;
       this.hasExplicitProfileIdentity = Boolean(optionsOrProjectStore.userProfileId.trim());

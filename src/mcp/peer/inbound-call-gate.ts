@@ -91,6 +91,8 @@ export const HARD_DENY_TOOLS: ReadonlySet<string> = new Set<string>([
   'mobile_pair_cancel',
   'mobile_device_list',
   'mobile_device_allow',
+  // The one answer to what the user wrote to a plan: only a local session on that plan owes it.
+  'plan_reply',
   // Fleet management tools are local admin capabilities. A synthetic inbound
   // peer identity must never inherit the host admin profile when routed.
   'peer_list',

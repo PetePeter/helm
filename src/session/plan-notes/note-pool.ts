@@ -55,10 +55,14 @@ export class NotePool {
     private readonly leadIdOf: (sessionId: string) => string | undefined = () => undefined,
   ) {}
 
-  /** Every open note of a plan, free or taken. With a session, without the guesses held back from it. */
+  /**
+   * Every open note of a plan, free or taken, the user's own questions first.
+   * With a session, without the guesses held back from it.
+   */
   poolOf(planId: string, forSessionId?: string): PoolItem[] {
     return this.openNotes(planId)
       .filter((note) => forSessionId === undefined || !this.memory.isHeldBack(forSessionId, note.id))
+      .sort((a, b) => Number(isUsersQuestion(b)) - Number(isUsersQuestion(a)))
       .map((note) => ({
         id: note.id,
         kind: note.kind!,
@@ -136,6 +140,7 @@ export class NotePool {
     this.memory.changePool([id], (record, state) => {
       delete record.taken;
       record.answeredBy = factId;
+      record.answeredBySessionId = sessionId;
       if (!state.edges.some((edge) => edge.fromId === factId && edge.toId === id)) {
         state.edges.push({ fromId: factId, toId: id, type: 'supports' });
       }
@@ -185,6 +190,11 @@ export class NotePool {
     return this.memory.listRecords().filter((record) => record.planId === planId && record.dormantSince === undefined
       && isOpenKind(record.kind) && !record.answeredBy);
   }
+}
+
+/** The user is waiting for the answer, so it goes before everything the sessions ask themselves. */
+export function isUsersQuestion(note: Pick<MemoryRecord, 'kind' | 'sessionId'>): boolean {
+  return note.kind === 'question' && !note.sessionId;
 }
 
 function closedBecause(note: MemoryRecord): string {

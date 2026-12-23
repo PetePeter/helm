@@ -75,6 +75,8 @@ export const SESSIONS_CHANGE_KIND = 'sessions';
 export const USER_TASKS_CHANGE_KIND = 'userTasks';
 /** The `changes` kind telling a phone a factory was paused or resumed; it refetches factory_summary. */
 export const FACTORIES_CHANGE_KIND = 'factories';
+/** The `changes` kind telling a phone that a plan's conversation or notebook moved; it refetches the plan it shows. */
+export const PLAN_CHAT_CHANGE_KIND = 'planChat';
 
 /**
  * The least time between two notices to one phone. A visible phone refetches
@@ -176,6 +178,7 @@ export class MobileChatBridge implements ChatBridge {
    */
   private userTaskSeq = 0;
   private factorySeq = 0;
+  private planChatSeq = 0;
   private readonly sessionNoticeOwed = new Map<string, { profileId: string; seq: number }>();
   /** Notices waiting out the gap, so a burst of moves schedules one send. */
   private readonly sessionNoticeTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -243,6 +246,7 @@ export class MobileChatBridge implements ChatBridge {
       at: this.now(),
       ...(message.originId ? { originId: message.originId } : {}),
       ...(message.broadcast ? { broadcast: true as const } : {}),
+      ...(message.planId ? { planId: message.planId } : {}),
       ...(message.filePath ? { filePath: message.filePath } : {}),
       ...(message.asVoice ? { voice: true } : {}),
       // The ids are what the phone can actually act on; the path beside them is
@@ -449,6 +453,12 @@ export class MobileChatBridge implements ChatBridge {
    */
   sendFactoriesChanged(profileId: string): boolean {
     const payload = encodeChanges(FACTORIES_CHANGE_KIND, ++this.factorySeq);
+    return this.linkedMachines(profileId).map(machineId => this.send(machineId, payload)).some(Boolean);
+  }
+
+  /** Something a plan's conversation or notebook shows has changed. Same shape as the two above. */
+  sendPlanChatChanged(profileId: string): boolean {
+    const payload = encodeChanges(PLAN_CHAT_CHANGE_KIND, ++this.planChatSeq);
     return this.linkedMachines(profileId).map(machineId => this.send(machineId, payload)).some(Boolean);
   }
 

@@ -98,6 +98,7 @@ import { HelmMemoryService, type MemoryExportResult, type WrittenMemory } from '
 import { HelmUserTaskService } from './services/helm-user-task-service.js';
 import type { UserTaskManager } from '../session/user-task-manager.js';
 import type { MemoryAttachmentManager } from '../session/memory-attachment-manager.js';
+import type { PlanChat } from '../session/plan-chat/plan-chat.js';
 import type { NotePool, TakeResult } from '../session/plan-notes/note-pool.js';
 import type { CreateMemoryInput, MemoryManager, UpdateMemoryInput } from '../session/memory-manager.js';
 import type { RecycleBinManager } from '../session/recycle-bin-manager.js';
@@ -397,6 +398,7 @@ export class HelmControlService extends EventEmitter {
   private readonly planSequenceService: HelmPlanSequenceService;
   private readonly planAttachmentService: HelmPlanAttachmentService;
   private readonly chatService: HelmChatService;
+  private planChat: Pick<PlanChat, 'reply'> | null = null;
   private phoneRinger: ((sessionId: string, reason: string) => boolean) | null = null;
   private callTransferrer: ((fromSessionId: string, toSessionId: string, line: string) => boolean) | null = null;
   private ringRetry: RingRetry | null = null;
@@ -880,6 +882,16 @@ export class HelmControlService extends EventEmitter {
    */
   setArtifactUploadService(service: import('../mobile/mobile-artifact-upload.js').MobileArtifactUploadService): void {
     this.artifactUploadService = service;
+  }
+
+  /** Sessions can only answer through it: nothing here writes as the user. */
+  setPlanChat(chat: Pick<PlanChat, 'reply'>): void {
+    this.planChat = chat;
+  }
+
+  replyToPlanMessage(sessionId: string, message: string, messageId?: string): { planId: string; entryId: string } {
+    if (!this.planChat) throw new Error('The plan conversation is not available');
+    return this.planChat.reply(sessionId, message, messageId);
   }
 
   /** Wire the durable, authenticated-session-scoped memory MCP facade. */

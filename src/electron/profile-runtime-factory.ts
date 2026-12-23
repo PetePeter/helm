@@ -7,6 +7,7 @@ import { SessionManager } from '../session/manager.js';
 import { PlanManager, type PlanCompletionParticipants } from '../session/plan-manager.js';
 import { describePlanNotes, isPlanClosed } from '../session/closed-plan-notes.js';
 import { attachPlanNotes } from '../session/plan-notes/attach.js';
+import { attachPlanChat } from '../session/plan-chat/attach.js';
 import { ArtifactManager } from '../session/artifact-manager.js';
 import { ArtifactAttachmentManager } from '../session/artifact-attachment-manager.js';
 import { ArtifactTempRegistry, attachSessionTempCleanup } from '../session/artifact-temp-registry.js';
@@ -218,6 +219,10 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
   };
   planManager.on('plan:changed', returnAbandonedNotes);
   sessionManager.on('sessions:restored', startReturningNotes);
+  // After the listeners above: it reads the claims and takes they settle.
+  const planChat = attachPlanChat({
+    dir: paths.planChatsDir, memoryManager, notePool, planManager, sessionManager, projectStore, membersOfPlan,
+  });
   const patternMatcher = new PatternMatcher(
     (sessionId, data) => ptyManager.deliverText(sessionId, data),
     // Built-ins follow the user's rules so user rule indices stay stable for cooldowns and edits.
@@ -327,6 +332,8 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     memoryAttachmentManager,
     planAttachmentManager,
     planNotes: planNotes.feed,
+    planChat: planChat.chat,
+    planChatFeed: planChat.feed,
     skillManager,
     skillAnalyticsManager,
     timeTracker,
@@ -346,6 +353,7 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
       startupPromptWatcher.dispose();
       timeTracker.flush();
       planNotes.dispose();
+      planChat.dispose();
       // Writes pending now, then write-through: nothing is left to a timer in a runtime that is going away.
       artifactManager.dispose();
     },

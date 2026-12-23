@@ -228,6 +228,7 @@ vi.mock('../src/mcp/helm-control-service.js', () => ({
     this.setFactoryManager = vi.fn();
     this.setArtifactUploadService = vi.fn();
     this.setMemoryManager = vi.fn();
+    this.setPlanChat = vi.fn();
     this.setRecycleBinService = vi.fn();
     this.getSuggestedPlanService = vi.fn().mockReturnValue(undefined);
     this.setHandoverDelivery = vi.fn();

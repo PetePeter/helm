@@ -1,3 +1,4 @@
+import { PlanChatWaker } from '../session/plan-chat/plan-chat-waker.js';
 import { factoryRepoDir } from '../session/factory-repos.js';
 import { dirname, join } from 'node:path';
 import { statSync } from 'node:fs';
@@ -45,6 +46,7 @@ import { getProfileConfigDir } from '../utils/app-paths.js';
 import { createProfileRuntime } from './profile-runtime-factory.js';
 import { promptSubmitSignal } from '../session/prompt-submit-signal.js';
 import { unsentInput } from '../session/unsent-input.js';
+import { screenToTypeInto, type TypeIntoFacts } from '../session/can-type-into.js';
 import { renderHookInjection } from '../session/hooks/hook-injections.js';
 import { sweepEtaOverruns } from '../session/eta-overrun-watchdog.js';
 import type { ProfileRuntime } from '../session/profile-runtime.js';
@@ -168,6 +170,18 @@ export class ProfileRuntimeComposition {
     this.deliveryServices.set(profile.id, delivery);
     this.trackSessionCleanup(profile.id, bindWalkthroughIssues(this.walkthroughManager, runtime,
       (id, text) => delivery.sendTextToSession(id, text, { senderSessionId: 'helm', senderSessionName: 'Helm' })));
+    const planChatWaker = new PlanChatWaker({
+      chat: runtime.planChat,
+      feed: runtime.planChatFeed,
+      getPlan: id => runtime.planManager.getItem(id),
+      whyNotType: id => this.whyNotType(runtime, id),
+      send: (id, line, guard) => new Promise<boolean>((resolve, reject) => {
+        delivery.sendSystemReminder(id, line, { literal: true, guard, onVerification: resolve })
+          // Nothing verifies a line given to an API tool: it has it once the write returns.
+          .then(() => { if (runtime.sessionManager.getSession(id)?.apiTool) resolve(true); }, reject);
+      }),
+    });
+    this.trackSessionCleanup(profile.id, () => planChatWaker.dispose());
     this.quickCompactHandlers.set(profile.id, async (id, prompt) => {
       await delivery.quickCompactSession(id, { handover: prompt });
     });
@@ -219,6 +233,28 @@ export class ProfileRuntimeComposition {
     }
   }
 
+  private typeIntoFacts(): Omit<TypeIntoFacts, 'startedAt' | 'now'> {
+    return {
+      isRunning: id => this.ptyManager.has(id),
+      hasCliExited: id => this.ptyManager.hasCliLeftShell(id),
+      hookSeen: id => promptSubmitSignal.lastAt(id) !== undefined,
+      hasUnsentInput: id => unsentInput.has(id),
+      readScreen: id => this.ptyManager.getTerminalViewport(id),
+    };
+  }
+
+  /** Why a line of the plan's conversation may not be typed into the session now (docs/plan-chat.md). */
+  private async whyNotType(runtime: ProfileRuntime, sessionId: string): Promise<string | null> {
+    const getSession = () => runtime.sessionManager.getSession(sessionId);
+    const session = getSession();
+    // Helm hosts it: no input box to disturb and no question a key could answer.
+    if (session?.apiTool) return session.frozen ? 'frozen' : null;
+    const startedAt = runtime.noteDeadlines.sessionsBackAt;
+    if (startedAt === null) return 'its sessions are not back yet';
+    const look = await screenToTypeInto(getSession, { ...this.typeIntoFacts(), startedAt, now: Date.now });
+    return 'refused' in look ? look.refused : null;
+  }
+
   /** Plan notes held too long go back to their pool, in every profile (docs/memory.md). */
   async sweepNotePools(): Promise<void> {
     await Promise.all(this.registry.all().map(async runtime => {
@@ -226,11 +262,7 @@ export class ProfileRuntimeComposition {
       if (!delivery) return;
       try {
         await runtime.noteDeadlines.sweep({
-          isRunning: id => this.ptyManager.has(id),
-          hasCliExited: id => this.ptyManager.hasCliLeftShell(id),
-          hookSeen: id => promptSubmitSignal.lastAt(id) !== undefined,
-          hasUnsentInput: id => unsentInput.has(id),
-          readScreen: id => this.ptyManager.getTerminalViewport(id),
+          ...this.typeIntoFacts(),
           interrupt: (id, isCancelled) => delivery.interruptTurn(id, isCancelled),
           prompt: (id, text, guard) => delivery.sendSystemReminder(id, text, { guard, literal: true }),
           render: (_id, notice) => renderHookInjection(notice.id, notice.values, runtime.configLoader.getHookInjectionOverrides()),

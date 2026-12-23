@@ -82,6 +82,13 @@ export interface UpdateMemoryInput extends NoteInput {
   content?: string;
 }
 
+/** Where a note of the user goes, and the request that asked for it. */
+export interface UserNotePlace {
+  planId: string;
+  projectId: string | null;
+  requestId?: string;
+}
+
 export class MemoryManager extends EventEmitter {
   private state: MemoryState;
   private readonly persistSink?: (state: MemoryState) => void;
@@ -270,11 +277,20 @@ export class MemoryManager extends EventEmitter {
     return this.createRecord(sessionId, input);
   }
 
-  private createRecord(sessionId: string | undefined, input: CreateMemoryInput): MemoryRecord {
+  /** A note the user writes on a plan: it has a place, but no session as its author. */
+  createForUser(input: CreateMemoryInput, place: UserNotePlace): MemoryRecord {
+    return this.createRecord(undefined, input, place);
+  }
+
+  private createRecord(
+    sessionId: string | undefined,
+    input: CreateMemoryInput,
+    place?: UserNotePlace,
+  ): MemoryRecord {
     // Provenance is resolved here and nowhere else. It cannot be reconstructed
     // later — a plan's sessionId is overwritten by whoever claims it next.
-    const projectId = sessionId ? this.resolveSessionProject?.(sessionId) ?? null : null;
-    const planId = sessionId ? this.resolveSessionPlan?.(sessionId) ?? null : null;
+    const projectId = sessionId ? this.resolveSessionProject?.(sessionId) ?? null : place?.projectId ?? null;
+    const planId = sessionId ? this.resolveSessionPlan?.(sessionId) ?? null : place?.planId ?? null;
     const timestamp = this.now();
     const record = writeNote({
       id: this.idFactory(),
@@ -285,6 +301,7 @@ export class MemoryManager extends EventEmitter {
       updatedAt: timestamp,
       ...(projectId ? { projectId } : {}),
       ...(planId ? { planId } : {}),
+      ...(place?.requestId ? { userRequestId: place.requestId } : {}),
       ...(input.agentRun ? { agentRun: true } : {}),
       ...(input.summary ? { summary: true } : {}),
       attachments: [],

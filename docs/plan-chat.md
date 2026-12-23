@@ -1,0 +1,172 @@
+# Talk to a plan: the plan's conversation
+
+The user writes to a plan, not to a session. Helm brings the message to the sessions on it, and one
+of them answers. This page is the contract for both screens; the types are in `src/types/plan-chat.ts`.
+
+```mermaid
+sequenceDiagram
+    participant U as User (desktop or phone)
+    participant H as Helm
+    participant L as Lead
+    participant B as Other session
+    U->>H: "How far are you?" to everyone
+    H-->>B: next hook: the message, "the lead answers"
+    H-->>L: next hook: the message, "you answer"
+    L->>H: plan_reply
+    H-->>U: the answer, in the plan and in the lead's chat
+```
+
+## Who a message is for
+
+| Target | Who is told | Who answers |
+|--------|-------------|-------------|
+| `everyone` | Every session on the plan | The lead. If it is frozen or out of quota: the next session on the plan that is not |
+| `question` | Every session on the plan, until it is settled | Whoever takes it, also after it is settled. It is the first note in the [pool](memory.md#the-pool-of-a-plan), ahead of the sessions' own |
+| `session` | That session | That session |
+
+- A session is on a plan while it is among the plan's claims. The first live one leads.
+- In a factory the plan's manager gets a copy of every message, marked "for your information".
+- **One answer per message.** Another session that tries is told who answers. The one who answered may
+  add to it by passing `messageId`.
+- **Settled is not answered.** A question in the pool can be settled with anybody's fact, but `answered` is only
+  true after a `plan_reply`. Whoever settled it owes the user that answer; if that session is gone, frozen or out
+  of quota, the lead does.
+- What the user writes is an instruction, not a checked fact. The hook text says so.
+
+## How a message arrives
+
+1. **A session that works** reads it in its next hook, whole. A message that does not fit waits for the
+   hook after that; it is never cut.
+2. **Nobody works:** the session that has to answer is woken with one line, and that prompt's hook
+   brings the message.
+3. **A CLI without hooks** gets the message itself as soon as it is quiet. It is written once, also when
+   Helm did not see it arrive.
+4. **A settled question without an answer:** the session that owes it is reminded with one line, once, when it
+   is quiet.
+5. **After a compaction or clear** the messages come again while the plan is open.
+
+**Helm types only where it is safe**, by the same rules as for the [pool](memory.md#the-pool-of-a-plan)
+(`src/session/can-type-into.ts`): not over unsent text of the user, not into an open question, not into a session
+it has not heard from since it started. This is checked before the text, before Enter and before every retry. What is
+not safe waits: Helm looks again every 30 seconds, and a hook of the session brings the message in any case.
+
+One prompt can be too small for all messages. Only those it really brought count as delivered; the rest gets a wake
+of its own once the session is quiet.
+
+A message nobody can act on is kept. The conversation gets one `helm` line per reason, and the message
+carries `waiting`:
+
+| `waiting` | Reason |
+|-----------|--------|
+| `nobody` | No session is on the plan. The next one that joins reads it first |
+| `unavailable` | Everybody on it is frozen or out of quota |
+| `frozen`, `quota` | The picked session is |
+| `left` | The picked session left before it read the message |
+
+## Who can write as the user
+
+Only the user, through the desktop's IPC or a paired phone. `PlanChat.sendFromUser` takes no author, and
+no MCP tool calls it. A session has one tool, `plan_reply { message, messageId? }`, which always writes as
+the session that called it. Phones and fleet peers cannot call `plan_reply`.
+
+A phone reads and writes the plans of its own user profile. Any other plan answers `Plan not found`,
+exactly like one that does not exist. Plans of a project with private memories are included: it is the
+user's own phone.
+
+## Contract
+
+| | Conversation | Notebook | Send | Something moved |
+|---|---|---|---|---|
+| Desktop | `planChatRead(input)` | `planChatNotebook({ planId })` | `planChatSend(input)` | `onPlanChatChanged(({ planId }) => ...)` |
+| IPC channel | `planChat:read` | `planChat:notebook` | `planChat:send` | `planChat:changed` |
+| Phone `call` method | `__plan_chat_read__` | `__plan_notebook__` | `__plan_chat_send__` | `changes` record, `kind: "planChat"` |
+| Phone needs the grant | `plan_get` | `plan_get` | `session_send_text` | none |
+| Input | `PlanChatReadInput` | `{ planId }` | `PlanChatSendInput` | |
+| Answer | `PlanChatView` | `PlanNotebookView` | `PlanChatSendResult` | |
+
+`planId` is the plan's UUID, not its P-number. Desktop answers are `{ ok: true, ...answer }` or
+`{ ok: false, error }`, for the active profile. The phone gets the bare answer or an `error` record;
+`Tool not permitted` means the phone lacks the grant or the desktop is too old: hide the feature.
+
+### Reading
+
+```js
+{ planId, before?, limit? }    // limit: 100 if absent, at most 200
+```
+
+- `entries` are oldest first. Without `before` they are the newest page. While `more` is true, read again
+  with `before` = the `id` of the first entry you have.
+- An entry can change later (`seen`, `answered`, `waiting`, `takenBy`), so replace entries by `id`.
+- A phone should ask for small pages, about 30: a message can be 4,000 characters.
+
+| `from` | Show it as |
+|--------|-----------|
+| `user` | The user's message. `target` says to whom; `seen` is "seen by 2 of 3". `takenBy`: who has the question |
+| `session` | The answer of `author`. `replyToKind: "question"` reads "answering your question"; `factsAdded` counts facts it wrote in between |
+| `fact` | One small line: `author` found a fact |
+| `helm` | Helm's own line about the message `about` |
+
+Skip a `from` you do not know.
+
+`members` has the sessions on the plan now, the lead first: `activity`, `frozen`, `outOfQuota`, and `taken`,
+the note it works on. `plan.open: false` means the plan is done: show the conversation, hide the input.
+
+**Colours.** Each person has a `colour`: 1, 2, 3 and so on. It is decided here, so desktop and phone agree; each
+screen maps the numbers to its own palette and repeats it past the end. A session keeps its number while
+it is on the plan. The number of one that left may go to the next, and `0` means it never had one.
+
+### The notebook
+
+`open` is the pool in the order it is taken, the user's questions first. `facts`, `deadEnds` and `other`
+are newest first. A note without `author` is the user's. Every guess is shown: the
+[independent start](memory.md#independent-start) holds them back from sessions, not from the user.
+
+### Sending
+
+```js
+{ requestId, planId, target: { kind: 'everyone' } | { kind: 'question' } | { kind: 'session', sessionId }, text }
+```
+
+- `requestId`: 8 to 100 letters, digits, `-` or `_`. Make one per message and reuse it for every retry. The
+  same id never sends twice, also after a restart; with another text it is refused. A question carries it on its
+  note, so a retry after a failed send finds that note and what was done on it.
+- `text`: 1 to 4,000 characters.
+- The result is `{ entryId, waiting? }`; `entryId` equals the `requestId`.
+- Refused, with a text the user can read: a closed plan, and a session that is no longer on the plan.
+
+### Following along
+
+Both notices carry no content; read again.
+
+- **Desktop:** at most one per plan every 250 ms, and only for the active profile. It covers the
+  conversation, the notebook and the members. It starts once a plan was read or written to.
+- **Phone:** at most one per profile every 2 seconds, for any plan of the profile. Read again only while
+  the plan is on screen. A read costs one of the 120 calls a phone has per minute.
+
+### The answer is also a chat message
+
+An answer goes into the chat history of the session that gave it, as a normal chat message with `planId`.
+That message is the one notification; the `planChat` notice must stay silent.
+
+- `planId` is the last key of the phone's `chat` record. Older phones ignore it and show a normal message.
+- A phone that knows it opens the plan from the notification.
+- Only the answer is copied. The user's message stays in the plan.
+
+## Storage
+
+One file per plan, `plan-chats/<planId>.json` in the profile's folder: the entries, who was told what, and the
+colour numbers. It goes with the project. A single deleted plan keeps it, since the plan can come back from the
+recycle bin. Fields and entry kinds an older Helm does not know stay in the file.
+
+## Code
+
+| File | Role |
+|------|------|
+| `src/session/plan-chat/plan-chat.ts` | Targets, who answers, what the screens read |
+| `src/session/plan-chat/plan-chat-feed.ts` | The hook text |
+| `src/session/plan-chat/plan-chat-waker.ts` | Waking, and CLIs without hooks |
+| `src/session/plan-chat/plan-chat-notifier.ts` | Notices to the screens, and the answer in the chat |
+| `src/session/plan-chat/plan-chat-store.ts` | The files |
+| `src/session/plan-chat/attach.ts` | Follows claims, notes and sessions of one profile |
+| `src/electron/ipc/plan-chat-handlers.ts` | The desktop's door |
+| `src/mobile/mobile-gate.ts` | The phone's door ([mobile-gate.md](mobile-gate.md#a-plans-conversation)) |

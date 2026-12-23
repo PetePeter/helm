@@ -249,6 +249,8 @@ memory_release { id, answeredBy: "<id of a fact or deadend>" }   // links the tw
   session does not take the note along. After a start Helm waits for the saved
   sessions, so a restart frees nothing by itself.
 - Anyone who may update the note can settle it. Setting it aside frees it too.
+- A question the user asks the plan comes first, and whoever takes it also answers the user: see
+  [plan-chat.md](plan-chat.md).
 - A note without a plan is in no pool and behaves as before.
 
 Code: `src/session/plan-notes/note-pool.ts`.

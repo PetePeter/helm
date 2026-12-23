@@ -24,6 +24,9 @@
  *    news, on SessionStart, prompts and PostToolUse. Never on Stop: a note is
  *    no reason to keep a session working.
  *
+ * F. Plan chat — what the user wrote to the session's plan, whole and outside
+ *    the total cap, on the same events as the notes. It is an instruction.
+ *
  * Context pressure alerts are amber on each prompt and red on each hook
  * except SubagentStart (the subagent has its own context window).
  * Red can accompany StopFailure, but never blocks or retries the failed turn.
@@ -53,10 +56,14 @@ import { isUserNotice } from '../intersession-directive.js';
 import type { SessionTodo } from '../../types/todo.js';
 
 import type { PlanManager } from '../plan-manager.js';
+import type { PlanChatFeed } from '../plan-chat/plan-chat-feed.js';
 import type { PlanNoteFeed } from '../plan-notes/note-feed.js';
 import type { PoolNotice } from '../plan-notes/note-deadlines.js';
 
 type PlanHandovers = ReturnType<PlanManager['getHandovers']>;
+
+/** Copilot drops the output of UserPromptSubmit, which returns before this is asked, and reads UserPromptTransformed. */
+const PLAN_CHAT_EVENTS: ReadonlySet<string> = new Set(['SessionStart', 'UserPromptSubmit', 'UserPromptTransformed', 'PostToolUse']);
 
 /** A claimed plan reduced to what a nudge names. */
 export interface ClaimedPlanSummary {
@@ -81,6 +88,8 @@ export interface ContextInjectorDeps {
   getPlanHandovers?(sessionId: string): PlanHandovers;
   /** The notes shared between the sessions on a plan (docs/memory.md). */
   getPlanNotes?(sessionId: string): PlanNoteFeed | undefined;
+  /** What the user wrote to the session's plan (docs/plan-chat.md). */
+  getPlanChat?(sessionId: string): PlanChatFeed | undefined;
   /** Notes the session holds too long, or lost for that (docs/memory.md). */
   getPoolNotices?(sessionId: string): PoolNotice[];
   /** The session's claimed plan, when one is claimed and not done. */
@@ -296,7 +305,7 @@ export class ContextInjector {
   recordApiResetContextDelivered(sessionId: string): void {
     const session = this.deps.getSession(sessionId);
     if (!session) return;
-    this.deps.getPlanNotes?.(sessionId)?.forget(sessionId);
+    this.forgetPlanContext(sessionId);
     const overrides = this.overrides(session);
     const todos = this.deps.getTodos?.(sessionId);
     if (todos) {
@@ -349,7 +358,7 @@ export class ContextInjector {
     }
     // Only a resume keeps what was said before; an unknown source must not cost the session its notes.
     if (event.event === 'PreCompact' || (event.event === 'SessionStart' && startSource !== 'resume')) {
-      this.deps.getPlanNotes?.(session.id)?.forget(session.id);
+      this.forgetPlanContext(session.id);
     }
     if (isCompactionSignal) this.compactSignalsSeen.add(session.id);
 
@@ -383,6 +392,11 @@ export class ContextInjector {
       default:
         response = null;
         break;
+    }
+    // The reply to a subagent's hook goes to the subagent.
+    if (PLAN_CHAT_EVENTS.has(event.event) && !event.agentId) {
+      const chat = this.planChatPart(session.id);
+      if (chat) response = this.attachAlert(event, response, chat);
     }
     const alert = event.event === 'UserPromptSubmit' || event.event === 'UserPromptTransformed'
       ? null
@@ -590,7 +604,7 @@ export class ContextInjector {
     const session = this.deps.getSession(sessionId);
     if (!session) return null;
     const promptGeneration = this.nextPromptGeneration(sessionId);
-    return this.userPromptContext(
+    const context = await this.userPromptContext(
       session,
       prompt,
       tools ? (tool) => tools.has(tool) : () => true,
@@ -598,6 +612,7 @@ export class ContextInjector {
       true,
       promptGeneration,
     );
+    return [context, this.planChatPart(sessionId)].filter(Boolean).join('\n\n') || null;
   }
 
   private async userPromptContext(
@@ -698,6 +713,23 @@ export class ContextInjector {
     if (!planNotes) return null;
     planNotes.sent();
     return { statusCode: 200, body: encodeAdditionalContext(event, planNotes.text) };
+  }
+
+  /** The user's messages this session is due. They count as told, so call it only for a reply that goes out. */
+  private planChatPart(sessionId: string): string | null {
+    try {
+      const block = this.deps.getPlanChat?.(sessionId)?.next(sessionId);
+      block?.sent();
+      return block?.text ?? null;
+    } catch (error) {
+      logger.warn('[HookInject] Could not load the plan conversation', { sessionId, error });
+      return null;
+    }
+  }
+
+  private forgetPlanContext(sessionId: string): void {
+    this.deps.getPlanNotes?.(sessionId)?.forget(sessionId);
+    this.deps.getPlanChat?.(sessionId)?.forget(sessionId);
   }
 
   /** All a session is due about its plans' notes: first what it has to act on, then the notes. */
@@ -872,6 +904,10 @@ export class ContextInjector {
     }
     if (!response) return { statusCode: 200, body: encodeAdditionalContext(event, alert) };
     const body = { ...response.body };
+    if (typeof body.modifiedTransformedPrompt === 'string') {
+      body.modifiedTransformedPrompt = `${body.modifiedTransformedPrompt}\n\n${alert}`;
+      return { ...response, body };
+    }
     const specific = body.hookSpecificOutput;
     if (specific && typeof specific === 'object' && !Array.isArray(specific)) {
       const nested = specific as Record<string, unknown>;

@@ -2,6 +2,7 @@ import { MAX_STEP_DESCRIPTION } from '../../types/walkthrough.js';
 import type { McpTool } from './types.js';
 import { PLAN_SIZES, PLAN_SIZE_EFFORT } from '../../types/plan.js';
 import { TRIED_TEXT_MAX } from '../../session/plan-notes/note-pool.js';
+import { PLAN_CHAT_TEXT_MAX } from '../../types/plan-chat.js';
 import { MEMORY_KINDS, MEMORY_READ_KINDS } from '../../types/memory.js';
 import { EVIDENCE_QUOTE_MAX, NOTE_FILES_MAX, NOTE_TEXT_MAX } from '../../session/memory-kind-policy.js';
 import { HUDDLE_DECLINE_GROUNDS } from '../../session/huddle-requests.js';
@@ -2679,6 +2680,20 @@ export const MCP_TOOLS: McpTool[] = [
         ...noteFieldSchemas,
       },
       required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'plan_reply',
+    title: 'Reply to Plan Message',
+    description: 'Answer what the user wrote to your plan (a [HELM_PLAN_CHAT] block). The user gets one answer: from the lead for a message to everyone, from the picked session, or from whoever took the question; anybody else is refused with the name of who answers. The answer appears in the plan\'s conversation. Call it again with the messageId to add to your answer.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        message: { type: 'string', minLength: 1, maxLength: PLAN_CHAT_TEXT_MAX, description: 'Short and in plain words.' },
+        messageId: { type: 'string', minLength: 1, description: 'The message you answer. Omit for the newest one that waits for your answer.' },
+      },
+      required: ['message'],
       additionalProperties: false,
     },
   },

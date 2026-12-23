@@ -57,6 +57,8 @@ import { setupSystemHandlers, cleanupWorkTempFiles } from './system-handlers.js'
 import { setupUpdateHandlers } from './update-handlers.js';
 import { setupAdminVoiceSurface } from './voice-handlers.js';
 import { createBroadcastServices, setupBroadcastHandlers } from './broadcast-handlers.js';
+import { setupPlanChatHandlers } from './plan-chat-handlers.js';
+import { PlanChatNotifier } from '../../session/plan-chat/plan-chat-notifier.js';
 import { createChatEntryForwarder, setupChatHandlers } from './chat-handlers.js';
 import { OperatorSessionManager } from '../../session/operator-session-manager.js';
 import { spawnConfiguredSession } from '../../session/configured-session-spawn.js';
@@ -289,6 +291,7 @@ export function registerIPCHandlers(
   });
   helmControlService.setArtifactUploadService(artifactUploadService);
   helmControlService.setMemoryManager(adminRuntime.memoryManager, adminRuntime.memoryAttachmentManager, adminRuntime.artifactTempRegistry, adminRuntime.notePool);
+  helmControlService.setPlanChat(adminRuntime.planChat);
 
   // The chat broker is an unbounded registry; new surfaces add one registration.
   // Fan-out through it is unconditional; see src/session/chat/chat-broker.ts.
@@ -559,7 +562,7 @@ export function registerIPCHandlers(
   } catch (error) {
     logger.error(`[IPC] Operator ensure failed: ${error}`);
   }
-  setupProjectHandlers(projectStore, planManager, windowManager, activeRuntime.planAttachmentManager);
+  setupProjectHandlers(projectStore, planManager, windowManager, activeRuntime.planAttachmentManager, activeRuntime.planChat);
   setupSkillHandlers(skillManager, skillAnalyticsManager);
   setupPlanHandlers(planManager, windowManager, incomingWatcher, dirname, () => activeHelmControlService.getSuggestedPlanService(), activeRuntime.planAttachmentManager);
   setupScheduledTaskHandlers(scheduledTaskManager, scheduledTaskHistoryManager, windowManager);
@@ -822,6 +825,7 @@ export function registerIPCHandlers(
       return manager && plan ? manager.getHandovers(plan.id, sessionId) : {};
     },
     getPlanNotes: sessionId => registry.findSessionOwner(sessionId)?.planNotes,
+    getPlanChat: sessionId => registry.findSessionOwner(sessionId)?.planChatFeed,
     getPoolNotices: sessionId => registry.findSessionOwner(sessionId)?.noteDeadlines.dueFor(sessionId) ?? [],
     getStartablePlans: (dirPath, sessionId) => {
       const owner = sessionId ? registry.findSessionOwner(sessionId) : undefined;
@@ -1145,7 +1149,17 @@ export function registerIPCHandlers(
     : createRemoteServiceForRuntime(runtime);
   // The bridge is built below; a factory can only flip once the app runs.
   const mobileFactoryNotifier = new MobileFactoryNotifier(id => mobileChatBridge.sendFactoriesChanged(id));
-  for (const runtime of registry.all()) mobileFactoryNotifier.add(runtime);
+  const planChatNotifier = new PlanChatNotifier({
+    desktop: (profileId, planId) => {
+      if (profileId === activeRuntime.userProfileId) broadcastToRenderers('planChat:changed', { planId });
+    },
+    phones: profileId => { mobileChatBridge.sendPlanChatChanged(profileId); },
+    chat: message => chatBroker.send(message),
+  });
+  for (const runtime of registry.all()) {
+    mobileFactoryNotifier.add(runtime);
+    planChatNotifier.add(runtime);
+  }
   const profileDomain = setupProfileRuntimeDomain({
     profileStore: userProfileStore,
     composition: profileComposition,
@@ -1158,11 +1172,13 @@ export function registerIPCHandlers(
       writeMissingSessionFiles(runtime.configDir);
       recycleBinPurgeMaintenance.add(runtime);
       mobileFactoryNotifier.add(runtime);
+      planChatNotifier.add(runtime);
       wireSessionRestart(runtime);
     },
     onProfileRemoved: id => {
       recycleBinPurgeMaintenance.remove(id);
       mobileFactoryNotifier.remove(id);
+      planChatNotifier.remove(id);
     },
     router: profileMcpRouter,
     baseServices: { userProfileId: adminRuntime.userProfileId, service: helmControlService, uploads: artifactUploadService, remoteService },
@@ -1192,11 +1208,13 @@ export function registerIPCHandlers(
     ptyManager, journal: mobileChatJournal, chatBroker,
   });
   setupBroadcastHandlers(() => broadcastFor(activeRuntime.userProfileId));
+  setupPlanChatHandlers(() => activeRuntime.planChat);
   activeMobileGate = new MobileGate({
     broadcast: {
       preview: id => broadcastFor(id).preview(),
       send: (params, id) => broadcastFor(id).send(params),
     },
+    planChat: id => profileComposition.getRequiredRuntime(id).planChat,
     deviceStore: mobileDeviceStore,
     profileExists: id => {
       try { profileMcpRouter.runtimeForProfile(id); return true; } catch { return false; }
@@ -1438,6 +1456,7 @@ export function registerIPCHandlers(
         disposeArtifactNotifiers.forEach(dispose => dispose());
         disposeUserTaskNotifiers.forEach(dispose => dispose());
         mobileFactoryNotifier.dispose();
+        planChatNotifier.dispose();
         profileComposition.dispose();
         stateDetector.dispose();
         notificationManager.dispose();

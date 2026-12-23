@@ -189,6 +189,14 @@ notice to all root sessions. They are answered in-gate for the profile of the au
 device, need the device's `session_send_text` grant, and spend the rate limit. No MCP tool
 exists for it. Contract: [broadcast.md](broadcast.md).
 
+## A plan's conversation
+
+`__plan_chat_read__` and `__plan_notebook__` need the device's `plan_get` grant, `__plan_chat_send__`
+its `session_send_text` grant. All three are answered in-gate for the profile of the authenticated
+device and spend the rate limit. A plan of another profile answers `Plan not found`, like one that
+does not exist. `plan_reply`, a session's answer, is hard-denied. Contract:
+[plan-chat.md](plan-chat.md#contract).
+
 ## Rate limit
 
 One `TokenBucket` per device (the fleet's `PeerRateLimiter`, which is keyed on an

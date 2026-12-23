@@ -29,6 +29,8 @@ import type { VoiceConfig } from '../../config/loader.js';
 import type { ChatJournalEntry } from '../../mobile/mobile-chat-journal.js';
 import type { ChatUploadedAttachment } from '../../session/chat/chat-bridge.js';
 import type { BroadcastPreviewReply, BroadcastSendReply } from '../ipc/broadcast-handlers.js';
+import type { PlanChatReadReply, PlanChatSendReply, PlanNotebookReply } from '../ipc/plan-chat-handlers.js';
+import type { PlanChatReadInput, PlanChatSendInput } from '../../types/plan-chat.js';
 import type { ReleaseListResult } from '../../session/release-list.js';
 import type { SandboxPublicInfo } from '../../utils/sandbox.js';
 import {
@@ -2011,6 +2013,22 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   /** Send it. Reuse the requestId on a retry: it never sends twice and reports the current state. */
   broadcastSend: (input: { requestId: string; text: string }): Promise<BroadcastSendReply> =>
     ipcRenderer.invoke('broadcast:send', input),
+
+  /** The user's conversation with a plan, newest page first (docs/plan-chat.md). */
+  planChatRead: (input: PlanChatReadInput): Promise<PlanChatReadReply> => ipcRenderer.invoke('planChat:read', input),
+
+  /** The plan's notes: the pool in order, facts, dead ends and the rest. */
+  planChatNotebook: (input: { planId: string }): Promise<PlanNotebookReply> => ipcRenderer.invoke('planChat:notebook', input),
+
+  /** Write to a plan. Reuse the requestId on a retry: it never sends twice. */
+  planChatSend: (input: PlanChatSendInput): Promise<PlanChatSendReply> => ipcRenderer.invoke('planChat:send', input),
+
+  /** The conversation or notebook of a plan in the active profile moved: read it again. Returns an unsubscribe. */
+  onPlanChatChanged: (callback: (change: { planId: string }) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, change: { planId: string }) => { callback(change); };
+    ipcRenderer.on('planChat:changed', listener);
+    return () => ipcRenderer.removeListener('planChat:changed', listener);
+  },
 
   /** Every appended journal entry across all sessions. Returns an unsubscribe. */
   onChatEntry: (callback: (entry: ChatJournalEntry) => void) => {

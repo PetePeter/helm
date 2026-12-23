@@ -57,6 +57,11 @@ export class NoteDeadlines {
     this.startedAt ??= this.now();
   }
 
+  /** When this Helm had its sessions back; null until then. */
+  get sessionsBackAt(): number | null {
+    return this.startedAt;
+  }
+
   /** What the session is to hear at its next hook. Asking changes nothing. */
   dueFor(sessionId: string): PoolNotice[] {
     const limits = this.deps.limits();

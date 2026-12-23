@@ -201,9 +201,15 @@ A row's `scheduled` flag (the 🕒, same rule as the desktop row — see
 the feed follows the scheduler too: on each task event it diffs the set of
 scheduled sessions and moves only the rows whose flag flipped.
 
-`kind` names the feed so the same record can announce other lists later; only
-`sessions` exists. Protocol 5 marks the feature — see
+`kind` names the feed. `userTasks`, `factories` and `planChat` ([plan-chat.md](plan-chat.md#following-along))
+use the same record as a plain nudge: they are not armed by a fetch, and `seq` only counts. Protocol 5 marks the feature — see
 [mobile-secure-channel.md](mobile-secure-channel.md).
+
+### `planId` — a session's answer to a plan
+
+A `chat` record with `planId` is a session's answer to what the user wrote to that plan. It is an
+ordinary message in every other way: journaled, replayed, one notification. `planId` is the last key
+and is omitted when absent. See [plan-chat.md](plan-chat.md#the-answer-is-also-a-chat-message).
 
 ### `kind` — the field that splits a message from an alert
 

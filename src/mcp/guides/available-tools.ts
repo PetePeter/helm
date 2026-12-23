@@ -107,6 +107,7 @@ export function getAvailableTools(): McpToolSummary[] {
     { name: 'memory_list', title: 'List Memories', description: 'List durable memories for the project resolved from the authenticated caller session; attachment content is not included.' },
     { name: 'memory_get', title: 'Get Memory', description: 'Get one memory in full, with its linked memories as id + tldr (optional graphDepth traversal, breadcrumbs, cycle-safe markers).' },
     { name: 'memory_create', title: 'Create Memory', description: 'Create a durable memory in the project resolved from the authenticated caller session: a fact (with evidence), guess, idea, question or deadend (with scope).' },
+    { name: 'plan_reply', title: 'Reply to Plan Message', description: 'Give the user the one answer to what they wrote to your plan.' },
     { name: 'memory_take', title: 'Take Note', description: 'Take an open note of your plan (question, guess, idea) so only you work on it; tells who has it otherwise.' },
     { name: 'memory_release', title: 'Release Note', description: 'Put a taken note back with what you tried, or settle it with the fact that answers it.' },
     { name: 'memory_update', title: 'Update Memory', description: 'Update a project memory resolved from the authenticated caller session with optional optimistic concurrency protection. kind=fact plus evidence verifies it; turning a verified note into a deadend needs a scope and evidence.' },

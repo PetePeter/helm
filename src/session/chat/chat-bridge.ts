@@ -20,6 +20,8 @@ export interface ChatOutboundMessage {
   originId?: string;
   /** One copy of a user broadcast (docs/broadcast.md). */
   broadcast?: true;
+  /** The session's answer to what the user wrote to this plan (docs/plan-chat.md). */
+  planId?: string;
   /** Absolute path to an attachment. Bridges that cannot carry files skip it. */
   filePath?: string;
   /**

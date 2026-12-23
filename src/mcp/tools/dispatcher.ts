@@ -1590,6 +1590,12 @@ export async function callMcpTool(
           `Memory not found: ${String(args.id)}`,
         );
       }
+      case 'plan_reply':
+        return service.replyToPlanMessage(
+          requireCallerSession(authContext, 'plan_reply'),
+          asString(args.message, 'message is required'),
+          args.messageId === undefined ? undefined : asString(args.messageId, 'messageId must be a non-empty string'),
+        );
       case 'memory_take': {
         const sessionId = requireCallerSession(authContext, 'memory_take');
         const result = service.takeNote(sessionId, asString(args.id, 'id is required'));

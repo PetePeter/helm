@@ -659,6 +659,7 @@ export class HelmSessionDeliveryService {
   async sendSystemReminder(
     sessionRef: string,
     text: string,
+    /** `literal`: every brace is text, for a line with words Helm did not write. */
     options?: { onVerification?: (verified: boolean) => void; guard?: DeliveryGuard; literal?: boolean },
   ): Promise<void> {
     const session = this.requireRunningSession(sessionRef);
