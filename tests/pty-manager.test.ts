@@ -46,6 +46,39 @@ describe('PtyManager', () => {
     manager = new PtyManager(factory);
   });
 
+  describe('a process whose registration fails', () => {
+    const starts: Array<[string, (m: PtyManager) => void]> = [
+      ['spawn', m => { m.spawn({ sessionId: 's1', command: 'x' }); }],
+      ['adopt', m => m.adopt('s1', mock.pty, { cols: 80, rows: 24 })],
+    ];
+
+    it.each(starts)('is killed and frees its id, and the caller gets the error (%s)', (_name, start) => {
+      manager.once('spawn', () => { throw new Error('listener failed'); });
+
+      expect(() => start(manager)).toThrow('listener failed');
+
+      expect(mock.pty.kill).toHaveBeenCalledTimes(1);
+      expect(manager.has('s1')).toBe(false);
+      expect(manager.getSize('s1')).toBeUndefined();
+      start(manager);
+      expect(manager.has('s1')).toBe(true);
+    });
+
+    it('leaves alone a process that already took over the id', () => {
+      const replacement = createMockPty(43);
+      manager.once('spawn', () => {
+        manager.kill('s1');
+        manager.adopt('s1', replacement.pty, { cols: 80, rows: 24 });
+        throw new Error('listener failed');
+      });
+
+      expect(() => manager.spawn({ sessionId: 's1', command: 'x' })).toThrow('listener failed');
+
+      expect(replacement.pty.kill).not.toHaveBeenCalled();
+      expect(manager.getPid('s1')).toBe(43);
+    });
+  });
+
   describe('adopt', () => {
     it('an adopted process is indistinguishable from a spawned one', () => {
       const adopted = createMockPty(7);

@@ -438,6 +438,8 @@ export function getTabCycleSessionIds(): string[] {
 // ============================================================================
 
 export async function loadSessionsData(): Promise<void> {
+  // The factory tree claims its members' rows, so it must be as fresh as the list.
+  useFactories().refreshIfFollowing();
 
   // Build the list in a local array and assign atomically at the end.
   // Previously we did `state.sessions = []` up-front and pushed after awaits,
@@ -456,6 +458,8 @@ export async function loadSessionsData(): Promise<void> {
       : (tm?.getManagedSessions?.() ?? await loadStoredSessions());
   } catch (e) {
     console.error('[Sessions] Failed to load managed sessions:', e);
+    // A failed load says nothing about which sessions exist: keep what is known.
+    managedSessions = getTerminalManager()?.getManagedSessions?.() ?? state.sessions;
   }
   for (const session of managedSessions) {
     nextSessions.push(session);

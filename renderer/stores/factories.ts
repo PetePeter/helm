@@ -34,8 +34,8 @@ export const useFactories = defineStore('factories', () => {
   );
   const collapsed = computed(() => new Set(collapsedIds.value));
 
-  // A newer status (pushed or fetched) invalidates any older fetch still in flight.
-  let revision = 0;
+  let running: Promise<void> | null = null;
+  let askAgain = false;
   let unsubscribe: (() => void) | null = null;
 
   function apply(next: FactoryNode[]): void {
@@ -43,19 +43,46 @@ export const useFactories = defineStore('factories', () => {
     loaded.value = true;
   }
 
-  async function refresh(): Promise<void> {
-    const mine = ++revision;
-    const status = await source.status();
-    if (mine === revision) apply(status.factories);
+  async function readUntilCurrent(): Promise<void> {
+    do {
+      askAgain = false;
+      try {
+        apply((await source.status()).factories);
+      } catch (error) {
+        console.warn('[Factory] status failed, keeping the last known state:', error);
+        loaded.value = true;
+      }
+    } while (askAgain);
+    // In the same tick as the last check, or a request in between would be lost.
+    running = null;
   }
 
-  /** Idempotent: load once and follow pushes until `stop()`. */
+  /**
+   * Read the current status. One call at a time: a request made during a call is
+   * joined with every other such request into one more call after it, so a burst
+   * costs two calls and the answers cannot overtake each other.
+   */
+  function refresh(): Promise<void> {
+    if (running) {
+      askAgain = true;
+      return running;
+    }
+    running = readUntilCurrent();
+    return running;
+  }
+
+  /** Refresh along with the session list, but only where the tree is shown. */
+  function refreshIfFollowing(): void {
+    if (unsubscribe) void refresh();
+  }
+
+  /**
+   * Idempotent: load once and follow changes until `stop()`. A push only says that
+   * something changed; it can arrive late, so its own content is never shown.
+   */
   function start(): void {
     if (unsubscribe) return;
-    unsubscribe = source.subscribe(status => {
-      revision++;
-      apply(status.factories);
-    });
+    unsubscribe = source.subscribe(() => { void refresh(); });
     void refresh();
   }
 
@@ -107,5 +134,5 @@ export const useFactories = defineStore('factories', () => {
     return result;
   }
 
-  return { factories, showAll, selectedId, selected, collapsed, collapsedIds, setCollapsed, loaded, createFor, start, stop, refresh, select, toggleCollapsed, update, openCreate, closeCreate, create };
+  return { factories, showAll, selectedId, selected, collapsed, collapsedIds, setCollapsed, loaded, createFor, start, stop, refresh, refreshIfFollowing, select, toggleCollapsed, update, openCreate, closeCreate, create };
 });

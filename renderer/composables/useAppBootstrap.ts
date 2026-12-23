@@ -25,6 +25,7 @@ import { sortSessions, type SessionSortField, type SortDirection } from '../sort
 import { findNavIndexBySessionId } from '../session-groups.js';
 import { BUILTIN_SHELL_CLI_TYPE } from '../../src/types/session.js';
 import type { GridSnapshot } from '../../src/types/grid.js';
+import { useFactories } from '../stores/factories.js';
 import { trackReturn } from '../grid/grid-return.js';
 
 // Side-effect imports — modules that call registerView() at top level
@@ -60,6 +61,10 @@ import { resolveSessionPreviewLines, resolveSessionPreviewMinWidth } from '../se
 
 /** Window over which session:updated row replacements are coalesced. */
 const SESSION_UPDATE_BATCH_MS = 50;
+
+/** Wait before re-reading an outdated session list; doubles while it stays outdated. */
+const LIST_FOLLOW_UP_MS = 50;
+const LIST_FOLLOW_UP_MAX_MS = 5_000;
 
 export { startTimerRefresh, stopTimerRefresh } from './useTimerRefresh.js';
 // The project mirror is shared with the pop-out shell, which cannot import this
@@ -150,7 +155,35 @@ export function watchNavListRebuild(
   );
 }
 
+let listFollowUpTimer: ReturnType<typeof setTimeout> | null = null;
+let listFollowUpDelay = LIST_FOLLOW_UP_MS;
+
+/**
+ * Keep one refresh pending until main's current list has been applied. Without
+ * it, a row of a session main no longer has would stay until something else
+ * happened to refresh the list.
+ */
+function scheduleListFollowUp(): void {
+  if (listFollowUpTimer) return;
+  listFollowUpTimer = setTimeout(async () => {
+    listFollowUpTimer = null;
+    listFollowUpDelay = Math.min(listFollowUpDelay * 2, LIST_FOLLOW_UP_MAX_MS);
+    try {
+      await refreshSessions();
+    } catch (e) { console.error('[Bootstrap] Follow-up session refresh failed:', e); }
+    if (getTerminalManager()?.isListCurrent()) listFollowUpDelay = LIST_FOLLOW_UP_MS;
+  }, listFollowUpDelay);
+}
+
+function cancelListFollowUp(): void {
+  if (listFollowUpTimer) clearTimeout(listFollowUpTimer);
+  listFollowUpTimer = null;
+  listFollowUpDelay = LIST_FOLLOW_UP_MS;
+}
+
 export async function refreshSessions(): Promise<void> {
+  // The factory tree claims its members' rows, so it must be as fresh as the list.
+  useFactories().refreshIfFollowing();
 
   await initGroupPrefs();
 
@@ -167,6 +200,8 @@ export async function refreshSessions(): Promise<void> {
     managedSessions = manager?.hydrateFromStore ? await manager.hydrateFromStore() : managedSessions;
   } catch (e) {
     console.error('[Bootstrap] Failed to hydrate terminal sessions:', e);
+    // Re-read: sessions may have left while the failed call was out.
+    managedSessions = manager?.getManagedSessions?.() ?? managedSessions;
   }
 
   for (const managed of managedSessions) {
@@ -516,6 +551,8 @@ export async function adoptReturnedSession(sessionId: string, options: { activat
       console.warn(`[Bootstrap] Replay unavailable for returned session ${sessionId}:`, error);
       return undefined;
     });
+    // Closed while the replay was on its way.
+    if (!state.sessions.some(s => s.id === sessionId)) return;
     // adoptTerminal is a no-op if another path re-created the view during the await.
     tm.adoptTerminal(sessionId, session.cliType, session.workingDir, session.name,
       attach?.success ? attach.replay ?? '' : undefined);
@@ -756,6 +793,7 @@ export async function bootstrap(opts: BootstrapOptions): Promise<void> {
   setTerminalManager(tm);
   setSpawnTerminalManagerGetter(() => tm); // wire sessions-spawn.ts getTerminalManager()
 
+  tm.setOnListOutdated(scheduleListFollowUp);
   if (onTerminalEmpty) tm.setOnEmpty(onTerminalEmpty);
   // Auto-select after a close follows the sidebar's visible order — the same
   // navList-derived list Ctrl+Tab and Ctrl+N use, so collapsed-group, hidden,
@@ -852,6 +890,7 @@ export function teardown(): void {
   stopNavListWatch?.();
   stopNavListWatch = null;
   stopTimerRefresh();
+  cancelListFollowUp();
   const tm = getTerminalManager();
   tm?.dispose();
   teardownGamepad();

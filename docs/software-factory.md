@@ -630,7 +630,9 @@ After Helm relaunches, each restored factory manager gets one message about two 
 the open `asks` (oldest first) and the last few `settledAsks`, and `members` nested by who spawned whom (roots: the factory
 manager and attached ad hoc sessions). Live state (dot, mission, ETA, preview) is not
 repeated: the UI joins on `sessionId` with the session store. `factory:changed` pushes
-the same shape, debounced, when a factory or a member's session changes. The IPC
+the same shape, debounced, when a factory or a member's session changes. The desktop uses
+that push only as a sign to call `factoryStatus` again, and does so on each session list
+refresh too: a push can arrive late, and its content would then be out of date. The IPC
 domain is `factory` (`factoryStatus`, `factoryRoles`, `factoryCreate`,
 `factoryUpdate`, `factoryDelete`, `factoryAttach`, `factorySetPaused`, `onFactoryChanged`).
 

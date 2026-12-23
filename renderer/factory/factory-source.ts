@@ -22,9 +22,10 @@ export type FactoryCreateResult =
   | { ok: false; error: string; factoryId?: string };
 
 export interface FactorySource {
+  /** Rejects when the backend cannot answer; the caller keeps what it has. */
   status(): Promise<FactoryStatus>;
-  /** Returns the unsubscribe function. */
-  subscribe(onStatus: (status: FactoryStatus) => void): () => void;
+  /** Says only THAT something changed: read `status()` for what. Returns the unsubscribe function. */
+  subscribe(onChange: () => void): () => void;
   update(id: string, patch: FactoryPatch): Promise<FactoryUpdateResult>;
   /** Create the factory, then start its factory manager in it (session_create's path). */
   create(params: CreateFactoryParams, manager: FactoryManagerLaunch): Promise<FactoryCreateResult>;
@@ -40,8 +41,6 @@ export interface FactoryBridge {
 }
 
 export const FACTORY_MANAGER_ROLE_ID = 'factory-manager';
-
-export const EMPTY_FACTORY_STATUS: FactoryStatus = Object.freeze({ factories: [] }) as FactoryStatus;
 
 /**
  * Electron prefixes a handler's rejection with "Error invoking remote method
@@ -59,18 +58,11 @@ export function cleanBridgeError(error: unknown): string {
 
 export function createFactorySource(bridge: FactoryBridge): FactorySource {
   return {
-    async status() {
-      try {
-        return await bridge.factoryStatus();
-      } catch (error) {
-        console.warn('[Factory] factoryStatus failed:', error);
-        return EMPTY_FACTORY_STATUS;
-      }
-    },
+    status: async () => bridge.factoryStatus(),
 
-    subscribe(onStatus) {
+    subscribe(onChange) {
       let active = true;
-      const unsubscribe = bridge.onFactoryChanged(status => { if (active) onStatus(status); });
+      const unsubscribe = bridge.onFactoryChanged(() => { if (active) onChange(); });
       return () => {
         active = false;
         unsubscribe();

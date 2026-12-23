@@ -102,7 +102,7 @@ describe('doSpawnShell', () => {
       planDoingForSession: async () => [],
     };
     (window as Window & { gamepadCli?: unknown }).gamepadCli = gamepadCli;
-    (window as Window & { sessionStore?: unknown }).sessionStore = { load: async () => [] };
+    (window as Window & { sessionStore?: unknown }).sessionStore = { load: async () => (spawnedSessionId ? [{ id: spawnedSessionId, name: 'Shell', cliType: 'shell', processId: 1 }] : []) };
 
     const container = document.createElement('div');
     document.body.appendChild(container);

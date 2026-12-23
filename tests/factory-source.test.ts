@@ -17,23 +17,21 @@ function fakeBridge(overrides: Partial<FactoryBridge> = {}) {
 }
 
 describe('createFactorySource status', () => {
-  it('survives a factoryStatus rejection with an empty list', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  it('reports a failed read instead of answering "no factories"', async () => {
     const { bridge } = fakeBridge({ factoryStatus: async () => { throw new Error('boom'); } });
-    await expect(createFactorySource(bridge).status()).resolves.toEqual({ factories: [] });
-    warn.mockRestore();
+    await expect(createFactorySource(bridge).status()).rejects.toThrow('boom');
   });
 });
 
 describe('createFactorySource push', () => {
-  it('delivers factory:changed statuses until unsubscribed', () => {
+  it('announces factory:changed until unsubscribed', () => {
     const { bridge, emit, listeners } = fakeBridge();
-    const seen: string[][] = [];
-    const unsubscribe = createFactorySource(bridge).subscribe(status => seen.push(status.factories.map(f => f.id)));
+    let changes = 0;
+    const unsubscribe = createFactorySource(bridge).subscribe(() => { changes++; });
     emit({ factories: [factory('pushed')] });
     unsubscribe();
     emit({ factories: [factory('late')] });
-    expect(seen).toEqual([['pushed']]);
+    expect(changes).toBe(1);
     expect(listeners.size).toBe(0);
   });
 });

@@ -60,6 +60,18 @@ comes first; both run the same idempotent cleanup. The second exists because
 removes the session before its PTY's exit lands, so that exit is dropped and
 `session:removed` is the only signal.
 
+### Main's list decides which sessions exist
+
+Pushes only make the window look again; they can arrive late, even after the
+session they announce has closed. `TerminalManager.hydrateFromStore()` therefore
+treats main's list as the set of sessions: an id main does not list is dropped, with
+its terminal view. An open view proves nothing. Exempt is only a session whose
+`pty:spawn` call is still running, because main cannot list it yet.
+
+List answers can also overtake each other. An answer is ignored when a later request
+was already answered, and asked for again when a session joined or left the window
+after the request. A failed load keeps the known sessions.
+
 ## Scaling with many sessions
 
 Per-session work must not grow with the total session count. Four rules keep it bounded:

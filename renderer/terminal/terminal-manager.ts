@@ -33,9 +33,23 @@ export type ManagedTerminalSession = SessionInfo & {
   title?: string;
 };
 
+/** Bound on re-asking main for its list while sessions keep changing under the call. */
+const MAX_LIST_ATTEMPTS = 3;
+
 export class TerminalManager {
   private terminals: Map<string, TerminalSession> = new Map();
   private managedSessions: Map<string, ManagedTerminalSession> = new Map();
+  /** Spawn calls in flight: main cannot list these sessions yet. */
+  private spawning: Set<string> = new Set();
+  /** Failed spawns main's list has not ruled on yet; their output is kept until it does. */
+  private failedSpawns: Set<string> = new Set();
+  /** Bumped when a session joins or leaves here; a list asked for before that is out of date. */
+  private membershipVersion = 0;
+  private lastListRequest = 0;
+  private lastAppliedList = 0;
+  /** membershipVersion the last applied list was current for. */
+  private appliedVersion = 0;
+  private onListOutdated: (() => void) | null = null;
   private activeSessionId: string | null = null;
   private container: HTMLElement;
   private unsubscribers: Array<() => void> = [];
@@ -71,6 +85,16 @@ export class TerminalManager {
   /** Register a callback invoked when the last terminal is destroyed */
   setOnEmpty(callback: () => void): void {
     this.onEmpty = callback;
+  }
+
+  /** Register a callback invoked when the sessions held here still need a fresh list from main. */
+  setOnListOutdated(callback: () => void): void {
+    this.onListOutdated = callback;
+  }
+
+  /** Whether main's list was applied since a session last joined or left here. */
+  isListCurrent(): boolean {
+    return this.appliedVersion === this.membershipVersion;
   }
 
   setOnSwitch(callback: (sessionId: string | null) => void): void {
@@ -164,11 +188,23 @@ export class TerminalManager {
       });
     });
 
-    const result = await terminalClient.ptySpawn?.(sessionId, command, args, cwd, cliType, contextText, resumeSessionName);
+    // A new attempt: what an earlier, failed one printed is not this session's output.
+    if (this.failedSpawns.delete(sessionId)) this.outputBuffer.clear(sessionId);
+    this.spawning.add(sessionId);
+    let result: Awaited<ReturnType<NonNullable<typeof terminalClient.ptySpawn>>> | undefined;
+    try {
+      result = await terminalClient.ptySpawn?.(sessionId, command, args, cwd, cliType, contextText, resumeSessionName);
+    } catch (error) {
+      this.releaseFailedSpawn(sessionId);
+      throw error;
+    } finally {
+      this.spawning.delete(sessionId);
+      this.membershipVersion++;
+    }
     console.log(`[TerminalManager] ptySpawn result:`, JSON.stringify(result));
     if (!result?.success) {
       console.error(`[TerminalManager] ptySpawn failed:`, result?.error || 'no result');
-      this.destroyTerminal(sessionId);
+      this.releaseFailedSpawn(sessionId);
       return false;
     }
 
@@ -176,6 +212,19 @@ export class TerminalManager {
     this.switchTo(sessionId);
 
     return true;
+  }
+
+  /**
+   * Let go of a session whose spawn failed, without killing its PTY: main cleans
+   * up its own failed spawns, and a PTY that is there after all (a lost answer,
+   * an id already running) must live. Main's list then says whether the session
+   * exists, which also clears a row that a refresh during the spawn showed.
+   */
+  private releaseFailedSpawn(sessionId: string): void {
+    this.failedSpawns.add(sessionId);
+    this.managedSessions.delete(sessionId);
+    this.detachTerminal(sessionId);
+    this.onListOutdated?.();
   }
 
   /** Wait for real PTY output, which confirms an interactive shell has started. */
@@ -249,6 +298,7 @@ export class TerminalManager {
       },
     });
 
+    this.membershipVersion++;
     const resolvedName = name?.trim() || cliType;
     this.terminals.set(sessionId, { sessionId, cliType, name: resolvedName, view, element, cwd });
     this.upsertManagedSession({
@@ -387,7 +437,11 @@ export class TerminalManager {
     return Array.from(this.terminals.keys());
   }
 
-  /** Hydrate durable session records from the persistent store into runtime ownership. */
+  /**
+   * Make main's list the set of sessions held here. A session main does not list
+   * is gone, open terminal or not: pushes can arrive late or out of order, so an
+   * open terminal proves nothing. Only a spawn still in flight is exempt.
+   */
   hydrateSessions(records: ManagedTerminalSession[]): void {
     const seen = new Set<string>();
     for (const record of records) {
@@ -395,16 +449,38 @@ export class TerminalManager {
       this.upsertManagedSession(record);
     }
 
-    for (const id of Array.from(this.managedSessions.keys())) {
-      if (this.terminals.has(id)) continue;
-      if (!seen.has(id)) this.managedSessions.delete(id);
+    for (const id of new Set([...this.managedSessions.keys(), ...this.terminals.keys(), ...this.failedSpawns])) {
+      if (this.spawning.has(id)) continue;
+      this.failedSpawns.delete(id);
+      if (seen.has(id)) continue;
+      this.managedSessions.delete(id);
+      this.detachTerminal(id);
+      this.outputBuffer.clear(id);
     }
   }
 
-  /** Load persisted session records through the session-store bridge. */
+  /**
+   * Load main's session list and apply it, unless it is out of date: a later
+   * request was already answered, or a session joined or left here after the
+   * request (then ask again). Answers can arrive in any order. If no current
+   * answer was applied in the end, onListOutdated asks for a later read.
+   */
   async hydrateFromStore(): Promise<ManagedTerminalSession[]> {
-    const records = await loadStoredSessions();
-    this.hydrateSessions(records as ManagedTerminalSession[]);
+    try {
+      for (let attempt = 0; attempt < MAX_LIST_ATTEMPTS; attempt++) {
+        const request = ++this.lastListRequest;
+        const version = this.membershipVersion;
+        const records = await loadStoredSessions();
+        if (request < this.lastAppliedList) break;
+        if (version !== this.membershipVersion) continue;
+        this.lastAppliedList = request;
+        this.appliedVersion = version;
+        this.hydrateSessions(records as ManagedTerminalSession[]);
+        break;
+      }
+    } finally {
+      if (!this.isListCurrent()) this.onListOutdated?.();
+    }
     return this.getManagedSessions();
   }
 
@@ -436,6 +512,7 @@ export class TerminalManager {
 
   /** Remove a session from TerminalManager's durable runtime registry. */
   removeManagedSession(sessionId: string): void {
+    this.membershipVersion++;
     this.managedSessions.delete(sessionId);
   }
 
@@ -466,6 +543,7 @@ export class TerminalManager {
     const session = this.terminals.get(sessionId);
     if (!session) return;
 
+    this.membershipVersion++;
     this.finishFirstOutputWaiters(sessionId, new Error(`Terminal ${sessionId} closed before producing output`));
     this.sessionsWithOutput.delete(sessionId);
 
@@ -526,7 +604,8 @@ export class TerminalManager {
     session.element.remove();
     this.terminals.delete(sessionId);
     this.hiddenOutput.delete(sessionId);
-    this.outputBuffer.clear(sessionId);
+    // A failed spawn may still turn out to be alive: its view is then rebuilt from this.
+    if (!this.failedSpawns.has(sessionId)) this.outputBuffer.clear(sessionId);
     if (buffer) this.returnGapBuffer.set(sessionId, []);
 
     this.handOverActive(sessionId);
@@ -673,6 +752,7 @@ export class TerminalManager {
       unsub();
     }
     this.unsubscribers = [];
+    this.onListOutdated = null;
 
     for (const id of Array.from(this.terminals.keys())) {
       this.destroyTerminal(id);

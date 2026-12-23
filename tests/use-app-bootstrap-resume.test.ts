@@ -16,6 +16,7 @@ const mockTerminalManager = {
   setOnEmpty: vi.fn(),
   setOnSwitch: vi.fn(),
   setVisibleOrderProvider: vi.fn(),
+  setOnListOutdated: vi.fn(),
   setOnTitleChange: vi.fn(),
   getActiveSessionId: vi.fn(() => null),
   getSessionIds: vi.fn(() => Array.from(currentLocalSessions.keys())),

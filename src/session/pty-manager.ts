@@ -226,7 +226,21 @@ export class PtyManager extends EventEmitter {
     this.register(sessionId, ptyProcess, size);
   }
 
+  /**
+   * All or nothing: when tracking fails halfway (a throwing 'spawn' listener),
+   * the caller never gets the process, so nobody else could stop it.
+   */
   private register(sessionId: string, ptyProcess: PtyProcess, size: { cols: number; rows: number }): void {
+    try {
+      this.track(sessionId, ptyProcess, size);
+    } catch (error) {
+      // A listener may already have replaced the process; that one is not ours.
+      if (this.ptys.get(sessionId) === ptyProcess) this.kill(sessionId);
+      throw error;
+    }
+  }
+
+  private track(sessionId: string, ptyProcess: PtyProcess, size: { cols: number; rows: number }): void {
     this.ptys.set(sessionId, ptyProcess);
     this.sizes.set(sessionId, { ...size });
     this.terminalScreenBuffer.attach(sessionId, size);
