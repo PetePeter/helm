@@ -18,6 +18,7 @@ import { BracketedPasteTracker } from './bracketed-paste-tracker.js';
 import { TerminalReplayBuffer } from './terminal-replay-buffer.js';
 import { TerminalOutputBuffer, type TerminalOutputMode, type TerminalTail } from './terminal-output-buffer.js';
 import { TerminalScreenBuffer } from './terminal-screen-buffer.js';
+import { FreshPtyTrees } from './pty-tree-end.js';
 
 const esmRequire = createRequire(import.meta.url);
 
@@ -119,6 +120,8 @@ export class PtyManager extends EventEmitter {
   /** Set once the app is quitting — see beginShutdown(). */
   private shuttingDown = false;
   private factory: PtyFactory;
+  /** Real terminals only: an injected factory's pids are not processes of ours. */
+  private freshTrees?: FreshPtyTrees;
   /** Marks a session active on stdin. Injected so PtyManager stays free of StateDetector. */
   private activityMarker?: (sessionId: string) => void;
   /** False for a session that may not receive stdin (frozen). Injected so PtyManager stays free of SessionManager. */
@@ -145,6 +148,7 @@ export class PtyManager extends EventEmitter {
     if (factory) {
       this.factory = factory;
     } else {
+      this.freshTrees = new FreshPtyTrees();
       // Lazy-load node-pty at runtime to avoid import errors in test environments.
       this.factory = {
         spawn: (file, args, opts) => {
@@ -182,6 +186,7 @@ export class PtyManager extends EventEmitter {
       resolvedCwd = cwd;
     }
 
+    const bornFrom = Date.now();
     const ptyProcess = this.factory.spawn(shell, shellArgs, {
       name: 'xterm-256color',
       cols,
@@ -189,6 +194,8 @@ export class PtyManager extends EventEmitter {
       cwd: resolvedCwd,
       env: mergeEnv([process.env, env]),
     });
+
+    if (rawCommand || command) this.freshTrees?.watch(ptyProcess, { from: bornFrom, to: Date.now() });
 
     this.register(sessionId, ptyProcess, { cols, rows });
 
@@ -261,6 +268,8 @@ export class PtyManager extends EventEmitter {
     }
 
     ptyProcess.onData((data: string) => {
+      // Killed, but still ending: its output belongs to no session, least of all a new one under this id.
+      if (this.ptys.get(sessionId) !== ptyProcess) return;
       this.terminalOutputBuffer.append(sessionId, data);
       this.terminalReplayBuffer.append(sessionId, data);
       this.terminalScreenBuffer.append(sessionId, data);
@@ -270,6 +279,9 @@ export class PtyManager extends EventEmitter {
     });
 
     ptyProcess.onExit(({ exitCode }: { exitCode: number }) => {
+      const current = this.ptys.get(sessionId);
+      // The id already runs a new process; this late exit is not its exit.
+      if (current && current !== ptyProcess) return;
       const interceptor = this.exitInterceptors.get(sessionId);
       const intercept = interceptor?.pty === ptyProcess ? interceptor.handler : undefined;
       if (intercept) this.exitInterceptors.delete(sessionId);
@@ -522,7 +534,8 @@ export class PtyManager extends EventEmitter {
     const pty = this.ptys.get(sessionId);
     if (!pty) return;
     try {
-      pty.kill();
+      if (this.freshTrees) this.freshTrees.kill(pty);
+      else pty.kill();
     } catch (error) {
       logger.error(`[PTY] Kill failed for session=${sessionId}: ${error}`);
     }
@@ -560,6 +573,7 @@ export class PtyManager extends EventEmitter {
         logger.error(`[PTY] Kill failed during killAll for session=${sessionId}: ${error}`);
       }
     }
+    this.freshTrees?.closeAll();
     this.ptys.clear();
     this.terminalOutputBuffer.clearAll();
     this.terminalReplayBuffer.clearAll();

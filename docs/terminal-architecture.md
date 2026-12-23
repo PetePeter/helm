@@ -328,6 +328,23 @@ flowchart TD
 `session_send_text` and `session_send_input` return `deliveryStatus` and `retryCount` alongside
 `verified`, so an unattended caller can tell "the CLI is working on it" from "it never got sent".
 
+## Ending a session right after its start
+
+Closing a terminal does not reliably end what runs in it. node-pty queues input and `kill()` until the
+terminal's first output, so an early kill used to start the CLI and then close only its shell; a CLI that
+is just starting also misses the console's close. On Windows, for a session whose command Helm typed less
+than 60 s ago, `PtyManager.kill()` goes through `src/session/pty-tree-end.ts`:
+
+- **No output yet:** the typed command is dropped, so the CLI never starts.
+- **Output seen:** a helper process ends everything below the shell, then the terminal is closed. The `exit`
+  event comes that much later. The helper is capped at 6 s; if it fails, the terminal is just closed.
+
+A pid is never trusted alone: the shell must match its start time, a child must have a verified parent and
+not be older than it, and each process is ended through a handle that keeps its pid from being reused.
+A process whose own parent had already exited cannot be linked and is left. What cannot be ended is logged
+with its pid. Later closes, plain Shell sessions, app quit and macOS/Linux just close the terminal, so
+programs a session started on purpose can outlive it.
+
 ## Key Modules
 
 | Module | File | Role |
