@@ -2,8 +2,9 @@
 import { computed } from 'vue';
 import PlanChip from './PlanChip.vue';
 import ChipActionBar from './ChipActionBar.vue';
+import type { PlanClaims } from '../../plans/plan-team.js';
 
-export interface PlanChipItem {
+export interface PlanChipItem extends PlanClaims {
   id: string;
   humanId?: string;
   title: string;
@@ -46,6 +47,7 @@ const hasContent = computed(() =>
       :title="chip.title"
       :type="chip.type"
       :status="chip.status"
+      :claims="chip"
       @click="emit('planChipClick', chip.id)"
       @copy="chip.humanId && emit('planChipCopy', chip.humanId)"
     />

@@ -5,11 +5,13 @@
  * canvas, + Add) that do not share loaded planner data, so it loads the
  * plan's own folder itself. Edits apply immediately through the same IPC the
  * canvas uses; the main process broadcasts plan changes, so every planner
- * view refreshes on its own.
+ * view refreshes on its own. Who is on the plan follows those broadcasts here
+ * too; the editable fields do not, so unsaved text is never overwritten.
  */
-import { computed, ref, watch, type Ref } from 'vue';
+import { computed, onScopeDispose, ref, watch, type Ref } from 'vue';
 import type { PlanDependency, PlanItem, PlanSequence } from '../../src/types/plan.js';
-import { plansClient } from '../ipc/clients.js';
+import { eventsClient, plansClient } from '../ipc/clients.js';
+import type { PlanClaims } from '../plans/plan-team.js';
 
 export function usePlanEditorLinks(planId: Ref<string | null>, active: Ref<boolean>) {
   const items = ref<PlanItem[]>([]);
@@ -17,7 +19,9 @@ export function usePlanEditorLinks(planId: Ref<string | null>, active: Ref<boole
   const sequences = ref<PlanSequence[]>([]);
   const sequenceId = ref<string | null>(null);
   const error = ref('');
+  const claims = ref<PlanClaims>({});
   let loadToken = 0;
+  let claimsToken = 0;
 
   async function load(): Promise<void> {
     const id = planId.value;
@@ -40,6 +44,16 @@ export function usePlanEditorLinks(planId: Ref<string | null>, active: Ref<boole
     } catch {
       if (token === loadToken) error.value = 'Could not load links';
     }
+  }
+
+  async function loadClaims(): Promise<void> {
+    const id = planId.value;
+    const token = ++claimsToken;
+    if (!id || !active.value) { claims.value = {}; return; }
+    try {
+      const item = await plansClient.planGetItem?.(id) as PlanItem | null;
+      if (token === claimsToken) claims.value = { sessionId: item?.sessionId, sessionClaims: item?.sessionClaims };
+    } catch { /* keep the last known members */ }
   }
 
   const blockerIds = computed(() => new Set(deps.value.filter(d => d.toId === planId.value).map(d => d.fromId)));
@@ -82,7 +96,9 @@ export function usePlanEditorLinks(planId: Ref<string | null>, active: Ref<boole
     return run(() => plansClient.planRemoveDep?.(fromId, id), 'Could not remove blocker');
   }
 
-  watch([planId, active], () => { void load(); }, { immediate: true });
+  watch([planId, active], () => { claims.value = {}; void load(); void loadClaims(); }, { immediate: true });
+  const offPlanChanged = eventsClient.onPlanChanged?.(() => { void loadClaims(); });
+  onScopeDispose(() => offPlanChanged?.());
 
-  return { sequences, sequenceId, blockers, blockerCandidates, error, setSequence, addBlocker, removeBlocker };
+  return { claims, sequences, sequenceId, blockers, blockerCandidates, error, setSequence, addBlocker, removeBlocker };
 }

@@ -17,6 +17,8 @@ import type { ContextUsageSample, SessionContextUsageSnapshot, SessionEta, Sessi
 import { contextMenu, showSessionMenu } from '../../stores/modal-bridge.js';
 import ContextRing from './ContextRing.vue';
 import SessionRowChips from './SessionRowChips.vue';
+import type { PlanSessionClaim } from '../../../src/types/plan.js';
+import PlanTeamBadge from '../common/PlanTeamBadge.vue';
 import type { SessionTodo } from '../../../src/types/todo.js';
 import Badge from '../common/Badge.vue';
 import { placeDropdown, planRowChips, rowStatusIcons } from '../../session-row.js';
@@ -98,6 +100,8 @@ export interface SessionCardProps {
   hideTimers?: boolean;
   workingPlanLabel: string;
   workingPlanTooltip: string;
+  /** Set when several sessions share the working plan: every member's row shows "<lead> +N". */
+  workingPlanClaims?: PlanSessionClaim[];
   isActive: boolean;
   isFocused: boolean;
   focusColumn: SessionCardFocusColumn;
@@ -718,6 +722,7 @@ function onCardClick(e: MouseEvent): void {
           :aria-label="stateFlag"
         >{{ stateIcon }}</span>
         <SessionMetaText :text="metaText" />
+        <PlanTeamBadge v-if="workingPlanClaims" :plan="{ sessionClaims: workingPlanClaims }" class="session-plan-team" />
         <!-- Selected row only: what did not fit on line 1, at line 2's end so the row keeps its height. -->
         <div v-if="showExtras" class="session-extras">
           <SessionRowChips
@@ -1168,6 +1173,7 @@ function onCardClick(e: MouseEvent): void {
   /* No min-width: 0 — the chips must not be squeezed past the row's edge;
      the meta text (and the working-plan label) shrink instead. */
 }
+.session-plan-team { max-width: 50%; }
 .session-working-plan {
   display: block;
   flex: 1 1 auto;

@@ -143,6 +143,22 @@ describe('Plan chip store integration', () => {
     expect(state.planStartableCounts.get('session-1')).toBe(1);
   });
 
+  it('carries the claims to the chip: lead +2 for three sessions, nothing for one', async () => {
+    const store = useChipBarStore();
+    const claims = (...ids: string[]) => ({ sessionId: ids[0], sessionClaims: ids.map((sessionId, i) => ({ sessionId, claimedAt: i })) });
+    window.gamepadCli.planGetAllDoingForDir.mockResolvedValue([
+      { id: 'shared', humanId: 'P-1', title: 'Shared', status: 'coding', ...claims('session-1', 'gone-id', 'other') },
+      { id: 'orphan', humanId: 'P-2', title: 'Orphan', status: 'coding', ...claims('gone-id', 'session-1') },
+      { id: 'solo', humanId: 'P-3', title: 'Solo', status: 'coding', ...claims('session-1') },
+    ]);
+    window.gamepadCli.planStartableForDir.mockResolvedValue([]);
+    await store.refresh('session-1');
+
+    const wrapper = mount(ChipBar, { props: { planChips: store.plans, actions: [], visible: true } });
+    const team = wrapper.findAll('.plan-chip').map(chip => chip.find('.plan-team').exists() ? chip.find('.plan-team').text() : null);
+    expect(team).toEqual(['My Session +2', 'Unknown session +1', null]);
+  });
+
   it('a claimed plan stays coding after switching sessions away and back', async () => {
     const store = useChipBarStore();
     state.sessions.push({ id: 'session-2', name: 'Other', cliType: 'claude-code', processId: 2, workingDir: '/other' });

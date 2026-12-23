@@ -5,6 +5,7 @@
  * compatibility alias for non-Vue modules still being migrated.
  */
 
+import type { PlanSessionClaim } from '../src/types/plan.js';
 import type { ActivityLevel, ContextUsageSample, SessionContextUsageSnapshot, SessionEta, SessionQuotaUsageSnapshot, UserPromptSource } from '../src/types/session.js';
 
 export interface Session {
@@ -130,6 +131,8 @@ export interface AppState {
   workingPlanLabels: Map<string, string>;
   /** Per-session working plan tooltip */
   workingPlanTooltips: Map<string, string>;
+  /** Everyone on a session's working plan, only when several sessions share it. */
+  workingPlanClaims: Map<string, PlanSessionClaim[]>;
   /** Per-session pending pattern schedule time string (e.g. "9:00 PM") */
   pendingSchedules: Map<string, string>;
   /** Sessions whose terminal is currently in a grid window (the main window shows a placeholder). */

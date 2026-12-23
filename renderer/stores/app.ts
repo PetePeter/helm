@@ -35,6 +35,7 @@ export const appState: AppState = reactive({
   planDirSuggestedCounts: new Map(),
   workingPlanLabels: new Map(),
   workingPlanTooltips: new Map(),
+  workingPlanClaims: new Map(),
   pendingSchedules: new Map(),
   gridSessions: new Set(),
   gridNumbers: new Map(),

@@ -7,6 +7,7 @@
  */
 import { computed } from 'vue';
 import type { PlanItem } from '../../../src/types/plan.js';
+import PlanTeamBadge from '../common/PlanTeamBadge.vue';
 import { getDisplayTitle } from '../../types.js';
 import { PLAN_SIZE_EFFORT } from '../../../src/types/plan.js';
 import { getPlanStatusColor } from '../../state-colors.js';
@@ -59,6 +60,7 @@ const unblocks = computed(() => props.graph.before.get(props.item.id)?.length ??
     <span v-if="item.size" class="pl-size" :title="`Size ${item.size}: ${PLAN_SIZE_EFFORT[item.size]}`">{{ item.size }}</span>
     <span class="pl-title">{{ getDisplayTitle(item.title, item.type) }}</span>
     <span v-if="item.status === 'blocked' && item.stateInfo" class="pl-why">— {{ item.stateInfo }}</span>
+    <PlanTeamBadge :plan="item" class="pl-team" />
     <span v-if="sequencePill && sequence" class="pl-pill" :style="{ color: sequence.color, borderColor: sequence.color }">{{ sequence.title }}</span>
     <slot name="extra" />
     <span v-for="chip in chips" :key="chip.id" class="pl-dep" :class="chip.done ? 'pl-dep--done' : 'pl-dep--open'" :title="`Waits on ${chip.title}`">
@@ -82,6 +84,7 @@ const unblocks = computed(() => props.graph.before.get(props.item.id)?.length ??
 .pl-id { color: var(--text-secondary); font-family: var(--font-mono); font-size: 12px; width: 56px; flex: none; }
 .pl-title { flex: 1; color: var(--text-primary); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pl-why { color: var(--warning); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 30%; }
+.pl-team { max-width: 30%; }
 .pl-dep { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-radius: 3px; background: var(--bg-tertiary); border: 1px solid var(--border); color: var(--text-secondary); flex: none; white-space: nowrap; }
 .pl-dep--open { color: var(--warning); }
 .pl-dep--done { color: var(--status-ready); }

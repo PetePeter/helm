@@ -356,11 +356,18 @@ Dependency arrows use quadratic bezier curves:
 | Title, Type, Status, State info | Autosaved (500 ms debounce); Esc or a backdrop click saves and closes. Blocked/Done require State info. |
 | Sequence | Moves the plan into a sequence or out of all of them. Applies immediately (`planSequenceAssign`). |
 | Blocked by | Chips for the plans this one waits on (× removes the dependency) and a picker to add one (`planAddDep` / `planRemoveDep`). The picker leaves out the plan itself, current blockers and anything downstream, so it cannot form a cycle. |
+| On this plan | Shown when several sessions work on the plan: everyone by name in claim order, the first marked Lead. Read-only; it follows joins, leaves and a change of lead while the editor is open, without touching unsaved text. |
 | Completion notes, Attachments | Shown for done plans / saved plans. |
 | Context: Type, Permission | Autosaved. |
 | Context: Bound to | Chips with × (unbinds on save) and a **Bind to…** picker over the planner's unbound plans and sequences, which binds immediately. |
 
 Sequence and Blocked by load the plan's own folder (`usePlanEditorLinks`), because the session chip opens the editor without the planner loaded. They apply at once rather than with the autosave, the same as the canvas; the main process's plan-changed event refreshes every planner view.
+
+## Several Sessions on One Plan
+
+A plan that more than one session has claimed shows its lead plus a count, `<lead> +2`, on its list row, on its chip under the terminal, and on the session row of **every** member, active or not. With one session these places look as they do without sharing. The editor names everyone (see On this plan above).
+
+Claims hold ids only. `renderer/plans/plan-team.ts` turns them into names from the live session list, so a rename shows at once and a closed or unknown session reads "Unknown session", never a raw id. `PlanTeamBadge.vue` draws the label in all three places. Every update rides on `plan:changed`; the chip bar and the popped-out planner reload on a change in any folder, because a worktree shows plans that belong to its project's folder.
 
 ## Plan Badges & Chips
 

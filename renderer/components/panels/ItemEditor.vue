@@ -9,6 +9,8 @@ import type { PlanStatus } from '../../../src/types/plan.js';
 import type { PlanAttachment } from '../../../src/types/plan-attachment.js';
 import { formatDateTime } from '../../utils/date-format.js';
 import { getDisplayTitle } from '../../types.js';
+import { state } from '../../state.js';
+import { planMembers } from '../../plans/plan-team.js';
 import { PLAN_SIZES, PLAN_SIZE_EFFORT, type PlanSize } from '../../../src/types/plan.js';
 import PromptTextarea from '../common/PromptTextarea.vue';
 import PlanChip from '../chips/PlanChip.vue';
@@ -99,6 +101,7 @@ const attachmentBusyId = ref<string | null>(null);
 const attachmentError = ref('');
 
 const links = usePlanEditorLinks(toRef(props, 'planId'), computed(() => props.visible));
+const members = computed(() => planMembers(links.claims.value, state.sessions));
 const blockerPick = ref('');
 const activePlanStatus = computed<PlanStatus>(() => (
   stateSelectRef.value?.disabled ? props.planStatus : status.value
@@ -414,6 +417,17 @@ defineExpose({ handleButton, hasUnsavedChanges: getHasUnsavedChanges });
           <input ref="stateInfoRef" v-model="stateInfo" type="text" class="item-editor-plan-info" :placeholder="status === 'done' ? 'Required completion notes...' : requiresStateInfo ? 'Required blocker reason...' : 'Add state info...'" maxlength="200" />
         </label>
 
+        <!-- Only for a shared plan: with one session the editor stays as it was. -->
+        <div v-if="members.length > 1" class="item-editor-field item-editor-members">
+          <span class="item-editor-field__label">On this plan</span>
+          <ol class="item-editor-members__list">
+            <li v-for="(member, index) in members" :key="member.sessionId" class="item-editor-members__row">
+              <span class="item-editor-members__name">{{ member.name }}</span>
+              <span v-if="index === 0" class="item-editor-members__lead">Lead</span>
+            </li>
+          </ol>
+        </div>
+
         <label v-if="planId" class="item-editor-field">
           <span class="item-editor-field__label">Sequence</span>
           <select data-editor-link class="item-editor-plan-select item-editor-sequence-select" :value="links.sequenceId.value ?? ''" @change="onSequenceChange">
@@ -530,6 +544,11 @@ defineExpose({ handleButton, hasUnsavedChanges: getHasUnsavedChanges });
 .item-editor-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
 .item-editor-field-row { display: flex; gap: 8px; }
 .item-editor-field__label { font-size: 11px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.5px; }
+.item-editor-members { flex: none; }
+.item-editor-members__list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.item-editor-members__row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-primary); }
+.item-editor-members__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item-editor-members__lead { flex: none; font-size: 11px; color: var(--text-secondary); }
 .item-editor-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 
 .item-editor-body { display: flex; flex-direction: column; gap: 4px; min-height: 0; }

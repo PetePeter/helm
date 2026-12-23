@@ -71,6 +71,7 @@ const {
 } = useItemEditor();
 
 let offPlanChanged: (() => void) | null = null;
+let planChangeTimer: ReturnType<typeof setTimeout> | null = null;
 let offSessionUpdated: (() => void) | null = null;
 let offSessionSpawned: (() => void) | null = null;
 
@@ -94,10 +95,14 @@ onMounted(async () => {
   await loadSessions();
   await showPlanScreen(props.dirPath);
 
-  offPlanChanged = eventsClient.onPlanChanged((dirPath: string) => {
-    if (dirPath.toLowerCase() === planScreenState.currentDir.toLowerCase()) {
+  // Any folder: opened on a worktree this lists its project's plans, whose
+  // folder is not this window's own. Debounced to coalesce rapid events.
+  offPlanChanged = eventsClient.onPlanChanged(() => {
+    if (planChangeTimer) clearTimeout(planChangeTimer);
+    planChangeTimer = setTimeout(() => {
+      planChangeTimer = null;
       void refreshCanvasIfVisible();
-    }
+    }, 50);
   });
   offSessionUpdated = eventsClient.onSessionUpdated?.(() => {
     void loadSessions();
@@ -112,6 +117,7 @@ const stopTaskTimers = watchTaskTimers();
 onUnmounted(() => {
   stopTaskTimers();
   offPlanChanged?.();
+  if (planChangeTimer) clearTimeout(planChangeTimer);
   offSessionUpdated?.();
   offSessionSpawned?.();
   window.removeEventListener('focus', loadSessions);

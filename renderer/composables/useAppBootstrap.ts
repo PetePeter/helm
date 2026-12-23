@@ -291,13 +291,17 @@ async function refreshPlanCounts(): Promise<void> {
         const planRef = plan.humanId ? `${plan.humanId} · ${plan.title}` : plan.title;
         state.workingPlanLabels.set(session.id, `${prefix} ${planRef}`);
         state.workingPlanTooltips.set(session.id, plan.stateInfo ? `${planRef}\n${plan.stateInfo}` : planRef);
+        if ((plan.sessionClaims?.length ?? 0) > 1) state.workingPlanClaims.set(session.id, plan.sessionClaims!);
+        else state.workingPlanClaims.delete(session.id);
       } else {
         state.workingPlanLabels.delete(session.id);
         state.workingPlanTooltips.delete(session.id);
+        state.workingPlanClaims.delete(session.id);
       }
     } catch {
       state.workingPlanLabels.delete(session.id);
       state.workingPlanTooltips.delete(session.id);
+      state.workingPlanClaims.delete(session.id);
     }
   }
 
@@ -452,6 +456,7 @@ function cleanupRendererSession(sessionId: string, detachTerminal = false): void
   state.planStartableCounts.delete(sessionId);
   state.workingPlanLabels.delete(sessionId);
   state.workingPlanTooltips.delete(sessionId);
+  state.workingPlanClaims.delete(sessionId);
   state.pendingSchedules.delete(sessionId);
   state.gridSessions.delete(sessionId);
   // Drop any pending flash so a closed/exited session leaves no lingering singleton entry.
@@ -641,9 +646,7 @@ function setupIpcListeners(): void {
   // Plan change listener — debounced to coalesce rapid events
   if (eventsClient.onPlanChanged) {
     let planDebounceTimer: ReturnType<typeof setTimeout> | null = null;
-    const pendingPlanDirs = new Set<string>();
-    eventsClient.onPlanChanged((dirPath: string) => {
-      pendingPlanDirs.add(dirPath);
+    eventsClient.onPlanChanged(() => {
       if (planDebounceTimer) clearTimeout(planDebounceTimer);
       planDebounceTimer = setTimeout(() => {
         planDebounceTimer = null;
@@ -651,12 +654,9 @@ function setupIpcListeners(): void {
         void refreshSessions();
         void refreshCanvasIfVisible();
         const activeSessionId = state.activeSessionId;
-        for (const dp of pendingPlanDirs) {
-          if (activeSessionId && getSessionCwd(activeSessionId) === dp) {
-            void chipBarStore.refresh(activeSessionId);
-          }
-        }
-        pendingPlanDirs.clear();
+        // Any folder: a session in a worktree shows its project's plans, whose
+        // folder is not the session's own.
+        if (activeSessionId) void chipBarStore.refresh(activeSessionId);
       }, 50);
     });
   }

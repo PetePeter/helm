@@ -5,11 +5,12 @@ import { resolveChipbarTemplates } from '../chipbar-templates.js';
 import { executeSequenceForSession } from '../bindings.js';
 import { isSettablePlanStatus, type PlanStatus, type PlanType, type PlanSize } from '../../src/types/plan.js';
 import { configClient, plansClient } from '../ipc/clients.js';
+import type { PlanClaims } from '../plans/plan-team.js';
 
 let planEditorOpener: ((sessionId: string, plan: any, callbacks: any) => void) | null = null;
 export function setPlanEditorOpener(fn: typeof planEditorOpener) { planEditorOpener = fn; }
 
-export interface ChipBarPlan { id: string; humanId?: string; title: string; type?: 'bug' | 'feature' | 'research'; status: 'ready' | 'coding' | 'review' | 'blocked' | 'planning'; }
+export interface ChipBarPlan extends PlanClaims { id: string; humanId?: string; title: string; type?: 'bug' | 'feature' | 'research'; status: 'ready' | 'coding' | 'review' | 'blocked' | 'planning'; }
 export interface ChipBarAction { label: string; sequence: string; preview: string; }
 interface ChipBarActionConfig { actions: Array<{ label: string; sequence: string }>; inboxDir: string; }
 
@@ -86,12 +87,12 @@ export const useChipBarStore = defineStore('chip-bar', () => {
 async function loadPlans(sessionId: string): Promise<ChipBarPlan[]> {
   const session = state.sessions.find((item) => item.id === sessionId);
   const cwd = session?.workingDir ?? '';
-  let activePlans: Array<{ id: string; humanId?: string; title: string; type?: string; status: string }> = [];
+  let activePlans: Array<PlanClaims & { id: string; humanId?: string; title: string; type?: string; status: string }> = [];
   let readyPlans: Array<{ id: string; humanId?: string; title: string; type?: string }> = [];
   try { activePlans = cwd ? (plansClient.planGetAllDoingForDir ? await plansClient.planGetAllDoingForDir(cwd) : await plansClient.planDoingForSession(cwd)) : []; } catch { activePlans = []; }
   try { if (cwd) readyPlans = await plansClient.planStartableForDir(cwd); } catch { readyPlans = []; }
   return [
-    ...activePlans.filter((plan) => ACTIVE_PLAN_STATUSES.has(toChipStatus(plan.status))).map((plan) => ({ id: plan.id, humanId: plan.humanId, title: plan.title, type: plan.type as 'bug' | 'feature' | 'research' | undefined, status: toChipStatus(plan.status) })),
+    ...activePlans.filter((plan) => ACTIVE_PLAN_STATUSES.has(toChipStatus(plan.status))).map((plan) => ({ id: plan.id, humanId: plan.humanId, title: plan.title, type: plan.type as 'bug' | 'feature' | 'research' | undefined, status: toChipStatus(plan.status), sessionId: plan.sessionId, sessionClaims: plan.sessionClaims })),
     ...readyPlans.map((plan) => ({ id: plan.id, humanId: plan.humanId, title: plan.title, type: plan.type as 'bug' | 'feature' | 'research' | undefined, status: 'ready' as const })),
   ];
 }

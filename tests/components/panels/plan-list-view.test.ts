@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import PlanListView from '../../../renderer/components/panels/PlanListView.vue';
 import { loadPlanListView, planListState } from '../../../renderer/plans/plan-list-state.js';
+import { state } from '../../../renderer/state.js';
 import type { PlanItem, PlanSequence } from '../../../src/types/plan.js';
 
 const plan = (id: string, status: PlanItem['status'], sequenceId?: string): PlanItem =>
@@ -53,6 +54,34 @@ describe('PlanListView', () => {
     await wrapper.findAll('.pl-seg button')[1].trigger('click');
     expect(wrapper.findAll('.pl-group').map(g => g.text())).toEqual(['▾ Coding · 1', '▾ Ready · 1', '▸ Done · 1']);
     expect(wrapper.find('[data-plan-id="b"] .pl-pill').text()).toBe('List view');
+  });
+});
+
+describe('PlanListView shared plans', () => {
+  beforeEach(() => {
+    planListState.dirPath = '';
+    loadPlanListView(`dir-${Math.random()}`);
+    state.sessions = [['s1', 'Alpha'], ['s2', 'Beta'], ['s3', 'Gamma']].map(([id, name]) => ({ id: id!, name: name!, cliType: 'claude-code', processId: 1 }));
+  });
+  const shared = (...ids: string[]): PlanItem =>
+    ({ ...plan('b', 'coding'), sessionId: ids[0], sessionClaims: ids.map((sessionId, i) => ({ sessionId, claimedAt: i })) });
+  const mountShared = (...ids: string[]) => mount(PlanListView, {
+    props: { items: [shared(...ids)], deps: [], sequences: [], visibleIds: new Set(['b']), selectedId: null },
+  });
+
+  it('shows the lead plus the others, then the next lead when the first leaves', async () => {
+    const wrapper = mountShared('s1', 's2', 's3');
+    expect(wrapper.find('[data-plan-id="b"] .plan-team').text()).toBe('Alpha +2');
+    await wrapper.setProps({ items: [shared('s2', 's3')] });
+    expect(wrapper.find('[data-plan-id="b"] .plan-team').text()).toBe('Beta +1');
+  });
+
+  it('adds nothing to the row of a plan one session holds', () => {
+    expect(mountShared('s1').find('.plan-team').exists()).toBe(false);
+  });
+
+  it('never shows the id of a session that is gone', () => {
+    expect(mountShared('gone-id', 's2').find('.plan-team').text()).toBe('Unknown session +1');
   });
 });
 

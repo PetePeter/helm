@@ -506,6 +506,7 @@ function onNewGroupDrop(e: DragEvent): void {
               :hide-timers="source === 'peer'"
               :working-plan-label="workingPlanLabels.get(session.id) || ''"
               :working-plan-tooltip="workingPlanTooltips.get(session.id) || ''"
+              :working-plan-claims="state.workingPlanClaims.get(session.id)"
               :is-active="activeSessionId === session.id"
               :is-focused="isNavItemFocused(activeFocus, focusedNavItem, 'session-card', session.id)"
               :focus-column="isNavItemFocused(activeFocus, focusedNavItem, 'session-card', session.id) ? focusColumn : 0"

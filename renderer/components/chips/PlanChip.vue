@@ -2,12 +2,16 @@
 import { computed } from 'vue';
 import { getDisplayTitle } from '../../types.js';
 import TickerText from '../common/TickerText.vue';
+import PlanTeamBadge from '../common/PlanTeamBadge.vue';
+import type { PlanClaims } from '../../plans/plan-team.js';
 
 const props = withDefaults(defineProps<{
   humanId?: string;
   title: string;
   type?: 'bug' | 'feature' | 'research';
   status: 'planning' | 'ready' | 'coding' | 'review' | 'blocked' | 'done' | 'suggested';
+  /** Who is on the plan; several sessions show as "<lead> +N". */
+  claims?: PlanClaims;
   compact?: boolean;
   interactive?: boolean;
 }>(), {
@@ -55,6 +59,7 @@ function onKeyActivate(event: KeyboardEvent): void {
       <span class="plan-chip__top">
         <span v-if="humanId" class="plan-chip__id">{{ humanId }}</span>
         <span class="plan-chip__status">{{ statusText }}</span>
+        <PlanTeamBadge v-if="claims" :plan="claims" />
         <button
           v-if="humanId"
           type="button"
@@ -131,8 +136,8 @@ function onKeyActivate(event: KeyboardEvent): void {
   gap: 5px;
   min-width: 0;
 }
-.plan-chip__id { font-weight: 600; }
-.plan-chip__status { color: var(--text-secondary); }
+.plan-chip__id { flex: none; font-weight: 600; }
+.plan-chip__status { flex: none; color: var(--text-secondary); }
 /* Clipping/ellipsis/ticker behaviour lives in TickerText. */
 .plan-chip__title { font-size: 12px; }
 .plan-chip__copy {
