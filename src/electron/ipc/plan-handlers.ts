@@ -30,7 +30,6 @@ export function setupPlanHandlers(
     ? windowManagerOrWatcher
     : incomingWatcherArg;
   const getTargetWindows = () => windowManager?.getAllWindows() ?? BrowserWindow.getAllWindows();
-  const plannerWindowIds = new Map<string, number>();
   const requireSuggestedPlanService = () => {
     const service = getSuggestedPlanService?.();
     if (!service) throw new Error('Suggested plan support is unavailable');
@@ -392,16 +391,12 @@ export function setupPlanHandlers(
         return { success: false, error: 'Directory path is required' };
       }
 
-      const existingWindowId = plannerWindowIds.get(dirPath);
-      if (existingWindowId !== undefined) {
-        const existingWindow = windowManager?.getWindow(existingWindowId);
-        if (existingWindow && !existingWindow.isDestroyed()) {
-          if (existingWindow.isMinimized()) existingWindow.restore();
-          existingWindow.show();
-          existingWindow.focus();
-          return { success: true, windowId: existingWindow.id, reused: true };
-        }
-        plannerWindowIds.delete(dirPath);
+      const existingWindow = windowManager?.getPlannerWindow(dirPath);
+      if (existingWindow) {
+        if (existingWindow.isMinimized()) existingWindow.restore();
+        existingWindow.show();
+        existingWindow.focus();
+        return { success: true, windowId: existingWindow.id, reused: true };
       }
 
       const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -428,11 +423,9 @@ export function setupPlanHandlers(
         query: { plannerPopOut: '1', dirPath },
       });
 
-      windowManager?.registerWindow(childWindow.id, childWindow);
-      plannerWindowIds.set(dirPath, childWindow.id);
+      windowManager?.registerPlannerWindow(dirPath, childWindow);
 
       childWindow.on('closed', () => {
-        plannerWindowIds.delete(dirPath);
         windowManager?.unregisterWindow(childWindow.id);
       });
 
@@ -450,7 +443,9 @@ export function setupPlanHandlers(
 function isWindowManagerLike(value: unknown): value is WindowManager {
   return typeof value === 'object'
     && value !== null
-    && typeof (value as WindowManager).getAllWindows === 'function';
+    && typeof (value as WindowManager).getAllWindows === 'function'
+    && typeof (value as WindowManager).getPlannerWindow === 'function'
+    && typeof (value as WindowManager).registerPlannerWindow === 'function';
 }
 
 function isIncomingWatcherLike(value: unknown): value is IncomingPlansWatcher {

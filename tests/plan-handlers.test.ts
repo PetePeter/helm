@@ -58,9 +58,11 @@ vi.mock('../src/session/persistence.js', () => ({
 
 import { setupPlanHandlers } from '../src/electron/ipc/plan-handlers.js';
 import { PlanManager } from '../src/session/plan-manager.js';
+import { WindowManager } from '../src/electron/window-manager.js';
 
 describe('plan IPC handlers', () => {
   let planManager: PlanManager;
+  let windowManager: WindowManager;
   let suggestionService: { accept: ReturnType<typeof vi.fn>; reject: ReturnType<typeof vi.fn> };
   let attachmentManager: { deletePlanAttachments: ReturnType<typeof vi.fn> };
 
@@ -70,12 +72,13 @@ describe('plan IPC handlers', () => {
     electronMockState.BrowserWindowMock.mockClear();
     electronMockState.getAllWindows.mockClear();
     planManager = new PlanManager();
+    windowManager = new WindowManager();
     suggestionService = {
       accept: vi.fn(() => ({ ok: true })),
       reject: vi.fn(() => ({ ok: true, deleted: false })),
     };
     attachmentManager = { deletePlanAttachments: vi.fn() };
-    setupPlanHandlers(planManager, undefined, undefined, undefined, () => suggestionService as never, attachmentManager as never);
+    setupPlanHandlers(planManager, windowManager, undefined, undefined, () => suggestionService as never, attachmentManager as never);
   });
 
   // ─── Registration ─────────────────────────────────────
@@ -275,6 +278,16 @@ describe('plan IPC handlers', () => {
         query: { plannerPopOut: '1', dirPath: 'X:\\coding\\gamepad-cli-hub' },
       }),
     );
+  });
+
+  it('reuses the planner window recorded by WindowManager for its directory', async () => {
+    const dirPath = 'X:\\coding\\gamepad-cli-hub';
+
+    await handlers.get('plan:popOut')!({}, dirPath);
+    const reopened = await handlers.get('plan:popOut')!({}, dirPath);
+
+    expect(reopened).toEqual({ success: true, windowId: 201, reused: true });
+    expect(electronMockState.BrowserWindowMock).toHaveBeenCalledTimes(1);
   });
 
   // ─── Queries ───────────────────────────────────────────

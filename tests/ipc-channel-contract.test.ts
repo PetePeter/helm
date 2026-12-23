@@ -20,6 +20,10 @@ const DOCUMENTED_DYNAMIC_RENDERER_EVENT_SENDERS = new Set([
   // handlers.ts forwards manager snapshots via broadcastToRenderers(channel, payload).
   'walkthrough:changed',
   'walkthrough:windowChanged',
+  // session-window-routing.ts sends these through sendOnce(channel, payload), once per window.
+  'session:spawned-externally',
+  'session:removed',
+  'session:updated',
 ]);
 
 function readSources(relativeRoots: string[]): string {

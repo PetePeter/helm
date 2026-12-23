@@ -11,6 +11,7 @@ import { logger } from '../utils/logger.js';
 export class WindowManager {
   private windows = new Map<number, BrowserWindow>();
   private sessionToWindow = new Map<string, number>();
+  private plannerWindowsByDirectory = new Map<string, number>();
   private mainWindowId: number | null = null;
 
   /** Register the main application window. */
@@ -26,9 +27,18 @@ export class WindowManager {
     logger.info(`[WindowManager] Child window registered: ${id}`);
   }
 
+  /** Register a planner pop-out and associate it with its directory for reuse. */
+  registerPlannerWindow(dirPath: string, window: BrowserWindow): void {
+    this.registerWindow(window.id, window);
+    this.plannerWindowsByDirectory.set(dirPath, window.id);
+  }
+
   /** Unregister a window (called when it closes). */
   unregisterWindow(id: number): void {
     this.windows.delete(id);
+    for (const [dirPath, plannerWindowId] of this.plannerWindowsByDirectory) {
+      if (plannerWindowId === id) this.plannerWindowsByDirectory.delete(dirPath);
+    }
     // Clear any session mappings to this window
     for (const [sessionId, windowId] of this.sessionToWindow.entries()) {
       if (windowId === id) {
@@ -42,6 +52,26 @@ export class WindowManager {
   /** Get a window by ID. */
   getWindow(id: number): BrowserWindow | undefined {
     return this.windows.get(id);
+  }
+
+  /** Get the live planner pop-out for a directory. */
+  getPlannerWindow(dirPath: string): BrowserWindow | undefined {
+    const id = this.plannerWindowsByDirectory.get(dirPath);
+    if (id === undefined) return undefined;
+    const window = this.windows.get(id);
+    if (window && !window.isDestroyed()) return window;
+    this.plannerWindowsByDirectory.delete(dirPath);
+    return undefined;
+  }
+
+  /** Get every live planner pop-out, pruning windows that closed without cleanup. */
+  getPlannerWindows(): BrowserWindow[] {
+    const windows: BrowserWindow[] = [];
+    for (const dirPath of this.plannerWindowsByDirectory.keys()) {
+      const window = this.getPlannerWindow(dirPath);
+      if (window && !windows.includes(window)) windows.push(window);
+    }
+    return windows;
   }
 
   /** Get the main window. */

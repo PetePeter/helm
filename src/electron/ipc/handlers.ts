@@ -163,6 +163,7 @@ import { hostname } from 'node:os';
 import { renderFramePng } from '../../session/walkthrough-frame-store.js';
 import { registerWalkthroughWindow } from './walkthrough-window.js';
 import { registerWalkthroughHandlers } from './walkthrough-handlers.js';
+import { registerSessionWindowRouting } from './session-window-routing.js';
 import type { Walkthrough } from '../../types/walkthrough.js';
 import { ProfileRuntimeComposition } from '../profile-runtime-composition.js';
 import { UserProfileStore } from '../../config/user-profile-store.js';
@@ -885,32 +886,7 @@ export function registerIPCHandlers(
   helmControlService.setEscalation(session => escalationOf(roleContextOf(session)));
 
 
-  sessionManager.on('session:added', async (event) => {
-    // Push to renderer so it can adopt externally-spawned terminals.
-    const win = windowManager.getMainWindow();
-    if (win && !win.isDestroyed()) {
-      win.webContents.send('session:spawned-externally', event);
-    }
-  });
-  sessionManager.on('session:removed', ({ session }: { session: SessionInfo }) => {
-    // Removed before its PTY exit lands (MCP close), the exit is no longer
-    // routed to the renderer — this is then the only signal the row is gone.
-    const win = windowManager.getMainWindow();
-    if (win && !win.isDestroyed()) {
-      win.webContents.send('session:removed', session.id);
-    }
-  });
-  sessionManager.on('session:updated', (event) => {
-    const win = windowManager.getMainWindow();
-    if (win && !win.isDestroyed()) {
-      win.webContents.send('session:updated', event);
-    }
-
-    // The grid showing this session, whether its tile is live or a placeholder:
-    // names, activity dots and chips there follow the same record.
-    const gridWindow = grid.windowForSession(event.id);
-    if (gridWindow) gridWindow.webContents.send('session:updated', event);
-  });
+  registerSessionWindowRouting(sessionManager, windowManager, grid);
   logger.info('[IPC] All handlers registered');
 
   // Restore and schedule profile-local timers; the operator watcher remains on the admin profile.

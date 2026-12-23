@@ -44,6 +44,9 @@ import { loadStoredSessions } from '../session-store.js';
 
 const props = defineProps<{ dirPath: string }>();
 const appStore = useAppStore();
+let disposed = false;
+let sessionLoadGeneration = 0;
+let appliedSessionLoad = 0;
 
 const {
   itemEditorVisible,
@@ -74,10 +77,35 @@ let offPlanChanged: (() => void) | null = null;
 let planChangeTimer: ReturnType<typeof setTimeout> | null = null;
 let offSessionUpdated: (() => void) | null = null;
 let offSessionSpawned: (() => void) | null = null;
+let offSessionRemoved: (() => void) | null = null;
+let sessionReloadTimer: ReturnType<typeof setTimeout> | null = null;
+let sessionReloadMaxTimer: ReturnType<typeof setTimeout> | null = null;
+const SESSION_RELOAD_DEBOUNCE_MS = 50;
+const SESSION_RELOAD_MAX_WAIT_MS = 250;
 
 async function loadSessions(): Promise<void> {
-  appStore.setSessions(await loadStoredSessions());
-  appStore.setActiveSessionId((await sessionsClient.sessionGetActive())?.id ?? null);
+  const generation = ++sessionLoadGeneration;
+  const sessions = await loadStoredSessions();
+  const activeSessionId = (await sessionsClient.sessionGetActive())?.id ?? null;
+  // Superseded reads still apply: under constant activity a newer one is always pending.
+  if (disposed || generation < appliedSessionLoad) return;
+  appliedSessionLoad = generation;
+  appStore.setSessions(sessions);
+  appStore.setActiveSessionId(activeSessionId);
+}
+
+function flushSessionReload(): void {
+  if (sessionReloadTimer) clearTimeout(sessionReloadTimer);
+  if (sessionReloadMaxTimer) clearTimeout(sessionReloadMaxTimer);
+  sessionReloadTimer = null;
+  sessionReloadMaxTimer = null;
+  void loadSessions();
+}
+
+function scheduleSessionReload(): void {
+  if (sessionReloadTimer) clearTimeout(sessionReloadTimer);
+  else sessionReloadMaxTimer = setTimeout(flushSessionReload, SESSION_RELOAD_MAX_WAIT_MS);
+  sessionReloadTimer = setTimeout(flushSessionReload, SESSION_RELOAD_DEBOUNCE_MS);
 }
 
 async function closeWindow(): Promise<void> {
@@ -92,8 +120,15 @@ onMounted(async () => {
   setItemEditorVisibilityChecker(() => itemEditorVisible.value);
   setPlanChangesChecker(hasUnsavedChanges);
 
+  offSessionUpdated = eventsClient.onSessionUpdated?.(scheduleSessionReload) ?? null;
+  offSessionSpawned = eventsClient.onSessionSpawned?.(scheduleSessionReload) ?? null;
+  offSessionRemoved = eventsClient.onSessionRemoved?.(scheduleSessionReload) ?? null;
+  window.addEventListener('focus', loadSessions);
+
   await loadSessions();
+  if (disposed) return;
   await showPlanScreen(props.dirPath);
+  if (disposed) return;
 
   // Any folder: opened on a worktree this lists its project's plans, whose
   // folder is not this window's own. Debounced to coalesce rapid events.
@@ -104,22 +139,19 @@ onMounted(async () => {
       void refreshCanvasIfVisible();
     }, 50);
   });
-  offSessionUpdated = eventsClient.onSessionUpdated?.(() => {
-    void loadSessions();
-  }) ?? null;
-  offSessionSpawned = eventsClient.onSessionSpawned?.(() => {
-    void loadSessions();
-  }) ?? null;
-  window.addEventListener('focus', loadSessions);
 });
 
 const stopTaskTimers = watchTaskTimers();
 onUnmounted(() => {
+  disposed = true;
   stopTaskTimers();
   offPlanChanged?.();
   if (planChangeTimer) clearTimeout(planChangeTimer);
   offSessionUpdated?.();
   offSessionSpawned?.();
+  offSessionRemoved?.();
+  if (sessionReloadTimer) clearTimeout(sessionReloadTimer);
+  if (sessionReloadMaxTimer) clearTimeout(sessionReloadMaxTimer);
   window.removeEventListener('focus', loadSessions);
   closeItemEditor();
   hidePlanScreen();
