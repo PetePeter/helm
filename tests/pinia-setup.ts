@@ -5,27 +5,25 @@
 
 import { beforeEach } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdtempSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
+
+// The run folder comes from tests/global-setup.ts, which also deletes it. Without it this file would write to
+// the real TEMP and leave its folder there.
+if (!process.env.HELM_TEST_RUN_DIR) throw new Error('tests/global-setup.ts did not run');
 
 // Production persistence resolves beneath the platform app-data base
 // (APPDATA on Windows, $HOME/Library/Application Support on macOS,
 // XDG_CONFIG_HOME on Linux). Point every one of them at a disposable directory
 // before any test module is imported, so tests never touch a developer's live
-// Helm state. Each Vitest worker gets its own process and isolated directory.
+// Helm state. Each test file gets its own.
 // realpath: macOS tmpdir sits behind the /var symlink, which symlink-refusing storage rejects.
-const testAppData = realpathSync(mkdtempSync(join(tmpdir(), 'helm-vitest-appdata-')));
+const testAppData = realpathSync(mkdtempSync(join(process.env.HELM_TEST_RUN_DIR, 'appdata-')));
 process.env.APPDATA = testAppData;
 process.env.XDG_CONFIG_HOME = testAppData;
 process.env.HOME = testAppData;
 // os.homedir() on Windows reads USERPROFILE, not HOME: name the CLI login folders Helm writes into explicitly.
 process.env.CODEX_HOME = join(testAppData, '.codex');
-
-// Cleanup runs on worker exit, not in afterAll: Vitest 4 rejects a top-level
-// afterAll in a setup file ("failed to find the current suite") because there
-// is no suite to attach it to, which failed every test file in the repo.
-process.on('exit', () => { rmSync(testAppData, { recursive: true, force: true }); });
 
 beforeEach(() => {
   setActivePinia(createPinia());

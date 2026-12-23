@@ -7,6 +7,7 @@
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import * as YAML from 'yaml';
 import { migrateCliTypeIds, type CliTypeMigrationFiles } from '../src/config/cli-type-migration.js';
@@ -44,7 +45,7 @@ const CLI_TYPES = {
 };
 
 beforeEach(() => {
-  TEST_DIR = fs.mkdtempSync(path.join(process.cwd(), '.test-cli-type-migration-'));
+  TEST_DIR = fs.mkdtempSync(path.join(os.tmpdir(), '.test-cli-type-migration-'));
   files = {
     cliTypesFile: path.join(TEST_DIR, 'cli-types.yaml'),
     sessionsFile: path.join(TEST_DIR, 'sessions.yaml'),

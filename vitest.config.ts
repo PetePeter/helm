@@ -10,6 +10,7 @@ export default defineConfig({
     },
   },
   test: {
+    globalSetup: ['./tests/global-setup.ts'],
     setupFiles: ['./tests/pinia-setup.ts'],
     exclude: [
       '**/.claude/**',

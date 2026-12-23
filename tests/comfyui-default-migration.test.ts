@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import * as YAML from 'yaml';
 import {
@@ -33,7 +34,7 @@ function defaultType(id: string): Record<string, any> {
 }
 
 beforeEach(() => {
-  TEST_DIR = fs.mkdtempSync(path.join(process.cwd(), '.test-comfyui-default-migration-'));
+  TEST_DIR = fs.mkdtempSync(path.join(os.tmpdir(), '.test-comfyui-default-migration-'));
   files = {
     cliTypesFile: path.join(TEST_DIR, 'cli-types.yaml'),
     migrationStateFile: path.join(TEST_DIR, 'config-migrations.yaml'),

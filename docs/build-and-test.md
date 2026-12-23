@@ -41,6 +41,15 @@ python sendDeploy.py            # Commit, tag, push, upload installer via gh CLI
 - Renderer filenames are **unhashed** (`assets/[name].js`) and `emptyOutDir` is off, because Helm can rebuild the renderer while Electron windows are still open — hashing would leave live windows pointing at chunks the build just deleted
 - node-pty is `--external` in the electron esbuild (native addon, not bundled)
 
+## Test temp files
+
+Each Vitest run has one temp folder, `<os.tmpdir()>/helm-tests/run-<8 hex>`. `tests/global-setup.ts` creates it before the workers start and points `TEMP`, `TMP`, `TMPDIR` and `APPDATA` into it, so a test only has to use `os.tmpdir()`. Never create test folders in the repo.
+
+- **Normal end, also with failed tests:** the main process deletes the folder on exit. A file that stays locked never fails the run; the folder is named in a warning and left to the next run.
+- **Killed run:** the next run deletes its folder. A live run holds a named pipe (Windows) or a socket (elsewhere) that the OS drops when the process dies, so runs and shards side by side leave each other alone. Only `run-<8 hex>` folders are ever deleted, never through a link.
+- **Setup fails:** no test runs, because tests would otherwise see the real `TEMP` and `APPDATA`.
+- **Known limit:** Vitest picks a randomly named folder of its own, directly in `os.tmpdir()`, before it reads our config. It deletes that folder itself; only a killed run leaves it behind.
+
 ## Tech Stack
 
 | Component | Technology |

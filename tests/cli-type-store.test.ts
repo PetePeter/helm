@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { CliTypeStore } from '../src/config/cli-type-store.js';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 
-const TEST_DIR = path.join(process.cwd(), '.test-cli-type-store-' + Date.now());
+const TEST_DIR = path.join(os.tmpdir(), '.test-cli-type-store-' + Date.now());
 
 beforeEach(() => fs.mkdirSync(TEST_DIR, { recursive: true }));
 afterEach(() => fs.rmSync(TEST_DIR, { recursive: true, force: true }));

@@ -6,10 +6,11 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { ConfigLoader } from '../src/config/loader.js';
 import type { FleetConfig } from '../src/config/loader.js';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import * as YAML from 'yaml';
 
-const TEST_DIR = path.join(process.cwd(), '.test-fleet-config-' + Date.now());
+const TEST_DIR = path.join(os.tmpdir(), '.test-fleet-config-' + Date.now());
 
 function writeYaml(rel: string, data: unknown): void {
   const full = path.join(TEST_DIR, rel);

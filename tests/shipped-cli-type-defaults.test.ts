@@ -7,6 +7,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import * as os from 'os';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as yaml from 'yaml';
@@ -79,7 +80,7 @@ describe('shipped cli-types.yaml', () => {
 });
 
 describe('CliTypeStore against the shipped defaults', () => {
-  const tempDir = path.join(process.cwd(), '.test-shipped-cli-types-' + Date.now());
+  const tempDir = path.join(os.tmpdir(), '.test-shipped-cli-types-' + Date.now());
 
   beforeEach(() => {
     fs.mkdirSync(tempDir, { recursive: true });

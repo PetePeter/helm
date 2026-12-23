@@ -6,6 +6,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import * as os from 'os';
 import * as path from 'path';
 import * as fs from 'fs';
 import { cleanupWorkTempFiles } from '../src/electron/ipc/system-handlers.js';
@@ -15,7 +16,7 @@ import { getTempDir } from '../src/utils/app-paths.js';
 // Helpers
 // ---------------------------------------------------------------------------
 
-const TEST_APPDATA = path.join(process.cwd(), '.test-appdata-temp-' + Date.now());
+const TEST_APPDATA = path.join(os.tmpdir(), '.test-appdata-temp-' + Date.now());
 
 /**
  * Pass the app-data base explicitly rather than steering it via process.env.

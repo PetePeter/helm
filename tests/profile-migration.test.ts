@@ -7,10 +7,11 @@ import { BindingStore } from '../src/config/binding-store.js';
 import { InputConfigStore } from '../src/config/input-config-store.js';
 import { migrateFromProfile } from '../src/config/profile-migrator.js';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import * as YAML from 'yaml';
 
-const TEST_DIR = path.join(process.cwd(), '.test-migration-' + Date.now());
+const TEST_DIR = path.join(os.tmpdir(), '.test-migration-' + Date.now());
 
 function writeYaml(rel: string, data: unknown) {
   const p = path.join(TEST_DIR, rel);

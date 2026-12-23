@@ -10,6 +10,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { ConfigLoader } from '../../src/config/loader.js';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import * as YAML from 'yaml';
 
@@ -17,7 +18,7 @@ import * as YAML from 'yaml';
 // Helpers
 // ---------------------------------------------------------------------------
 
-const TEST_DIR = path.join(process.cwd(), '.test-loader-reload-' + Date.now());
+const TEST_DIR = path.join(os.tmpdir(), '.test-loader-reload-' + Date.now());
 
 function writeYaml(relativePath: string, data: unknown): void {
   const fullPath = path.join(TEST_DIR, relativePath);

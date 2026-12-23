@@ -11,6 +11,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import * as YAML from 'yaml';
 import { ConfigLoader, AmbiguousCliTypeError } from '../src/config/loader.js';
@@ -71,7 +72,7 @@ function idFor(loader: ConfigLoader, displayName: string): string {
 }
 
 beforeEach(() => {
-  TEST_DIR = fs.mkdtempSync(path.join(process.cwd(), '.test-cli-type-resolution-'));
+  TEST_DIR = fs.mkdtempSync(path.join(os.tmpdir(), '.test-cli-type-resolution-'));
   fs.writeFileSync(
     path.join(TEST_DIR, 'settings.yaml'),
     YAML.stringify({ hapticFeedback: true, notifications: true, escProtectionEnabled: true }),

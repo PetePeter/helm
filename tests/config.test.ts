@@ -10,6 +10,7 @@ import { ConfigLoader, DEFAULT_BINDING_PROFILE_ID } from '../src/config/loader.j
 import { stickVirtualButtonName, STICK_VIRTUAL_BUTTONS } from '../src/config/loader.js';
 import { cloneDefaultComfyUiConfigForKind } from '../src/session/comfyui/comfyui-config.js';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import * as YAML from 'yaml';
 import { createDefaultLayout } from '../renderer/dock-layout';
@@ -18,7 +19,7 @@ import { createDefaultLayout } from '../renderer/dock-layout';
 // File-system helpers: use a real temp dir with real YAML files
 // ---------------------------------------------------------------------------
 
-const TEST_DIR = path.join(process.cwd(), '.test-config-' + Date.now());
+const TEST_DIR = path.join(os.tmpdir(), '.test-config-' + Date.now());
 
 function writeYaml(relativePath: string, data: unknown): void {
   const fullPath = path.join(TEST_DIR, relativePath);
