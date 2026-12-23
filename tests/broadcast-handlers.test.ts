@@ -26,7 +26,7 @@ function invoke(channel: string, ...args: unknown[]): Promise<any> {
 function service(name: string, delivered: string[]) {
   return new BroadcastService({
     sessions: () => [{ id: name, name, cliType: 'claude', processId: 1 }],
-    facts: async () => ({ cliEntry: () => ({ provider: 'claude' }), isRunning: () => true, hasCliExited: () => false, isCliLive: () => true }),
+    facts: async () => ({ cliEntry: () => ({ provider: 'claude' }), isRunning: () => true, hasCliExited: () => false, isCliLive: () => true, isAtPrompt: () => false }),
     deliver: async id => { delivered.push(id); return { verified: true, targetBusy: false }; },
     wasDelivered: () => false,
     record: async () => {},

@@ -8,13 +8,14 @@
  */
 import type { SessionInfo } from '../types/session.js';
 import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID } from './role-manager.js';
+import { isShowingStartupPrompt } from './startup-prompt-gate.js';
 import { cliTypeProvider, inferCliProvider, type CliProviderHint } from './hooks/hook-providers.js';
 
 export type BroadcastRecipientKind = 'factoryManager' | 'individual';
 
 export type BroadcastSkipReason =
   | 'remotePeer' | 'operator' | 'helper' | 'factoryMember' | 'childSession'
-  | 'frozen' | 'notRunning' | 'notAiChat' | 'cliExited' | 'notReady';
+  | 'frozen' | 'notRunning' | 'notAiChat' | 'cliExited' | 'notReady' | 'atPrompt';
 
 export interface BroadcastRecipient {
   sessionId: string;
@@ -34,8 +35,10 @@ export interface BroadcastFacts {
   isRunning: (sessionId: string) => boolean;
   /** On Windows the PTY outlives a CLI that quit, as cmd.exe. */
   hasCliExited: (sessionId: string) => boolean;
-  /** Positive proof that the CLI is up in the PTY. A launch that failed leaves only the shell, and no sign of an exit. */
+  /** Positive proof that the CLI is up in the PTY, with a screen Helm can read. A launch that failed leaves only the shell, and no sign of an exit. */
   isCliLive: (sessionId: string) => boolean;
+  /** The screen shows a question with a marked answer, which an Enter would choose. */
+  isAtPrompt: (sessionId: string) => boolean;
 }
 
 export function chooseBroadcastRecipients(sessions: readonly SessionInfo[], facts: BroadcastFacts): BroadcastChoice {
@@ -67,6 +70,7 @@ function skipReason(session: SessionInfo, byId: ReadonlyMap<string, SessionInfo>
   if (session.apiTool) return null; // Helm hosts it: there is no shell underneath
   if (facts.hasCliExited(session.id)) return 'cliExited';
   if (!facts.isCliLive(session.id)) return 'notReady';
+  if (isShowingStartupPrompt(session) || facts.isAtPrompt(session.id)) return 'atPrompt';
   return null;
 }
 

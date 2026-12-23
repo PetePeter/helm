@@ -4,6 +4,8 @@ import type { PtyManager } from '../../session/pty-manager.js';
 import type { ChatBroker } from '../../session/chat/chat-broker.js';
 import type { MobileChatJournal } from '../../mobile/mobile-chat-journal.js';
 import type { HelmControlService } from '../../mcp/helm-control-service.js';
+import { logger } from '../../utils/logger.js';
+import { findOpenPrompt } from '../../session/open-prompt.js';
 import { ParentProbe } from '../../session/process-parents.js';
 import { BroadcastService, type BroadcastPreview, type BroadcastResult } from '../../session/broadcast-service.js';
 
@@ -17,9 +19,10 @@ export function createBroadcastServices(deps: {
   ptyManager: PtyManager;
   journal: MobileChatJournal;
   chatBroker: ChatBroker;
+  probe?: Pick<ParentProbe, 'read'>;
 }): (profileId: string) => BroadcastService {
   const services = new Map<string, BroadcastService>();
-  const probe = new ParentProbe();
+  const probe = deps.probe ?? new ParentProbe();
   return profileId => {
     let service = services.get(profileId);
     if (!service) {
@@ -27,11 +30,24 @@ export function createBroadcastServices(deps: {
         sessions: () => deps.runtimeFor(profileId).sessionManager.getAllSessions(),
         facts: async () => {
           const parents = await probe.read();
+          // After the slow process snapshot, so the screens are as fresh as they can be.
+          const atPrompt = new Set<string>();
+          const unreadable = new Set<string>();
+          await Promise.all(deps.runtimeFor(profileId).sessionManager.getAllSessions().map(async ({ id }) => {
+            try {
+              if (findOpenPrompt(await deps.ptyManager.getTerminalViewport(id)) !== null) atPrompt.add(id);
+            } catch (error) {
+              // It may stand at a prompt. The other sessions still get their answer.
+              unreadable.add(id);
+              logger.warn(`[Broadcast] Could not read the screen of ${id}: ${error}`);
+            }
+          }));
           return {
             cliEntry: cliType => deps.runtimeFor(profileId).configLoader.getCliTypeEntry(cliType),
             isRunning: id => deps.ptyManager.has(id),
             hasCliExited: id => deps.ptyManager.hasCliLeftShell(id),
-            isCliLive: id => deps.ptyManager.isCliLive(id, parents),
+            isCliLive: id => !unreadable.has(id) && deps.ptyManager.isCliLive(id, parents),
+            isAtPrompt: id => atPrompt.has(id),
           };
         },
         deliver: (id, text, assertStillWanted) => deps.serviceFor(profileId).sendNoticeToSession(id, text, assertStillWanted),

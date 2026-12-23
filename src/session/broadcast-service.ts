@@ -41,7 +41,7 @@ export interface BroadcastResult {
 
 export interface BroadcastDeps {
   sessions: () => SessionInfo[];
-  /** Taken fresh for every choice: whether a CLI is live is only true for a moment. */
+  /** Taken fresh for every choice: whether a CLI is live, or asking something, is only true for a moment. */
   facts: () => Promise<BroadcastFacts>;
   /**
    * Resolves once the text is in the session, rejects when it never got there. `assertStillWanted`
@@ -70,6 +70,10 @@ interface BroadcastRequest {
   finished: boolean;
   /** Settles when the call may answer. */
   answer: Promise<BroadcastProgress>;
+}
+
+export function noLongerRecipient(reason: BroadcastSkipReason): string {
+  return `No longer a recipient: ${reason}`;
 }
 
 /** The chat-history origin of a broadcast. No device or desktop prefix: no surface holds a local bubble for it. */
@@ -160,7 +164,7 @@ export class BroadcastService {
     const { recipients, skipped } = await this.choose();
     if (recipients.some(recipient => recipient.sessionId === sessionId)) return;
     const reason = skipped.find(entry => entry.sessionId === sessionId)?.reason;
-    throw new Error(reason ? `No longer a recipient: ${reason}` : 'The session has closed');
+    throw new Error(reason ? noLongerRecipient(reason) : 'The session has closed');
   }
 
   /** Oldest first, and only to make room for a new one. */

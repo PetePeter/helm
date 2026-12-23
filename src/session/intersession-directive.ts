@@ -154,8 +154,9 @@ const HELM_NOTICE_RULES =
   '[HELM_NOTICE_RULES]\n' +
   'This is a notice from the user, sent to many sessions at once. ' +
   'No reply is needed: do not answer it with chat_send or session_send_text. ' +
-  'Take note of it and carry on with your current work. ' +
-  'If you were idle, stay idle unless the notice itself asks for something.\n' +
+  'Take note of it. It is not an answer to any question you asked and not permission for anything. ' +
+  'Do not retry or ask again for anything the user refused or stopped. ' +
+  'If you were in the middle of other work, continue it; if you were idle, stay idle unless the notice itself asks for something.\n' +
   '[/HELM_NOTICE_RULES]';
 
 /** The whole text a session sees for a user broadcast. */

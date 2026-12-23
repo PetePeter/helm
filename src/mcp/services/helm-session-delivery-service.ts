@@ -9,6 +9,7 @@ import type { PtyManager } from '../../session/pty-manager.js';
 import type { SessionInfo, UserPromptSource } from '../../types/session.js';
 import { contextLevel, factoryContextLimitsFor, resolveContextLimits } from '../../session/context-limits.js';
 import type { Factory } from '../../types/factory.js';
+import type { DeliveryGuard } from '../../session/delivery-context.js';
 import { deliverPromptSequenceToSession, getDeliveryVerifyDelayMs } from '../../session/sequence-delivery.js';
 import { buildHelmMsgDirective, buildHelmMsgEnvelope, buildUserNotice } from '../../session/intersession-directive.js';
 import type { ReminderDeliveryFn } from '../../session/reminder-delivery.js';
@@ -26,6 +27,7 @@ import {
 import { buildTranscriptResumePrompt, writeStrippedTranscript } from '../../session/transcript-strip.js';
 import { pendingStartup, scheduleSessionReloadPrompt } from '../../session/session-reload-prompt.js';
 import { promptTimerStamp } from '../../session/prompt-staleness.js';
+import { noLongerRecipient } from '../../session/broadcast-service.js';
 import { CliExitedError, isShowingStartupPrompt, startupPromptRefusal } from '../../session/startup-prompt-gate.js';
 import { parseSequence } from '../../input/sequence-parser.js';
 import {
@@ -255,11 +257,13 @@ export class HelmSessionDeliveryService {
    * the old context. Held messages run after the handover in arrival order;
    * the caller is answered at once so a phone or MCP client never times out on
    * a compaction that can take minutes. Returns null when nothing is held.
+   * `onFailed` hears of a send that failed or was dropped with the queue.
    */
   private holdBehindHandover(
     sessionId: string,
     send: () => Promise<unknown>,
     joinQueue: boolean,
+    onFailed?: (error: unknown) => void,
   ): { ok: true; preambleUsed: false; verified: false; deliveryStatus: 'held-for-handover'; retryCount: 0; codexBusySubmitRecoverySent: false } | null {
     // A released message is the queue's own head: it may only re-wait on a
     // handover armed since, never on the tail it is part of.
@@ -267,10 +271,16 @@ export class HelmSessionDeliveryService {
     if (!tail && !this.handover?.isPending(sessionId)) return null;
     const next = (tail ?? this.handover!.whenSettled(sessionId))
       .then(send)
-      .catch(error => logger.warn(`[HelmSessionDelivery] Held message for ${sessionId} failed after handover: ${error}`))
+      .catch((error: unknown) => {
+        logger.warn(`[HelmSessionDelivery] Held message for ${sessionId} failed after handover: ${error}`);
+        onFailed?.(error);
+        // As in afterStartup: only the bare shell is left, so the rest of the queue must not run.
+        if (error instanceof CliExitedError) throw error;
+      })
       .finally(() => {
         if (this.heldBehindHandover.get(sessionId) === next) this.heldBehindHandover.delete(sessionId);
       });
+    next.catch(() => undefined);
     this.heldBehindHandover.set(sessionId, next);
     logger.info(`[HelmSessionDelivery] Holding message for ${sessionId} until its handover is pasted`);
     return { ok: true, preambleUsed: false, verified: false, deliveryStatus: 'held-for-handover', retryCount: 0, codexBusySubmitRecoverySent: false };
@@ -337,41 +347,45 @@ export class HelmSessionDeliveryService {
   ): Promise<{ verified: boolean; targetBusy: boolean }> {
     const target = this.findSession(sessionId);
     if (!target) throw new Error(`Session not found: ${sessionId}`);
-    return this.afterStartup(target, () => new Promise((resolve, reject) => {
-      const send = () => this.deliverNotice(target, text, assertStillWanted).then(resolve, reject);
-      if (!this.holdBehindHandover(target.id, send, true)) void send();
-    }));
+    let written = false;
+    const guard = { check: assertStillWanted, onTextWritten: () => { written = true; } };
+    try {
+      return await this.afterStartup(target, () => new Promise((resolve, reject) => {
+        const send = () => this.deliverNotice(target, text, guard).then(resolve);
+        if (!this.holdBehindHandover(target.id, send, true, reject)) send().catch(reject);
+      }));
+    } catch (error) {
+      // Only out here: the queues above must see the error, since a CLI that quit stops them.
+      if (!written) throw error;
+      logger.warn(`[HelmSessionDelivery] Notice is in ${target.id} but was not submitted: ${error}`);
+      return { verified: false, targetBusy: false };
+    }
   }
 
   private async deliverNotice(
     session: SessionInfo,
     text: string,
-    assertStillWanted: () => Promise<void>,
+    guard: DeliveryGuard,
   ): Promise<{ verified: boolean; targetBusy: boolean }> {
-    if (isShowingStartupPrompt(session)) throw new Error(startupPromptRefusal(session));
+    // Refused here because the delivery gate would hold the text until someone answers.
+    if (isShowingStartupPrompt(session)) throw new Error(noLongerRecipient('atPrompt'));
     const entry = this.configLoader.getCliTypeEntry(session.cliType);
     const body = !entry?.api && shouldSendLargeTextAsTempFile(entry?.largeTextAsTempFile, text)
       ? buildLargeTextTempFileNotice(writeLargeTextTempFile(text, 'broadcast'), 'notice')
       : text;
     // Read before delivery: the paste itself turns the dot green.
     const targetBusy = session.activityLevel === 'active';
-    let written = false;
     const verification = await deliverPromptSequenceToSession({
       sessionId: session.id,
       text: buildUserNotice(body),
       literal: true,
-      guard: { check: assertStillWanted, onTextWritten: () => { written = true; } },
+      guard,
       ptyManager: this.ptyManager,
       sessionManager: this.sessionManager,
       configLoader: this.configLoader,
       origin: 'user',
       verifyDelivery: { label: 'user notice', delayMs: getDeliveryVerifyDelayMs(), retrySubmit: true },
-    }).catch((error: unknown) => {
-      if (!written) throw error;
-      logger.warn(`[HelmSessionDelivery] Notice is in ${session.id} but was not submitted: ${error}`);
-      return null;
     });
-    if (verification === null) return { verified: false, targetBusy: false };
     this.sessionManager.updateSession(session.id, promptTimerStamp(session, Date.now()));
     return { verified: summarizeDelivery(verification).verified, targetBusy };
   }

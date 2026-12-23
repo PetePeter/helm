@@ -17,7 +17,7 @@ function build(patch: Partial<BroadcastDeps> = {}) {
   const quit = new Set<string>();
   const deps: BroadcastDeps = {
     sessions: () => sessions,
-    facts: async () => ({ cliEntry: () => ({ provider: 'claude' }), isRunning: () => true, hasCliExited: () => false, isCliLive: id => !quit.has(id) }),
+    facts: async () => ({ cliEntry: () => ({ provider: 'claude' }), isRunning: () => true, hasCliExited: () => false, isCliLive: id => !quit.has(id), isAtPrompt: () => false }),
     deliver: async (sessionId, text, assertStillWanted) => {
       await gates.get(sessionId);
       await assertStillWanted();

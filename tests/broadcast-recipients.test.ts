@@ -13,7 +13,7 @@ const CLI: Record<string, BroadcastCliEntry> = {
 };
 
 function facts(patch: Partial<BroadcastFacts> = {}): BroadcastFacts {
-  return { cliEntry: id => CLI[id], isRunning: () => true, hasCliExited: () => false, isCliLive: () => true, ...patch };
+  return { cliEntry: id => CLI[id], isRunning: () => true, hasCliExited: () => false, isCliLive: () => true, isAtPrompt: () => false, ...patch };
 }
 
 function session(id: string, patch: Partial<SessionInfo> = {}): SessionInfo {
@@ -73,6 +73,23 @@ describe('chooseBroadcastRecipients', () => {
       facts({ isCliLive: id => id === 'ok' }));
     expect(recipients.map(r => r.sessionId)).toEqual(['api', 'ok']);
     expect(skipped).toEqual([{ sessionId: 'launchFailed', name: 'name-launchFailed', reason: 'notReady' }]);
+  });
+
+  it('skips a session at a prompt, whether the watcher or the screen says so, until it is answered', () => {
+    const startup = session('startup', { blockedOn: 'startup-prompt' });
+    let open = true;
+    const choose = () => chooseBroadcastRecipients([startup, session('approval'), session('ok')],
+      facts({ isAtPrompt: id => open && id === 'approval' }));
+    expect(choose().skipped.map(s => [s.sessionId, s.reason])).toEqual([['startup', 'atPrompt'], ['approval', 'atPrompt']]);
+    open = false;
+    startup.blockedOn = undefined;
+    expect(choose().recipients).toHaveLength(3);
+  });
+
+  it('names a prompt last: a dialog left on the screen of a CLI that is gone is not what stops it', () => {
+    const { skipped } = chooseBroadcastRecipients([session('quit'), session('killed'), session('frozen', { frozen: true })],
+      facts({ isAtPrompt: () => true, hasCliExited: id => id === 'quit', isCliLive: () => false }));
+    expect(skipped.map(s => s.reason)).toEqual(['cliExited', 'notReady', 'frozen']);
   });
 
   it('trusts neither the session nor its CLI type alone about being an API tool', () => {

@@ -24,6 +24,7 @@ fits, in this order:
 | `notAiChat` | Input is not known to be an AI chat |
 | `cliExited` | The CLI quit and left its shell behind |
 | `notReady` | No proof that the CLI is live: still starting, failed to launch, killed, or Helm could not check |
+| `atPrompt` | It is asking the user something: a startup prompt, or an approval or choice in the middle of work |
 
 - **Child sessions.** A session another one creates carries `createdBySessionId`. It becomes a root
   once that parent is gone. A session started by the Operator is a root, since the Operator itself
@@ -38,6 +39,17 @@ fits, in this order:
   The snapshot is taken again before each write, so what remains is a CLI that dies within it. API
   tools have no shell and need no proof, but the session and its CLI type must both say it is one: the
   type can be edited while a session runs, and a mismatch is `notAiChat`. Normal messages are not affected.
+- **`atPrompt` protects the user's answer.** In a prompt the Enter would choose the marked answer, often
+  "Yes". It covers the startup prompts Helm knows (`blockedOn`) and whatever the shared screen check
+  recognises on the rendered screen: a list of options with one marked, at the live bottom. The CLIs report no
+  open prompt that Helm could use instead: a tool that started and has not finished may simply be running.
+  - Not recognised: a question without an option list, such as a free-text question or a form. Such a
+    session still counts as a recipient. So does one whose CLI prints other text, such as a status line,
+    below the prompt's key hints.
+  - A numbered list drafted in the composer can look like a prompt. That session is skipped, which also keeps
+    the notice out of the draft.
+  - A session whose screen cannot be read counts as `notReady` for that check; the others are not affected.
+  - The screen is read right before each write, so what remains is a prompt that opens within that moment.
 - **API tools** post their answer to chat by themselves, so one may still answer in its own chat.
 
 ## Who can send it
@@ -84,7 +96,11 @@ Result = {
 
 The call answers within about 6 seconds. Deliveries still `sending` carry on. Before every write (the text,
 the submit, and any retry of the submit) each checks again that the session is still a recipient. One frozen in the meantime ends up
-in `failed` with `No longer a recipient: frozen`.
+in `failed` with `No longer a recipient: frozen`, one that opened a prompt with `No longer a recipient: atPrompt`.
+If the prompt opens between the text and its Enter, the Enter is not sent and the session is `unconfirmed`. The
+exception is a startup prompt that opens while the text or its Enter is waiting to be written: the write is held,
+and made once the prompt is answered. If the CLI quits there instead, nothing more is written, and messages queued
+behind the notice are dropped rather than typed into the shell it left.
 
 ### Request id
 
@@ -104,7 +120,8 @@ its history row is missing, because Helm stopped between the two or the history 
 ```
 [HELM_NOTICE]{"type":"user_notice","from":"user","broadcast":true,"timestamp":"..."}<text>
 [HELM_NOTICE_RULES]
-...no reply is needed: do not answer with chat_send or session_send_text, carry on with current work...
+...no reply is needed: do not answer with chat_send or session_send_text; it answers no question and permits nothing;
+do not retry what the user refused; continue other work, or stay idle...
 [/HELM_NOTICE_RULES]
 ```
 
