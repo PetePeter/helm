@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { getTempDir } from '../src/utils/app-paths.js';
 import { setDeliveryObserver } from '../src/session/sequence-delivery.js';
 import { EventEmitter } from 'node:events';
+import { PtyManager } from '../src/session/pty-manager.js';
 import { HandoverDelivery } from '../src/session/handover-delivery.js';
 
 vi.mock('../src/utils/logger.js', () => ({
@@ -289,6 +290,86 @@ describe('HelmSessionDeliveryService', () => {
     });
   });
 
+
+  describe('user notice', () => {
+    it('is marked as needing no reply and carries no reply rules, even where the preamble is off', async () => {
+      const { service, ptyManager, sessionManager, receiver } = makeDeps({ helmPreambleForInterSession: false });
+      await service.sendNoticeToSession(receiver.id, 'office closes {Enter} at 5', async () => {});
+      const sent = getSentText(ptyManager);
+      expect(sent).toMatch(/^\[HELM_NOTICE\]\{"type":"user_notice"/);
+      expect(sent).toContain('office closes {Enter} at 5');
+      expect(sent).toContain('No reply is needed');
+      expect(sent).not.toContain('[HELM_MSG');
+      expect(sent).not.toMatch(/EVERY|expectsResponse/);
+      // lastUserPromptAt would settle an open factory_ask question.
+      expect(sessionManager.updateSession.mock.calls).toEqual([[receiver.id, { lastPromptAt: expect.any(Number) }]]);
+    });
+
+    it('waits behind a handover and drops the text when the recipient no longer qualifies by then', async () => {
+      const { service, ptyManager, receiver } = makeDeps();
+      let settle!: () => void;
+      const settled = new Promise<void>(resolve => { settle = resolve; });
+      let pending = true;
+      service.setHandoverDelivery({ isPending: () => pending, whenSettled: () => settled } as any);
+      let frozen = false;
+      const sent = service.sendNoticeToSession(receiver.id, 'hello', async () => { if (frozen) throw new Error('now frozen'); });
+      ptyManager.deliverText.mockImplementation(async (_id, _text, options: any) => { await options.guard.check(); });
+      const refused = expect(sent).rejects.toThrow('now frozen');
+      frozen = true;
+      pending = false;
+      settle();
+      await refused;
+    });
+  });
+
+  describe('user notice on a real PTY manager', () => {
+    beforeEach(() => { vi.stubEnv('HELM_INTERSESSION_VERIFY_DELAY_MS', '0'); });
+    afterEach(() => { vi.unstubAllEnvs(); });
+
+    /** A real PtyManager over a scripted PTY: `failFrom` is the write that starts throwing. */
+    function realPty(failFrom = Infinity) {
+      const writes: string[] = [];
+      let onData: (data: string) => void = () => {};
+      const pty = new PtyManager({ spawn: () => ({
+        pid: 7, resize: () => {}, kill: () => {}, onExit: () => {},
+        onData: (cb: (data: string) => void) => { onData = cb; },
+        write: (data: string) => { if (writes.length >= failFrom) throw new Error('EPIPE'); writes.push(data); },
+      }) as any });
+      const { sessionManager, configLoader, receiver } = makeDeps();
+      pty.spawn({ sessionId: receiver.id, command: '' });
+      onData('\x1b[?2004h');
+      return { writes, receiver, service: new HelmSessionDeliveryService(sessionManager as any, pty, configLoader as any) };
+    }
+
+    it('fails when the text could not be written', async () => {
+      const { service, receiver } = realPty(0);
+      await expect(service.sendNoticeToSession(receiver.id, 'hello', async () => {})).rejects.toThrow('could not be written');
+    });
+
+    it('is unconfirmed when only the submit could not be written', async () => {
+      const { service, receiver, writes } = realPty(1);
+      await expect(service.sendNoticeToSession(receiver.id, 'hello', async () => {})).resolves.toEqual({ verified: false, targetBusy: false });
+      expect(writes).toHaveLength(1);
+    });
+
+    it('writes the text once to a CLI that takes it silently, and only repeats the Enter', async () => {
+      const { service, receiver, writes } = realPty();
+      await expect(service.sendNoticeToSession(receiver.id, 'hello', async () => {})).resolves.toMatchObject({ verified: false });
+      expect(writes.filter(data => data.includes('hello'))).toHaveLength(1);
+      expect(writes.slice(1).every(data => data === '\r')).toBe(true);
+      expect(writes.length).toBeGreaterThan(2);
+    }, 30_000);
+
+    it('sends no Enter once the CLI is gone, neither the first nor a retry', async () => {
+      const { service, receiver, writes } = realPty();
+      let checks = 0;
+      // Live for the text and its submit, gone by the verification's retry.
+      const check = async () => { if (++checks > 2) throw new Error('No longer a recipient: notReady'); };
+      await expect(service.sendNoticeToSession(receiver.id, 'hello', check)).resolves.toMatchObject({ verified: false });
+      expect(checks).toBeGreaterThan(2);
+      expect(writes).toHaveLength(2);
+    }, 30_000);
+  });
 
   describe('target busy report', () => {
     const from = { senderSessionId: 'sender-session', senderSessionName: 'SenderSession' };

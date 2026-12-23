@@ -7,6 +7,14 @@ export interface PtyWriteOptions {
   inputOrigin?: InputOrigin;
 }
 
+/** For text that must reach a CLI or nothing. Without one a delivery is best effort, as it always was. */
+export interface DeliveryGuard {
+  /** Awaited after every other wait, right before each write; a rejection aborts the delivery. */
+  check: () => Promise<void>;
+  /** The text itself is in the PTY: a failure after this is a missing submit, not a missing message. */
+  onTextWritten: () => void;
+}
+
 export interface TextDeliveryOptions {
   /** Explicit keystrokes from the terminal, independent of queued prompts. */
   directTerminal?: boolean;
@@ -15,6 +23,7 @@ export interface TextDeliveryOptions {
   deliveryContext?: DeliveryContext;
   /** How the write should affect activity tracking. */
   writeIntent?: WriteIntent;
+  guard?: DeliveryGuard;
 }
 
 /**

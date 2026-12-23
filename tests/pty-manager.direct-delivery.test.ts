@@ -107,6 +107,28 @@ describe('PtyManager.deliverText — default pty delivery stays in main', () => 
     expect(mock.writes).toEqual([MULTILINE, '\r']);
   });
 
+  it('asks the guard after the delivery gate and writes nothing when it throws', async () => {
+    let allowed = true;
+    manager.setDeliveryGate(async () => { allowed = false; });
+    const refused = expect(manager.deliverText('s1', 'hello', {
+      withReturn: true, guard: { check: async () => { if (!allowed) throw new Error('changed while waiting'); }, onTextWritten: () => {} },
+    })).rejects.toThrow('changed while waiting');
+    await vi.runAllTimersAsync();
+    await refused;
+    expect(mock.writes).toEqual([]);
+  });
+
+  it('proves a CLI live only with paste mode on and a process under the shell', () => {
+    const underShell = new Set([7]);
+    // Failed launch: the shell is there, no CLI ever announced itself.
+    expect(manager.isCliLive('s1', underShell)).toBe(false);
+    mock.triggerData(ENABLE);
+    expect(manager.isCliLive('s1', underShell)).toBe(true);
+    // The CLI was killed and never reset the mode.
+    expect(manager.isCliLive('s1', new Set([8]))).toBe(false);
+    expect(manager.isCliLive('gone', underShell)).toBe(false);
+  });
+
   it('does not mark an app-owned system reminder as user activity', async () => {
     const activityMarker = vi.fn();
     manager.setActivityMarker(activityMarker);

@@ -154,6 +154,18 @@ describe('MobileChatBridge as a chat surface', () => {
     expect(lan.sendToSession).toHaveBeenCalledWith(expect.objectContaining({ source: 'desktop', originId: 'desktop:turn-1' }));
   });
 
+  it('journals a broadcast as the user\'s marked message and pushes the marker to phones', async () => {
+    links.online.add(phone.machineId);
+    const broker = new ChatBroker();
+    broker.register(bridge);
+    await broker.send({ sessionId: 's1', text: 'notice', source: 'desktop', originId: 'broadcast:request-0001', broadcast: true });
+
+    expect(journal.sessionEntries('s1')[0].record).toMatchObject({ text: 'notice', originId: 'broadcast:request-0001', broadcast: true });
+    expect(links.records().find(record => record.t === 'chat')).toMatchObject({ broadcast: true });
+    // A notice is not a phone conversation: it must not switch the session to away mode.
+    expect(sessionUpdates).toEqual([]);
+  });
+
   it('journals an inbound external user turn once and pushes it to linked phones', () => {
     links.online.add(phone.machineId);
     const incoming = {

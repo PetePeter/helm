@@ -100,6 +100,14 @@ export const RESERVED_CHAT_DELETE_METHOD = '__chat_delete__';
  */
 export const RESERVED_TIMESHEET_METHOD = '__timesheet__';
 
+/**
+ * The user's notice to every root session (docs/broadcast.md): who would get it, and the send
+ * (`{ requestId, text }`). Phone-only for the same reason as the timesheet: no AI tool may
+ * broadcast. Granted with session_send_text, and always for the device's own profile.
+ */
+export const RESERVED_BROADCAST_PREVIEW_METHOD = '__broadcast_preview__';
+export const RESERVED_BROADCAST_SEND_METHOD = '__broadcast_send__';
+
 /** The allow-list name a phone's restart is granted under. */
 const RESTART_GRANT = 'helm_restart';
 
@@ -264,6 +272,11 @@ export interface MobileGateDeps {
   ringAnswered?: (sessionId?: string, deviceId?: string) => void;
   /** The phone's Time tab. Absent means the method is denied — the safe default. */
   timesheet?: (params: unknown, userProfileId?: string) => unknown;
+  /** The user's broadcast. Absent means both methods are denied, the safe default. */
+  broadcast?: {
+    preview: (userProfileId: string) => Promise<unknown>;
+    send: (params: unknown, userProfileId: string) => Promise<unknown>;
+  };
 }
 
 export const RESERVED_WALKTHROUGH_METHOD = '__walkthrough_command__';
@@ -277,6 +290,7 @@ export class MobileGate {
   private readonly restartHelm: MobileGateDeps['restartHelm'];
   private readonly ringAnswered: MobileGateDeps['ringAnswered'];
   private readonly timesheet: MobileGateDeps['timesheet'];
+  private readonly broadcast: MobileGateDeps['broadcast'];
   private readonly profileExists: MobileGateDeps['profileExists'];
   private readonly adminGuard: MobileGateDeps['adminGuard'];
 
@@ -289,6 +303,7 @@ export class MobileGate {
     this.restartHelm = deps.restartHelm;
     this.ringAnswered = deps.ringAnswered;
     this.timesheet = deps.timesheet;
+    this.broadcast = deps.broadcast;
     this.profileExists = deps.profileExists;
     this.adminGuard = deps.adminGuard;
   }
@@ -368,6 +383,22 @@ export class MobileGate {
       this.consumeOrThrow(deviceId, method);
       try {
         const result = this.timesheet(params, device.userProfileId);
+        this.logOutcome(deviceId, method, 'ok');
+        return result;
+      } catch (err) {
+        this.logOutcome(deviceId, method, 'error', (err as { constructor?: { name?: string } })?.constructor?.name ?? 'Error');
+        throw new GateError(JSONRPC_SERVER_ERROR, err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    // 2b'''''. The user's broadcast. It delivers text, so it needs that grant.
+    if (method === RESERVED_BROADCAST_PREVIEW_METHOD || method === RESERVED_BROADCAST_SEND_METHOD) {
+      if (!this.broadcast || !this.isToolAllowed(deviceId, 'session_send_text')) return this.denied(deviceId, method);
+      this.consumeOrThrow(deviceId, method);
+      try {
+        const result = method === RESERVED_BROADCAST_PREVIEW_METHOD
+          ? await this.broadcast.preview(device.userProfileId)
+          : await this.broadcast.send(params, device.userProfileId);
         this.logOutcome(deviceId, method, 'ok');
         return result;
       } catch (err) {

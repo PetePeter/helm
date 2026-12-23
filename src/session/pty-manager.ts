@@ -380,7 +380,8 @@ export class PtyManager extends EventEmitter {
       // After the paste-mode wait: a CLI announcing the mode is painting its
       // first screen, which is when a startup prompt shows up.
       if (!options?.directTerminal) await this.deliveryGate?.(sessionId);
-      this.write(sessionId, buildPastePayload(text, enabled), options?.writeIntent ?? 'system');
+      await this.guardedWrite(sessionId, buildPastePayload(text, enabled), options);
+      options?.guard?.onTextWritten();
       // The suffix stays a SEPARATE write after a settle beat: a CR concatenated
       // onto a paste block does not submit, it leaves the text sitting on the
       // prompt (the bug 5a981b3 fixed).
@@ -388,7 +389,23 @@ export class PtyManager extends EventEmitter {
     }
     if (!suffix) return;
     if (!options?.directTerminal) await this.deliveryGate?.(sessionId);
-    this.write(sessionId, suffix, options?.writeIntent ?? 'system');
+    await this.guardedWrite(sessionId, suffix, options);
+  }
+
+  /** One delivery write. Only a guarded one is checked first and fails loudly when the PTY refuses it. */
+  private async guardedWrite(sessionId: string, data: string, options: TextDeliveryOptions | undefined): Promise<void> {
+    if (options?.guard) await options.guard.check();
+    const written = this.write(sessionId, data, options?.writeIntent ?? 'system');
+    if (!written && options?.guard) throw new Error('The session could not be written to');
+  }
+
+  /**
+   * Whether a CLI is provably up: it holds bracketed paste on AND the shell has a process under it
+   * (`parents`, see process-parents.ts). Paste mode alone survives a CLI that was killed.
+   */
+  isCliLive(sessionId: string, parents: ReadonlySet<number>): boolean {
+    const pty = this.ptys.get(sessionId);
+    return pty !== undefined && this.bracketedPaste.isEnabled(sessionId) && parents.has(pty.pid);
   }
 
   /** Whether the session's CLI announced bracketed paste and has since dropped it (see BracketedPasteTracker.hasExited). */

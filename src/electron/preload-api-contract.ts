@@ -415,6 +415,8 @@ export const PRELOAD_API_DOMAINS = {
   chat: [
     'chatHistory',
     'chatSend',
+    'broadcastPreview',
+    'broadcastSend',
     'onChatEntry',
   ],
   update: [

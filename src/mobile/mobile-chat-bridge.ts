@@ -239,6 +239,7 @@ export class MobileChatBridge implements ChatBridge {
       text: message.text,
       at: this.now(),
       ...(message.originId ? { originId: message.originId } : {}),
+      ...(message.broadcast ? { broadcast: true as const } : {}),
       ...(message.filePath ? { filePath: message.filePath } : {}),
       ...(message.asVoice ? { voice: true } : {}),
       // The ids are what the phone can actually act on; the path beside them is

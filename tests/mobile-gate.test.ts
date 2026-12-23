@@ -15,6 +15,8 @@ import {
   RESERVED_RESTART_HELM_METHOD,
   RESERVED_RING_ANSWERED_METHOD,
   RESERVED_TIMESHEET_METHOD,
+  RESERVED_BROADCAST_PREVIEW_METHOD,
+  RESERVED_BROADCAST_SEND_METHOD,
   RESERVED_DEVICE_INFO_METHOD,
   stripCallerIdentityOverrides,
   MOBILE_DENY_MESSAGE,
@@ -106,6 +108,10 @@ function build(
     ...(opts.sessionLookupForProfile ? { sessionLookupForProfile: opts.sessionLookupForProfile } : {}),
     ringAnswered: (sessionId?: string) => { answeredRings.push(sessionId); },
     timesheet: (params: unknown) => ({ asked: params }),
+    broadcast: {
+      preview: async (profileId: string) => ({ previewFor: profileId }),
+      send: async (params: unknown, profileId: string) => ({ sentFor: profileId, params }),
+    },
     ...(opts.noRestart ? {} : {
       restartHelm: (resume: boolean, profileId: string) => {
         restarts.push(resume);
@@ -117,6 +123,36 @@ function build(
   });
   return { gate, store, calls, restarts, restartProfiles, deviceId: device.id, answered: () => answeredRings };
 }
+
+describe('MobileGate — broadcast', () => {
+  const notice = { requestId: 'request-0001', text: 'hello' };
+
+  it('answers in-gate for the profile of the authenticated device, whatever the params claim', async () => {
+    const { gate, deviceId, calls } = build(['session_send_text'], { userProfileId: '2' });
+    const claimed = { ...notice, userProfileId: '1', senderSessionId: 'desktop' };
+    expect(await gate.handle(deviceId, RESERVED_BROADCAST_PREVIEW_METHOD, {})).toEqual({ previewFor: '2' });
+    expect(await gate.handle(deviceId, RESERVED_BROADCAST_SEND_METHOD, claimed)).toEqual({ sentFor: '2', params: claimed });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('refuses a disabled, unbound or unknown device and one that may not send text', async () => {
+    const all = [
+      build(['*'], { enabled: false }), build(['*'], { unbound: true }), build(['session_list']),
+      { ...build(['*']), deviceId: 'desktop' },
+    ];
+    for (const { gate, deviceId } of all) {
+      for (const method of [RESERVED_BROADCAST_PREVIEW_METHOD, RESERVED_BROADCAST_SEND_METHOD]) {
+        await expect(gate.handle(deviceId, method, notice)).rejects.toThrow(MOBILE_DENY_MESSAGE);
+      }
+    }
+  });
+
+  it('spends the device rate limit', async () => {
+    const { gate, deviceId } = build(['*'], { capacity: 1 });
+    await gate.handle(deviceId, RESERVED_BROADCAST_SEND_METHOD, notice);
+    await expect(gate.handle(deviceId, RESERVED_BROADCAST_SEND_METHOD, notice)).rejects.toThrow('Rate limit');
+  });
+});
 
 describe('MobileGate — default-deny', () => {
   it('denies every tool when the device has an empty allow-list', async () => {

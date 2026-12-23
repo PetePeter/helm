@@ -176,8 +176,8 @@ describe('verifyDeliveryAfterDelay — recovery', () => {
    */
   function respondLikeGeneratingCli(buffer: TerminalOutputBuffer): void {
     buffer.append(SESSION_ID, 'ack\n');
-    setTimeout(() => buffer.append(SESSION_ID, 'thinking\n'), 150);
-    setTimeout(() => buffer.append(SESSION_ID, 'generating\n'), 450);
+    // Steady output, as a working CLI gives: two exact ticks missed the real-time window on a loaded machine.
+    for (let ms = 100; ms <= 1_000; ms += 100) setTimeout(() => buffer.append(SESSION_ID, 'generating\n'), ms);
   }
 
   it('re-sends the submit suffix when stuck, and reports retry_confirmed once it moves', async () => {

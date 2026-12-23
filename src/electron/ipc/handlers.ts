@@ -54,6 +54,7 @@ import { setupKeyboardHandlers } from './keyboard-handlers.js';
 import { setupSystemHandlers, cleanupWorkTempFiles } from './system-handlers.js';
 import { setupUpdateHandlers } from './update-handlers.js';
 import { setupAdminVoiceSurface } from './voice-handlers.js';
+import { createBroadcastServices, setupBroadcastHandlers } from './broadcast-handlers.js';
 import { createChatEntryForwarder, setupChatHandlers } from './chat-handlers.js';
 import { OperatorSessionManager } from '../../session/operator-session-manager.js';
 import { spawnConfiguredSession } from '../../session/configured-session-spawn.js';
@@ -1156,7 +1157,17 @@ export function registerIPCHandlers(
   });
   profileMcpServiceFactory = profileDomain.serviceFactory;
   const cleanupProfiles = profileDomain.cleanup;
+  const broadcastFor = createBroadcastServices({
+    runtimeFor: id => profileComposition.getRequiredRuntime(id),
+    serviceFor: id => profileMcpServiceFactory.forProfile(id).service,
+    ptyManager, journal: mobileChatJournal, chatBroker,
+  });
+  setupBroadcastHandlers(() => broadcastFor(activeRuntime.userProfileId));
   activeMobileGate = new MobileGate({
+    broadcast: {
+      preview: id => broadcastFor(id).preview(),
+      send: (params, id) => broadcastFor(id).send(params),
+    },
     deviceStore: mobileDeviceStore,
     profileExists: id => {
       try { profileMcpRouter.runtimeForProfile(id); return true; } catch { return false; }

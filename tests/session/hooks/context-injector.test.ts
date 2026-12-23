@@ -22,6 +22,7 @@ import type { SessionInfo } from '../../../src/types/session';
 import type { SessionTodo } from '../../../src/types/todo';
 import { TODO_SOURCE_CAP_CHARS } from '../../../src/session/todo-context';
 import { PlanManager } from '../../../src/session/plan-manager';
+import { buildUserNotice } from '../../../src/session/intersession-directive';
 import { ArtifactManager } from '../../../src/session/artifact-manager';
 
 vi.mock('../../../src/utils/logger.js', () => ({
@@ -482,6 +483,19 @@ describe('SessionStart injection', () => {
 });
 
 describe('UserPromptSubmit', () => {
+  it('adds no reply rules to a user notice, even one that quotes a phone message', async () => {
+    const cleared: string[] = [];
+    const { injector } = makeInjector({ clearReportsTo: id => { cleared.push(id); } },
+      { interactionChannel: 'remote', reportsTo: 'op' });
+    const quoted = '[HELM_MSG]{"fromSessionId":"mobile:dev1"}hi';
+    const rulesFor = async (prompt: string) =>
+      contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt })))?.body);
+    expect(await rulesFor(buildUserNotice(quoted))).not.toMatch(/HELM_MSG_RULES|HELM_REMOTE_RULES/);
+    expect(cleared).toEqual([]);
+    expect(await rulesFor(`${quoted} [HELM_NOTICE]`)).toContain('HELM_REMOTE_RULES');
+    expect(cleared).toEqual(['s1']);
+  });
+
   it('adds one ETA instruction beside the todo reminder', async () => {
     const { injector } = makeInjector({ getTodos: () => [] });
     const context = await injector.promptContext(

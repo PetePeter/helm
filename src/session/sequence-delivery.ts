@@ -4,7 +4,7 @@ import { parseSubmitSuffix } from '../mcp/submit-suffix.js';
 import type { ConfigLoader } from '../config/loader.js';
 import type { PtyManager, WriteIntent } from './pty-manager.js';
 import type { SessionManager } from './manager.js';
-import { SUBMIT_SETTLE_DELAY_MS, type DeliveryContext, type TextDeliveryOptions } from './delivery-context.js';
+import { SUBMIT_SETTLE_DELAY_MS, type DeliveryContext, type DeliveryGuard, type TextDeliveryOptions } from './delivery-context.js';
 import { logger } from '../utils/logger.js';
 import { deliveryLock as sharedDeliveryLock, DeliveryLock } from './delivery-lock.js';
 import {
@@ -140,6 +140,8 @@ export async function deliverPromptSequenceToSession(input: {
   directTerminal?: boolean;
   deliveryContext?: DeliveryContext;
   writeIntent?: WriteIntent;
+  /** Covers the verification's re-sends too. */
+  guard?: DeliveryGuard;
   /** Defaults to 'system'. Set 'user' where the text is a human speaking (for example, on a phone). */
   origin?: DeliveryOrigin;
   /** Overridable for tests; production uses the process-wide gate. */
@@ -173,8 +175,9 @@ export async function deliverPromptSequenceToSession(input: {
   // A queued first prompt can hold the normal lock until the user answers in Terminal.
   const lock = input.deliveryLock ?? (input.directTerminal ? terminalLock : sharedDeliveryLock);
   const processedText = input.literal ? text.replace(/[{}]/g, brace => brace + brace) : input.rawSequence ? text : escapeUnrecognizedBraces(text);
-  const textDeliveryOptions: TextDeliveryOptions | undefined = input.directTerminal || deliveryContext || input.writeIntent || input.origin === 'user'
+  const textDeliveryOptions: TextDeliveryOptions | undefined = input.directTerminal || deliveryContext || input.writeIntent || input.guard || input.origin === 'user'
     ? {
+      ...(input.guard ? { guard: input.guard } : {}),
       ...(input.directTerminal ? { directTerminal: true } : {}),
       ...(deliveryContext ? { deliveryContext } : {}),
       ...(input.writeIntent || input.origin === 'user' ? { writeIntent } : {}),
@@ -260,6 +263,7 @@ export async function deliverPromptSequenceToSession(input: {
     submitSuffix,
     deliveryContext,
     writeIntent,
+    ...(input.guard ? { guard: input.guard } : {}),
     label: verifyDelivery.label,
     delayMs: verifyDelivery.delayMs,
     retrySubmit: verifyDelivery.retrySubmit ?? true,

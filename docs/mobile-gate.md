@@ -172,6 +172,13 @@ granted `plan_accept_suggestion` and `plan_reject_suggestion` (or a matching
 wildcard) before either action appears as an available tool. The phone confirms
 Reject before dispatch; the gate still enforces the device's grant.
 
+## Broadcast
+
+`__broadcast_preview__` and `__broadcast_send__` are reserved meta-methods for the user's
+notice to all root sessions. They are answered in-gate for the profile of the authenticated
+device, need the device's `session_send_text` grant, and spend the rate limit. No MCP tool
+exists for it. Contract: [broadcast.md](broadcast.md).
+
 ## Rate limit
 
 One `TokenBucket` per device (the fleet's `PeerRateLimiter`, which is keyed on an

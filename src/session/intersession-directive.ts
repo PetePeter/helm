@@ -147,6 +147,28 @@ export function buildHelmMsgEnvelope(
   return `${tag}${envelope}`;
 }
 
+/** Opens a user broadcast (docs/broadcast.md). Not [HELM_MSG]: the hook adds the reply rules on seeing that. */
+const HELM_NOTICE_TAG = '[HELM_NOTICE]';
+
+const HELM_NOTICE_RULES =
+  '[HELM_NOTICE_RULES]\n' +
+  'This is a notice from the user, sent to many sessions at once. ' +
+  'No reply is needed: do not answer it with chat_send or session_send_text. ' +
+  'Take note of it and carry on with your current work. ' +
+  'If you were idle, stay idle unless the notice itself asks for something.\n' +
+  '[/HELM_NOTICE_RULES]';
+
+/** The whole text a session sees for a user broadcast. */
+export function buildUserNotice(text: string): string {
+  const envelope = JSON.stringify({ type: 'user_notice', from: 'user', broadcast: true, timestamp: new Date().toISOString() });
+  return `${HELM_NOTICE_TAG}${envelope}${text}\n${HELM_NOTICE_RULES}`;
+}
+
+/** Only the opening counts: a message that quotes the tag is still a message. */
+export function isUserNotice(prompt: string): boolean {
+  return prompt.trimStart().startsWith(HELM_NOTICE_TAG);
+}
+
 /** The reply-routing hint carried on the opening tag when a response is expected. */
 function buildExpectsResponseTag(senderSessionId: string, senderSource?: 'desktop'): string {
   if (senderSource === 'desktop') {

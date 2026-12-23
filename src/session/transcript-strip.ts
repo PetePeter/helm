@@ -37,7 +37,7 @@ const NOISE_PREFIXES = ['<local-command', '<command-', '<environment_context', '
  */
 const HELM_PLUMBING: RegExp[] = [
   /\[(HELM_[A-Z_]*(?:RULES|MODE))\][\s\S]*?\[\/\1\]/g, // injected instruction blocks, whole
-  /\{"type":"inter_llm_message"[^{}]*\}/g, // envelope JSON
+  /\{"type":"(?:inter_llm_message|user_notice)"[^{}]*\}/g, // envelope JSON
   /\[HEARTBEAT_START\][\s\S]*?\[HEARTBEAT_END\]/gi, // keep-warm pings, whole (markers from keep-warm-prompt.ts)
   /\[\/?HELM_[A-Z_]*(?:[:\s][^\]\n]*)?\]/g, // any remaining tag, e.g. [HELM_MSG: …reply to "<old id>"…]
 ];

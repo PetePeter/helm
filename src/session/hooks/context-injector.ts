@@ -46,6 +46,7 @@ import { contextLevel, type ContextLimits } from '../context-limits.js';
 import { renderHookInjection, renderHookInjectionFor, withDisabledHookInjections, type HookInjectionId, type HookInjectionOverrides } from './hook-injections.js';
 import { renderSessionEtaPrompt, renderSessionTodosPrompt, TODO_SOURCE_CAP_CHARS } from '../todo-context.js';
 import { cleanText } from '../transcript-strip.js';
+import { isUserNotice } from '../intersession-directive.js';
 import type { SessionTodo } from '../../types/todo.js';
 
 import type { PlanManager } from '../plan-manager.js';
@@ -582,7 +583,9 @@ export class ContextInjector {
 
     // The user reaching an operator-started session themselves on the phone
     // takes it over: from now on it answers them, not the operator.
-    if (session.reportsTo && prompt.includes('"fromSessionId":"mobile:')) {
+    // A broadcast notice asks for no reply, so it gets no reply rules and takes nothing over.
+    const notice = isUserNotice(prompt);
+    if (!notice && session.reportsTo && prompt.includes('"fromSessionId":"mobile:')) {
       this.deps.clearReportsTo?.(session.id);
     }
 
@@ -591,7 +594,7 @@ export class ContextInjector {
     // reminder's delivery resolves to hook; 'pty' leaves them to the prepend,
     // 'off' suppresses them, so one message never carries both forms.
     const mode = (reminder: ReminderId) => this.deps.getReminderMode?.(reminder);
-    if (prompt.includes('[HELM_MSG')) {
+    if (!notice && prompt.includes('[HELM_MSG')) {
       const mobileOrigin = prompt.includes('"fromSessionId":"mobile:');
       const remoteRulesOnHook = resolveReminderDelivery('remoteChatInstruction', mode('remoteChatInstruction'), hookCanCarryStandingRules).channel === 'hook';
       if (

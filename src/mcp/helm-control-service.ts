@@ -2514,6 +2514,11 @@ export class HelmControlService extends EventEmitter {
     return this.sessionDelivery.sendDesktopChatTextToSession(sessionRef, text);
   }
 
+  /** User broadcast only (docs/broadcast.md): never reachable from an MCP tool. */
+  async sendNoticeToSession(...args: Parameters<HelmSessionDeliveryService['sendNoticeToSession']>) {
+    return this.sessionDelivery.sendNoticeToSession(...args);
+  }
+
   async sendInputToSession(
     sessionRef: string,
     sequence: string,

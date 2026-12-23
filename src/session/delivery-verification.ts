@@ -1,5 +1,6 @@
 import { logger } from '../utils/logger.js';
 import type { WriteIntent } from './pty-manager.js';
+import type { DeliveryGuard } from './delivery-context.js';
 
 /**
  * Delivery verification status.
@@ -35,6 +36,8 @@ export interface DeliveryVerificationRequest {
   submitSuffix: string;
   deliveryContext?: 'background' | 'interactive';
   writeIntent?: WriteIntent;
+  /** Checked before every recovery write as well: the CLI can quit while its answer is awaited. */
+  guard?: DeliveryGuard;
   /**
    * Replays the original delivery. Required for callers whose `text` is a sequence
    * string ({Wait 500}, {Enter}, …): writing that raw would put the tokens on the
@@ -63,7 +66,7 @@ export interface DeliveryVerificationRequest {
   requirePromptSubmit?: boolean;
   ptyManager: {
     getTerminalTail?: (sessionId: string, lines: number, mode: 'raw' | 'stripped' | 'both', stripBlankLines?: boolean) => { lastOutputAt?: number } | undefined;
-    deliverText?: (sessionId: string, text: string, options?: { submitSuffix?: string; deliveryContext?: 'background' | 'interactive' }) => Promise<void>;
+    deliverText?: (sessionId: string, text: string, options?: { submitSuffix?: string; deliveryContext?: 'background' | 'interactive'; guard?: DeliveryGuard }) => Promise<void>;
     write?: (sessionId: string, data: string, intent?: WriteIntent) => void;
   };
 }
@@ -180,7 +183,8 @@ export async function verifyDeliveryAfterDelay(
 
   // The first pass decides the recovery mode for the whole ladder: a CLI holding
   // the text only needs Enter again, and must never be sent the text twice.
-  const resendText = firstPass.status === 'no_signal';
+  // A guarded delivery got here only because its text was written, so silence is no reason to repeat it.
+  const resendText = firstPass.status === 'no_signal' && !request.guard;
   const maxAttempts = request.requirePromptSubmit
     ? 1
     : resendText ? MAX_UNSEEN_RESENDS : MAX_STUCK_RESUBMITS;
@@ -338,6 +342,7 @@ async function resend(request: DeliveryVerificationRequest, withText: boolean): 
     ...(request.submitSuffix ? { submitSuffix: request.submitSuffix } : {}),
     ...(request.deliveryContext ? { deliveryContext: request.deliveryContext } : {}),
     ...(request.writeIntent ? { writeIntent: request.writeIntent } : {}),
+    ...(request.guard ? { guard: request.guard } : {}),
   };
 
   try {

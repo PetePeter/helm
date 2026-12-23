@@ -207,6 +207,8 @@ export interface MobileChatRecord {
   /** Beside `contextTokens`: token counts where the graph turns amber and red. */
   contextAmber?: number;
   contextRed?: number;
+  /** The user's message was a broadcast to many sessions (docs/broadcast.md). Absent = a normal message. */
+  broadcast?: true;
 }
 
 /**
@@ -334,6 +336,8 @@ export interface ChatRecordInput {
   thoughtCount?: number;
   contextAmber?: number;
   contextRed?: number;
+  /** The user's message was a broadcast to many sessions (docs/broadcast.md). Absent = a normal message. */
+  broadcast?: true;
 }
 
 /**
@@ -430,6 +434,7 @@ export function encodeChat(input: ChatRecordInput): Buffer {
   if (input.thoughtCount !== undefined) record.thoughtCount = input.thoughtCount;
   if (input.contextAmber !== undefined) record.contextAmber = input.contextAmber;
   if (input.contextRed !== undefined) record.contextRed = input.contextRed;
+  if (input.broadcast) record.broadcast = true;
   return encode(record);
 }
 

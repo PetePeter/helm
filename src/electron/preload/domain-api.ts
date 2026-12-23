@@ -26,6 +26,7 @@ import type { ApiToolConfig as ApiToolOptions } from '../../config/loader.js';
 import type { VoiceConfig } from '../../config/loader.js';
 import type { ChatJournalEntry } from '../../mobile/mobile-chat-journal.js';
 import type { ChatUploadedAttachment } from '../../session/chat/chat-bridge.js';
+import type { BroadcastPreviewReply, BroadcastSendReply } from '../ipc/broadcast-handlers.js';
 import type { ReleaseListResult } from '../../session/release-list.js';
 import type { SandboxPublicInfo } from '../../utils/sandbox.js';
 import {
@@ -1974,6 +1975,13 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   /** Send a desktop Chat turn; successful delivery is mirrored to chat surfaces. */
   chatSend: (input: { sessionId: string; text: string; filePath?: string; originId?: string }): Promise<{ ok: true } | { ok: false; error: string }> =>
     ipcRenderer.invoke('chat:send', input),
+
+  /** Who a notice to all root sessions would reach right now (docs/broadcast.md). */
+  broadcastPreview: (): Promise<BroadcastPreviewReply> => ipcRenderer.invoke('broadcast:preview'),
+
+  /** Send it. Reuse the requestId on a retry: it never sends twice and reports the current state. */
+  broadcastSend: (input: { requestId: string; text: string }): Promise<BroadcastSendReply> =>
+    ipcRenderer.invoke('broadcast:send', input),
 
   /** Every appended journal entry across all sessions. Returns an unsubscribe. */
   onChatEntry: (callback: (entry: ChatJournalEntry) => void) => {

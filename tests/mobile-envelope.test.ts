@@ -69,6 +69,14 @@ describe('mobile envelope round-trips', () => {
     expect(decodeRecord(Buffer.from(encoded))).toMatchObject({ contextAmber: 24000, contextRed: 28800 });
   });
 
+  it('appends the broadcast marker after every older key and omits it from other messages', () => {
+    const chat = { sessionId: 's1', sessionName: 'work', text: 'notice', at: 1, contextRed: 5 };
+    const encoded = encodeChat({ ...chat, broadcast: true }).toString('utf8');
+    expect(encoded).toBe('{"v":1,"t":"chat","sessionId":"s1","sessionName":"work","text":"notice","at":1,"contextRed":5,"broadcast":true}');
+    expect(decodeRecord(Buffer.from(encoded))).toMatchObject({ broadcast: true });
+    expect(encodeChat(chat).toString('utf8')).not.toContain('broadcast');
+  });
+
   it('appends an alert kind last, and omits it entirely from a plain message', () => {
     // Key order is part of this format: `kind` goes after the other optional
     // keys so a record with every field set stays byte-predictable, and a

@@ -10,7 +10,7 @@ import type { SessionInfo, UserPromptSource } from '../../types/session.js';
 import { contextLevel, factoryContextLimitsFor, resolveContextLimits } from '../../session/context-limits.js';
 import type { Factory } from '../../types/factory.js';
 import { deliverPromptSequenceToSession, getDeliveryVerifyDelayMs } from '../../session/sequence-delivery.js';
-import { buildHelmMsgDirective, buildHelmMsgEnvelope } from '../../session/intersession-directive.js';
+import { buildHelmMsgDirective, buildHelmMsgEnvelope, buildUserNotice } from '../../session/intersession-directive.js';
 import type { ReminderDeliveryFn } from '../../session/reminder-delivery.js';
 import { isMobileSessionId } from '../../mobile/mobile-identity.js';
 import { resolveMobileShareInputPath } from '../../mobile/mobile-share-inbox.js';
@@ -295,26 +295,81 @@ export class HelmSessionDeliveryService {
   ): Promise<SendTextResult> {
     if (options?.source === 'desktop' || (options?.senderSessionId && isMobileSessionId(options.senderSessionId))) {
       const target = this.findSession(sessionRef);
-      const wait = target && (this.startupChat.get(target) ?? pendingStartup(target));
-      if (target && wait) {
-        // Pin the original process and serialize the entire send, including
-        // submit verification. A failed turn must not strand later messages.
-        const result = wait.then(() => {
-          if (this.sessionManager.getSession(target.id) !== target) {
-            throw new Error(`Session closed during startup: ${target.id}`);
-          }
-          return this.sendText(target.id, text, options, true);
-        });
-        const tail = result.then(() => undefined, () => undefined);
-        this.startupChat.set(target, tail);
-        try {
-          return await result;
-        } finally {
-          if (this.startupChat.get(target) === tail) this.startupChat.delete(target);
-        }
-      }
+      if (target) return this.afterStartup(target, () => this.sendText(target.id, text, options, true));
     }
     return this.sendText(sessionRef, text, options, true);
+  }
+
+  /** Run a user's send now, or in order behind the session's startup. */
+  private async afterStartup<T>(target: SessionInfo, send: () => Promise<T>): Promise<T> {
+    const wait = this.startupChat.get(target) ?? pendingStartup(target);
+    if (!wait) return send();
+    // Pin the original process and serialize the entire send, including
+    // submit verification. A failed turn must not strand later messages.
+    const result = wait.then(() => {
+      if (this.sessionManager.getSession(target.id) !== target) {
+        throw new Error(`Session closed during startup: ${target.id}`);
+      }
+      return send();
+    });
+    const tail = result.then(() => undefined, () => undefined);
+    this.startupChat.set(target, tail);
+    try {
+      return await result;
+    } finally {
+      if (this.startupChat.get(target) === tail) this.startupChat.delete(target);
+    }
+  }
+
+  /**
+   * One copy of a user broadcast (docs/broadcast.md). Unlike a chat turn it resolves only once the
+   * text is in the session, even behind a handover: the caller writes chat history on it.
+   * It leaves lastUserPromptAt alone, because that stamp settles an open factory_ask question.
+   */
+  async sendNoticeToSession(
+    sessionId: string,
+    text: string,
+    assertStillWanted: () => Promise<void>,
+  ): Promise<{ verified: boolean; targetBusy: boolean }> {
+    const target = this.findSession(sessionId);
+    if (!target) throw new Error(`Session not found: ${sessionId}`);
+    return this.afterStartup(target, () => new Promise((resolve, reject) => {
+      const send = () => this.deliverNotice(target, text, assertStillWanted).then(resolve, reject);
+      if (!this.holdBehindHandover(target.id, send, true)) void send();
+    }));
+  }
+
+  private async deliverNotice(
+    session: SessionInfo,
+    text: string,
+    assertStillWanted: () => Promise<void>,
+  ): Promise<{ verified: boolean; targetBusy: boolean }> {
+    if (isShowingStartupPrompt(session)) throw new Error(startupPromptRefusal(session));
+    const entry = this.configLoader.getCliTypeEntry(session.cliType);
+    const body = !entry?.api && shouldSendLargeTextAsTempFile(entry?.largeTextAsTempFile, text)
+      ? buildLargeTextTempFileNotice(writeLargeTextTempFile(text, 'broadcast'), 'notice')
+      : text;
+    // Read before delivery: the paste itself turns the dot green.
+    const targetBusy = session.activityLevel === 'active';
+    let written = false;
+    const verification = await deliverPromptSequenceToSession({
+      sessionId: session.id,
+      text: buildUserNotice(body),
+      literal: true,
+      guard: { check: assertStillWanted, onTextWritten: () => { written = true; } },
+      ptyManager: this.ptyManager,
+      sessionManager: this.sessionManager,
+      configLoader: this.configLoader,
+      origin: 'user',
+      verifyDelivery: { label: 'user notice', delayMs: getDeliveryVerifyDelayMs(), retrySubmit: true },
+    }).catch((error: unknown) => {
+      if (!written) throw error;
+      logger.warn(`[HelmSessionDelivery] Notice is in ${session.id} but was not submitted: ${error}`);
+      return null;
+    });
+    if (verification === null) return { verified: false, targetBusy: false };
+    this.sessionManager.updateSession(session.id, promptTimerStamp(session, Date.now()));
+    return { verified: summarizeDelivery(verification).verified, targetBusy };
   }
 
   private async sendText(

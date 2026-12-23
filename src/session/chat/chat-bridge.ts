@@ -18,6 +18,8 @@ export interface ChatOutboundMessage {
   source?: 'desktop';
   /** Stable source id used by a surface to reconcile an echoed user turn. */
   originId?: string;
+  /** One copy of a user broadcast (docs/broadcast.md). */
+  broadcast?: true;
   /** Absolute path to an attachment. Bridges that cannot carry files skip it. */
   filePath?: string;
   /**
