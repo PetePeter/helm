@@ -2,6 +2,7 @@ package com.potatomotato.helm.ui
 
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -13,11 +14,15 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.test.platform.app.InstrumentationRegistry
 import com.potatomotato.helm.R
 import com.potatomotato.helm.data.Capabilities
 import com.potatomotato.helm.data.HelmCli
 import com.potatomotato.helm.data.SessionAction
 import com.potatomotato.helm.ui.components.ConfirmDelete
+import com.potatomotato.helm.ui.components.ScrimDialog
 import com.potatomotato.helm.ui.control.SessionActionDialogState
 import com.potatomotato.helm.ui.control.SessionActionDialogs
 import com.potatomotato.helm.ui.control.SessionSheet
@@ -141,6 +146,40 @@ class DialogTapTest {
 
         pressBack()
         assertEquals("with the dialog gone, Back is the screen's again", 1, screenBacks)
+    }
+
+    @Test
+    fun aBackKeyAnswersTheTopmostDialogOnlyThoughTheFocusIsInAFieldBelow() {
+        var form by mutableStateOf(true)
+        var sending by mutableStateOf(true)
+        var question by mutableStateOf(true)
+        compose.setContent {
+            HelmTheme {
+                if (form) ScrimDialog(title = "Form", onDismiss = { form = false }) { BasicTextField("", {}) }
+                if (question) ScrimDialog(title = "Question", onDismiss = { question = false }) {}
+                // Stays up while it sends, as ShareWaitDialog does.
+                if (sending) ScrimDialog(title = "Sending", onDismiss = {}) {}
+            }
+        }
+        compose.onNode(hasSetTextAction(), useUnmergedTree = true).requestFocus()
+
+        pressBackKey()
+        assertTrue("a dialog that is sending takes Back and stays, and so does all below it", form && question)
+
+        compose.runOnIdle { sending = false }
+        pressBackKey()
+        assertFalse("the upper dialog closes", question)
+        assertTrue("the dialog below stays", form)
+
+        pressBackKey()
+        assertFalse("then the lower one", form)
+    }
+
+    /** A real key: unlike the dispatcher, it goes through the focus. */
+    private fun pressBackKey() {
+        compose.waitForIdle()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        compose.waitForIdle()
     }
 
     private fun pressBack() {

@@ -641,18 +641,20 @@ internal fun PhoneScaffold(state: PhoneScaffoldState, actions: PhoneScaffoldActi
     val home = state.homeState
     val atRoot = state.open == null && home.destination == Destination.Thread
     Box(modifier = state.modifier.fillMaxSize()) {
-        when (phoneScaffoldSurface(home.destination, hasOpenSession = state.open != null)) {
-            PhoneScaffoldSurface.FullScreen -> PhoneDestinationContent(state, actions)
-            PhoneScaffoldSurface.Root -> PhoneRootContent(state, actions)
-            PhoneScaffoldSurface.Session -> PhoneSessionContent(state, actions)
-        }
-
         // Back at the true root is gated, not merely last: otherwise it would
         // swallow in-app BackHandlers and offer to quit halfway down the app.
         // Backgrounding keeps the foreground service, BLE link and notifications
         // alive; quitting drops them, so a stray Back must not choose silently.
         // Every root tab shares this exit question after HomeTabHistory is retraced.
         BackHandler(enabled = atRoot) { home.backAtRoot(home.leaving) }
+        // Before the content: the last handler registered wins, and a turn registers them all anew,
+        // which would put this one above a form that was open.
+        when (phoneScaffoldSurface(home.destination, hasOpenSession = state.open != null)) {
+            PhoneScaffoldSurface.FullScreen -> PhoneDestinationContent(state, actions)
+            PhoneScaffoldSurface.Root -> PhoneRootContent(state, actions)
+            PhoneScaffoldSurface.Session -> PhoneSessionContent(state, actions)
+        }
+
         // A notification can navigate out from under the question; clear it with its screen.
         LaunchedEffect(atRoot) { if (!atRoot) home.leaving = false }
     }

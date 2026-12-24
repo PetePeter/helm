@@ -86,7 +86,8 @@ import com.potatomotato.helm.ui.theme.HelmSpacing
  * makes the fold readable rather than a list that lost rows.
  */
 @Composable
-fun PlanList(
+internal fun PlanList(
+    dirPath: String?,
     plans: LoadView<List<HelmPlanSummary>>,
     sequences: LoadView<List<HelmPlanSequence>>,
     collapsedLaneIds: Set<String>,
@@ -100,11 +101,13 @@ fun PlanList(
     onCreate: (title: String, description: String, type: String?) -> Unit,
     lanes: LaneTools,
     cleanup: CleanupState,
+    /** The form open anywhere; drawn here only when it was opened on this board. */
+    openForm: PlanBoardForm?,
+    onForm: (PlanBoardForm?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // The forms are local: each is a question over the board, not a place.
-    var creating by rememberSaveable { mutableStateOf(false) }
-    var creatingSequence by rememberSaveable { mutableStateOf(false) }
+    val form = openForm?.takeIf { it.dirPath == dirPath }
+    val open = { kind: PlanBoardForm.Kind -> dirPath?.let { onForm(PlanBoardForm(kind, it)) } ?: Unit }
     var confirmingClear by rememberSaveable { mutableStateOf(false) }
     Box(modifier = modifier) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -116,20 +119,22 @@ fun PlanList(
                 horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Sm),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                GhostButton(stringResource(R.string.plans_toolbar_new_plan), { creating = true }, Modifier.weight(1f), compact = true)
-                GhostButton(stringResource(R.string.plans_toolbar_new_sequence), { creatingSequence = true }, Modifier.weight(1f), compact = true)
+                GhostButton(stringResource(R.string.plans_toolbar_new_plan), { open(PlanBoardForm.Kind.Plan) }, Modifier.weight(1f), compact = true)
+                GhostButton(stringResource(R.string.plans_toolbar_new_sequence), { open(PlanBoardForm.Kind.Sequence) }, Modifier.weight(1f), compact = true)
                 ClearAction(cleanup, onClear = { confirmingClear = true }, modifier = Modifier.weight(1f))
             }
             PlanWriteLine(write, onDismissWrite)
             PlanBoard(plans, sequences, collapsedLaneIds, onToggleLane, onOpen, onSpawn, taskLinks, onRefresh, lanes.onOpenSequence, lanes.onMovePlan, Modifier.weight(1f))
         }
-        if (creatingSequence) {
+        if (form?.kind == PlanBoardForm.Kind.Sequence) {
             SequenceFormDialog(
                 heading = stringResource(R.string.sequence_new_title),
-                initialTitle = "",
-                initialMission = "",
-                onSave = { title, mission -> creatingSequence = false; lanes.onCreateSequence(title, mission) },
-                onCancel = { creatingSequence = false },
+                title = form.title,
+                mission = form.text,
+                onTitle = { onForm(form.copy(title = it)) },
+                onMission = { onForm(form.copy(text = it)) },
+                onSave = { onForm(null); lanes.onCreateSequence(form.title, form.text) },
+                onCancel = { onForm(null) },
             )
         }
         val counts = (cleanup as? CleanupState.Ready)?.counts
@@ -151,13 +156,12 @@ fun PlanList(
                 onCancel = { confirmingClear = false },
             )
         }
-        if (creating) {
+        if (form?.kind == PlanBoardForm.Kind.Plan) {
             NewPlanDialog(
-                onCreate = { title, description, type ->
-                    creating = false
-                    onCreate(title, description, type)
-                },
-                onCancel = { creating = false },
+                form = form,
+                onChange = onForm,
+                onCreate = { onForm(null); onCreate(form.title, form.text, form.type) },
+                onCancel = { onForm(null) },
             )
         }
     }

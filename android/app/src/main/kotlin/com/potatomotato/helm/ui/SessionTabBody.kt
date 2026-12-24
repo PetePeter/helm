@@ -54,6 +54,7 @@ internal fun SessionTabBody(
             LoadNote(stringResource(R.string.plans_no_session_directory))
         } else {
             PlanList(
+                dirPath = state.planDirPath,
                 plans = LoadViews.plans(state.planListState, state.planDirPath),
                 sequences = LoadViews.sequences(state.sequenceListState, state.planDirPath),
                 collapsedLaneIds = state.homeState.collapsedLanes,
@@ -67,6 +68,8 @@ internal fun SessionTabBody(
                 onCreate = actions.session.onCreatePlan,
                 lanes = actions.root.lanes,
                 cleanup = state.cleanupState,
+                openForm = state.homeState.planForm,
+                onForm = { state.homeState.planForm = it },
             )
         }
 

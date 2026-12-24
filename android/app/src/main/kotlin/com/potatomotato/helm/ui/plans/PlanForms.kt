@@ -53,29 +53,28 @@ private val PLAN_TYPES = listOf(null, "bug", "feature", "research")
 
 /** Create a plan with a title, description and optional type. */
 @Composable
-fun NewPlanDialog(
-    onCreate: (title: String, description: String, type: String?) -> Unit,
+internal fun NewPlanDialog(
+    form: PlanBoardForm,
+    onChange: (PlanBoardForm) -> Unit,
+    onCreate: () -> Unit,
     onCancel: () -> Unit,
 ) {
-    var title by rememberSaveable { mutableStateOf("") }
-    var description by rememberSaveable { mutableStateOf("") }
-    var type by rememberSaveable { mutableStateOf<String?>(null) }
     ScrimDialog(title = stringResource(R.string.plan_new_title), onDismiss = onCancel) {
-        FormField(stringResource(R.string.plan_field_title), title, { title = it })
-        FormField(stringResource(R.string.plan_field_description), description, { description = it }, singleLine = false)
+        FormField(stringResource(R.string.plan_field_title), form.title, { onChange(form.copy(title = it)) })
+        FormField(stringResource(R.string.plan_field_description), form.text, { onChange(form.copy(text = it)) }, singleLine = false)
         Row(horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Sm)) {
             for (option in PLAN_TYPES) {
                 Choice(
                     text = option ?: stringResource(R.string.plan_type_none),
-                    selected = type == option,
-                    onClick = { type = option },
+                    selected = form.type == option,
+                    onClick = { onChange(form.copy(type = option)) },
                 )
             }
         }
         ConfirmAction(
             text = stringResource(R.string.plan_new_confirm),
-            enabled = PlanStateActions.canSaveTitle(title),
-            onClick = { onCreate(title, description, type) },
+            enabled = PlanStateActions.canSaveTitle(form.title),
+            onClick = onCreate,
         )
         GhostButton(text = stringResource(R.string.plan_form_cancel), onClick = onCancel)
     }
@@ -144,10 +143,9 @@ fun AssignLaneDialog(
     }
 }
 
-/** Create or edit a sequence lane: title and mission, the two fields a phone edits. */
+/** Edit a sequence lane. */
 @Composable
-fun SequenceFormDialog(
-    heading: String,
+fun EditSequenceDialog(
     initialTitle: String,
     initialMission: String,
     onSave: (title: String, mission: String) -> Unit,
@@ -155,13 +153,35 @@ fun SequenceFormDialog(
 ) {
     var title by rememberSaveable { mutableStateOf(initialTitle) }
     var mission by rememberSaveable { mutableStateOf(initialMission) }
+    SequenceFormDialog(
+        heading = stringResource(R.string.sequence_edit_title),
+        title = title,
+        mission = mission,
+        onTitle = { title = it },
+        onMission = { mission = it },
+        onSave = { onSave(title, mission) },
+        onCancel = onCancel,
+    )
+}
+
+/** A sequence lane's title and mission, the two fields a phone edits. The caller holds what is typed. */
+@Composable
+fun SequenceFormDialog(
+    heading: String,
+    title: String,
+    mission: String,
+    onTitle: (String) -> Unit,
+    onMission: (String) -> Unit,
+    onSave: () -> Unit,
+    onCancel: () -> Unit,
+) {
     ScrimDialog(title = heading, onDismiss = onCancel) {
-        FormField(stringResource(R.string.plan_field_title), title, { title = it })
-        FormField(stringResource(R.string.sequence_field_mission), mission, { mission = it }, singleLine = false)
+        FormField(stringResource(R.string.plan_field_title), title, onTitle)
+        FormField(stringResource(R.string.sequence_field_mission), mission, onMission, singleLine = false)
         ConfirmAction(
             text = stringResource(R.string.plan_form_save),
             enabled = PlanStateActions.canSaveTitle(title),
-            onClick = { onSave(title, mission) },
+            onClick = onSave,
         )
         GhostButton(text = stringResource(R.string.plan_form_cancel), onClick = onCancel)
     }

@@ -6,6 +6,7 @@ import androidx.compose.runtime.saveable.SaverScope
 import com.potatomotato.helm.data.SessionAction
 import com.potatomotato.helm.ui.components.HomeTab
 import com.potatomotato.helm.ui.components.SessionTab
+import com.potatomotato.helm.ui.plans.PlanBoardForm
 import com.potatomotato.helm.ui.plans.PlanSpawn
 import com.potatomotato.helm.ui.plans.chat.PlanTab
 import com.potatomotato.helm.ui.sessions.SessionListFilter
@@ -484,6 +485,38 @@ class HelmHomeStateTest {
         assertEquals(0, restored.edgeBounceDirection)
         assertEquals(0, restored.edgeBounceRequest)
         assertFalse(restored.leaving)
+    }
+
+    @Test
+    fun `an open plan form comes back as typed, and none comes back when none was open`() {
+        val form = PlanBoardForm(PlanBoardForm.Kind.Plan, "/a", "Title", "Two\nlines", "bug")
+        val inSession = HelmHomeState().apply { selectSession("s1"); planForm = form }
+
+        assertEquals(form, roundTrip(inSession).planForm)
+        assertNull(roundTrip(HelmHomeState()).planForm)
+    }
+
+    @Test
+    fun `a text too long to save is left out and the rest of the form comes back`() {
+        val form = PlanBoardForm(PlanBoardForm.Kind.Sequence, "/a", "Title", "x".repeat(1_000_000))
+
+        assertEquals(form.copy(text = ""), roundTrip(HelmHomeState().apply { planForm = form }).planForm)
+    }
+
+    @Test
+    fun `going to another board drops the open form, and picking the same one again keeps it`() {
+        fun left(leave: HelmHomeState.() -> Unit) = HelmHomeState().apply {
+            selectHomeTab(HomeTab.Plans)
+            selectProject("p")
+            planForm = PlanBoardForm(PlanBoardForm.Kind.Plan, "/a", "Title")
+            leave()
+        }.planForm
+
+        assertNull(left { selectSession("s1") })
+        assertNull(left { selectHomeTab(HomeTab.Tasks) })
+        assertNull(left { selectProject("q") })
+        assertNull(left { chooseSessionTab(SessionTab.Terminal) })
+        assertEquals("Title", left { selectProject("p"); selectHomeTab(HomeTab.Plans) }?.title)
     }
 
     @Test

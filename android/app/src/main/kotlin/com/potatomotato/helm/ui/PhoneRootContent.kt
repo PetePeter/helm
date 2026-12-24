@@ -135,6 +135,7 @@ internal fun PhoneRootContent(state: PhoneScaffoldState, actions: PhoneScaffoldA
                     noProjectText = stringResource(R.string.plans_no_project),
                 ) {
                     PlanList(
+                        dirPath = state.planDirPath,
                         plans = LoadViews.plans(state.planListState, state.planDirPath),
                         sequences = LoadViews.sequences(state.sequenceListState, state.planDirPath),
                         collapsedLaneIds = state.homeState.collapsedLanes,
@@ -148,6 +149,8 @@ internal fun PhoneRootContent(state: PhoneScaffoldState, actions: PhoneScaffoldA
                         onCreate = actions.root.onCreatePlan,
                         lanes = actions.root.lanes,
                         cleanup = state.cleanupState,
+                        openForm = state.homeState.planForm,
+                        onForm = { state.homeState.planForm = it },
                     )
                 }
 

@@ -24,7 +24,7 @@ import com.potatomotato.helm.data.PlanWrite
 import com.potatomotato.helm.ui.components.ConfirmDelete
 import com.potatomotato.helm.ui.components.GlyphButton
 import com.potatomotato.helm.ui.plans.PlanWriteLine
-import com.potatomotato.helm.ui.plans.SequenceFormDialog
+import com.potatomotato.helm.ui.plans.EditSequenceDialog
 import com.potatomotato.helm.ui.components.DetailFieldBlock
 import com.potatomotato.helm.ui.components.LoadBody
 import com.potatomotato.helm.ui.components.LoadView
@@ -80,8 +80,7 @@ fun SequenceDetail(
             SequenceBody(sequence, onRefresh, Modifier.weight(1f))
         }
         if (shown != null && editing) {
-            SequenceFormDialog(
-                heading = stringResource(R.string.sequence_edit_title),
+            EditSequenceDialog(
                 initialTitle = shown.title,
                 initialMission = shown.missionStatement,
                 onSave = { title, mission -> editing = false; onEdit(title, mission) },

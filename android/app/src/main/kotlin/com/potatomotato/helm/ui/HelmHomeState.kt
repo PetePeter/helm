@@ -9,6 +9,7 @@ import com.potatomotato.helm.ui.components.HomeTab
 import com.potatomotato.helm.ui.components.HomeTabHistory
 import com.potatomotato.helm.ui.components.SessionTab
 import com.potatomotato.helm.ui.control.SessionActionDialogState
+import com.potatomotato.helm.ui.plans.PlanBoardForm
 import com.potatomotato.helm.ui.plans.PlanSpawn
 import com.potatomotato.helm.ui.plans.chat.PlanTab
 import com.potatomotato.helm.ui.sessions.SessionListFilter
@@ -52,7 +53,10 @@ internal class HelmHomeState {
             // later Back must not jump to a stale chat.
             if (value != null) factoryReturn = null
             planReturn = null
-            if (value != selectedId) dismissSessionOverlays()
+            if (value != selectedId) {
+                dismissSessionOverlays()
+                planForm = null
+            }
             selectedId = value
         }
 
@@ -115,6 +119,9 @@ internal class HelmHomeState {
      * otherwise rotation reopens the lanes, and the board cannot stay stateless.
      */
     var collapsedLanes by mutableStateOf(emptySet<String>())
+    /** The New plan or New sequence form. Going to another session, tab or project drops it. */
+    var planForm by mutableStateOf<PlanBoardForm?>(null)
+
     /** Folded session-list groups; shared with navigation so a swipe never lands on a hidden row. */
     var collapsedSessionGroups by mutableStateOf(emptySet<String>())
 
@@ -329,6 +336,7 @@ internal class HelmHomeState {
     }
 
     fun chooseSessionTab(value: SessionTab) {
+        if (value != sessionTab) planForm = null
         if (value == SessionTab.Factory) jumpToFactory() else sessionTab = value
     }
 
@@ -344,6 +352,7 @@ internal class HelmHomeState {
 
     fun selectHomeTab(value: HomeTab) {
         factoryReturn = null
+        if (value != homeTab) planForm = null
         tabTrail = HomeTabHistory(tabTrail).pick(homeTab, value).trail
         homeTab = value
     }
@@ -381,6 +390,7 @@ internal class HelmHomeState {
     }
 
     fun selectProject(projectId: String?) {
+        if (projectId != chosenProjectId) planForm = null
         chosenProjectId = projectId
     }
 
@@ -419,6 +429,9 @@ internal class HelmHomeState {
     }
 
     companion object {
+        /** The open form is the end of the saved list; without one the list stops before it. */
+        private const val PLAN_FORM_SLOT = 32
+
         val Saver = listSaver<HelmHomeState, String>(
             save = {
                 listOf(
@@ -440,7 +453,7 @@ internal class HelmHomeState {
                     it.sessionListState.firstVisibleItemScrollOffset.toString(),
                     it.planReturn?.planId.orEmpty(), it.planReturn?.sessionId.orEmpty(),
                     it.planReturn?.sessionTab?.name.orEmpty(), if (it.planReturn?.actionsOnly == true) "1" else "0",
-                )
+                ) + it.planForm?.saved().orEmpty()
             },
             restore = { saved ->
                 HelmHomeState().apply {
@@ -468,6 +481,7 @@ internal class HelmHomeState {
                         saved.getOrNull(26)?.toIntOrNull() ?: 0,
                         saved.getOrNull(27)?.toIntOrNull() ?: 0,
                     )
+                    planForm = PlanBoardForm.restore(saved.drop(PLAN_FORM_SLOT))
                     // After the selection, which forgets every way back.
                     planReturn = saved.getOrNull(28)?.ifEmpty { null }?.let { planId ->
                         PlanReturn(
