@@ -41,6 +41,19 @@ python sendDeploy.py            # Commit, tag, push, upload installer via gh CLI
 - Renderer filenames are **unhashed** (`assets/[name].js`) and `emptyOutDir` is off, because Helm can rebuild the renderer while Electron windows are still open — hashing would leave live windows pointing at chunks the build just deleted
 - node-pty is `--external` in the electron esbuild (native addon, not bundled)
 
+## The lock in node-pty (Windows)
+
+node-pty 1.1.0 changes its list of terminals from several threads without a lock. Terminals that end together can crash Helm, or one never reports its end. No stable release has the lock yet, so packaging compiles it in:
+
+- **`scripts/node-pty-lock.patch`** is the lock, with its origin and why it is safe.
+- **Before packaging**, `scripts/node-pty-lock.mjs` patches the source in `node_modules`. It runs in `npm run package`, and in `prepareDeploy.py` before the version bump. If the compiled `conpty.node` lacks the lock, it also deletes `build/Release/.forge-meta`: with that marker @electron/rebuild keeps the old build. A build with the lock is kept, so not every release compiles.
+- **After packing**, the same file is electron-builder's `afterPack` hook. It checks the `conpty.node` inside the packaged app and stops the packaging when the lock is missing.
+- **It refuses, and changes nothing,** while a Helm that runs from the folder has the binary loaded. Close that Helm first.
+- **In development** the lock is there only after a packaging in that checkout.
+- `npm run package` from a shell with `NoDefaultCurrentDirectoryInExePath` set (Claude Code sets it) cannot compile node-pty. `prepareDeploy.py` drops the variable for its packaging.
+- **To measure:** `node scripts/pty-exit-stress.mjs --pty <copy of node-pty>` ends many real terminals together, in a process of their own. An unlocked node-pty can show an assert box on the screen.
+- **A newer node-pty** makes the script stop. If it has the lock, delete the script, the patch, the hook in `package.json` and the call in `prepareDeploy.py`.
+
 ## Test temp files
 
 Each Vitest run has one temp folder, `<os.tmpdir()>/helm-tests/run-<8 hex>`. `tests/global-setup.ts` creates it before the workers start and points `TEMP`, `TMP`, `TMPDIR` and `APPDATA` into it, so a test only has to use `os.tmpdir()`. Never create test folders in the repo.

@@ -17,6 +17,7 @@ Rollback (if unhappy with build):
     # Optionally delete the release/YYYYMMDD-vX.Y.Z/ folder
 """
 
+import os
 import subprocess
 import sys
 import json
@@ -29,10 +30,10 @@ import yaml
 from deploy_android import build_apk
 
 
-def run(cmd, check=True):
+def run(cmd, check=True, env=None):
     """Run shell command, printing output in real-time."""
     print(f"  $ {cmd}")
-    result = subprocess.run(cmd, shell=True, check=check)
+    result = subprocess.run(cmd, shell=True, check=check, env=env)
     return result
 
 
@@ -183,16 +184,18 @@ def main():
         print("  OK: Working tree is clean")
     print()
 
-    # 2. Bump version
-    print("[2/7] Bumping version...")
-    old_version, new_version = bump_version(part)
-    print(f"  OK: {old_version} -> {new_version}")
+    # 2. Patch native modules: VS 2026 compatibility and node-pty's lock. Before the bump, because it can refuse.
+    print("[2/7] Patching native modules for build...")
+    patch_native_modules()
+    if run("node scripts/node-pty-lock.mjs", check=False).returncode != 0:
+        sys.exit(1)
+    print("  OK: Native modules patched")
     print()
 
-    # 3. Patch native modules for VS 2026 compatibility, then build + package
-    print("[3/7] Patching native modules for build...")
-    patch_native_modules()
-    print("  OK: Native modules patched")
+    # 3. Bump version
+    print("[3/7] Bumping version...")
+    old_version, new_version = bump_version(part)
+    print(f"  OK: {old_version} -> {new_version}")
     print()
 
     # 4. Create deploy-safe config staging directory
@@ -211,7 +214,9 @@ def main():
 
     print("[5/7] Building and packaging...")
     try:
-        result = run("npm run package", check=False)
+        # Some shells (Claude Code) set this; cmd then does not find node-pty's own .bat files and the compile fails.
+        env = {k: v for k, v in os.environ.items() if k.upper() != "NODEFAULTCURRENTDIRECTORYINEXEPATH"}
+        result = run("npm run package", check=False, env=env)
         if result.returncode != 0:
             print("ERROR: Build failed. Revert with: git checkout package.json")
             sys.exit(1)

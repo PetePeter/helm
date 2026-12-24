@@ -438,8 +438,8 @@ programs a session started on purpose can outlive it.
 
 ## Closing the terminals at quit
 
-node-pty 1.1.0 crashes the process when a terminal exits while Node shuts down, or when two terminals exit
-at the same moment. So `PtyManager.killAll()` closes them in turn and the cleanup waits for their exits
+node-pty 1.1.0 crashes the process when a terminal exits while Node shuts down, or, without the
+[lock that packaging adds](build-and-test.md#the-lock-in-node-pty-windows), when two terminals exit at the same moment. So `PtyManager.killAll()` closes them in turn and the cleanup waits for their exits
 before Helm quits:
 
 - Each terminal gets up to 250 ms before the next one closes. After 2 s the rest close together.

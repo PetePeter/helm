@@ -13,7 +13,7 @@
     "build:electron": "node scripts/clean-electron-build-output.mjs && esbuild src/electron/main.ts --bundle --platform=node --packages=external --format=esm --sourcemap --splitting --outdir=dist-electron --entry-names=[name] --chunk-names=[name]-[hash] && node scripts/copy-mermaid-asset.mjs",
     "build:preload": "esbuild src/electron/preload.ts --bundle --platform=node --external:electron --outfile=dist-electron/preload.cjs --format=cjs --sourcemap",
     "build:renderer": "vite build --config vite.renderer.config.ts",
-    "package": "npm run build && electron-builder --win --x64",
+    "package": "node scripts/node-pty-lock.mjs && npm run build && electron-builder --win --x64",
     "package:mac": "npm run build && electron-builder --mac",
     "sandbox": "node scripts/sandbox.mjs start",
     "sandbox:ctl": "node scripts/sandbox.mjs",
@@ -33,6 +33,7 @@
   "license": "MIT",
   "build": {
     "appId": "com.helm.desktop",
+    "afterPack": "./scripts/node-pty-lock.mjs",
     "productName": "Helm",
     "directories": {
       "output": "release"
