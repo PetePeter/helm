@@ -1,5 +1,6 @@
 package com.potatomotato.helm.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,7 +19,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.pointer.pointerInput
 import com.potatomotato.helm.ui.keyboard.LocalKeyboardFocusState
 import com.potatomotato.helm.ui.theme.HelmColors
 import com.potatomotato.helm.ui.theme.HelmRadius
@@ -55,6 +55,8 @@ fun ScrimDialog(
         keyboardFocus?.registerInWindowModal()
         onDispose { keyboardFocus?.unregisterInWindowModal() }
     }
+    // Back answers the question; without this it moves the screen behind and what was typed here is lost.
+    BackHandler(onBack = onDismiss)
 
     Box(
         modifier = modifier
@@ -71,10 +73,7 @@ fun ScrimDialog(
                 .clip(RoundedCornerShape(HelmRadius.Md))
                 .background(HelmColors.Surface)
                 .border(HelmSize.Hairline, HelmColors.Line, RoundedCornerShape(HelmRadius.Md))
-                // A bare pointer input, not an empty clickable: it keeps card
-                // taps from reaching the scrim without adding the unlabeled
-                // no-op node an empty clickable puts in the tree.
-                .pointerInput(Unit) {}
+                .keepsTapsFromScrim()
                 .padding(HelmSpacing.Lg),
             verticalArrangement = Arrangement.spacedBy(HelmSpacing.Md),
         ) {

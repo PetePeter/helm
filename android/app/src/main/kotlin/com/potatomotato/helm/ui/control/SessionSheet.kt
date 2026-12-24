@@ -35,6 +35,7 @@ import com.potatomotato.helm.data.HelmCli
 import com.potatomotato.helm.data.SessionAction
 import com.potatomotato.helm.ui.components.Hairline
 import com.potatomotato.helm.ui.components.SCRIM_ALPHA
+import com.potatomotato.helm.ui.components.keepsTapsFromScrim
 import com.potatomotato.helm.ui.theme.HelmColors
 import com.potatomotato.helm.ui.theme.HelmRadius
 import com.potatomotato.helm.ui.theme.HelmSize
@@ -96,6 +97,7 @@ fun SessionSheet(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(topStart = HelmRadius.Sheet, topEnd = HelmRadius.Sheet))
                 .background(HelmColors.Surface)
+                .keepsTapsFromScrim()
                 .padding(bottom = HelmSpacing.Sm),
         ) {
             GrabHandle()

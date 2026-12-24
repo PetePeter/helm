@@ -68,6 +68,7 @@ android {
         targetSdk = 35
         versionCode = helmVersionCode
         versionName = helmVersionName
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Vosk ships ~9 MB of native code PER ABI; phones are ARM, so the x86
         // (emulator) and legacy mips/armeabi copies are ~19 MB of dead weight.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
@@ -209,4 +210,11 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.json)
+
+    // Tap tests on an emulator. The manifest only declares the empty activity they
+    // draw in, and it has to be in the app under test: debug builds, never release.
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.test.runner)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

@@ -26,7 +26,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -46,6 +45,7 @@ import com.potatomotato.helm.data.HelmCli
 import com.potatomotato.helm.data.SessionAction
 import com.potatomotato.helm.ui.components.GhostButton
 import com.potatomotato.helm.ui.components.SCRIM_ALPHA
+import com.potatomotato.helm.ui.components.keepsTapsFromScrim
 import com.potatomotato.helm.ui.keyboard.keyboardPttEvents
 import com.potatomotato.helm.ui.theme.HelmColors
 import com.potatomotato.helm.ui.theme.HelmRadius
@@ -200,7 +200,7 @@ private fun SessionActionConfirmationDialog(
                     .clip(RoundedCornerShape(HelmRadius.Md))
                     .background(HelmColors.Surface)
                     .border(HelmSize.Hairline, HelmColors.Line, RoundedCornerShape(HelmRadius.Md))
-                    .pointerInput(Unit) {}
+                    .keepsTapsFromScrim()
                     .padding(HelmSpacing.Lg),
                 verticalArrangement = Arrangement.spacedBy(HelmSpacing.Md),
             ) {
@@ -285,16 +285,11 @@ private fun RenameDialog(currentName: String, onRename: (String) -> Unit, onCanc
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                // Consume taps on the card so they never fall through to the
-                // scrim: only a deliberate Cancel or a dismiss-tap cancels.
                 .padding(HelmSpacing.Gutter)
                 .clip(RoundedCornerShape(HelmRadius.Md))
                 .background(HelmColors.Surface)
                 .border(HelmSize.Hairline, HelmColors.Line, RoundedCornerShape(HelmRadius.Md))
-                // A bare pointer input, not an empty clickable: it keeps scrim
-                // taps from falling through to Cancel without adding the
-                // unlabeled no-op node an empty clickable puts in the tree.
-                .pointerInput(Unit) {}
+                .keepsTapsFromScrim()
                 .padding(HelmSpacing.Lg),
             verticalArrangement = Arrangement.spacedBy(HelmSpacing.Md),
         ) {
@@ -367,8 +362,7 @@ private fun CliPickerDialog(clis: List<HelmCli>, onPick: (String) -> Unit, onCan
                 .clip(RoundedCornerShape(HelmRadius.Md))
                 .background(HelmColors.Surface)
                 .border(HelmSize.Hairline, HelmColors.Line, RoundedCornerShape(HelmRadius.Md))
-                // Keeps card taps from falling through to the scrim's cancel.
-                .pointerInput(Unit) {}
+                .keepsTapsFromScrim()
                 .padding(HelmSpacing.Lg),
             verticalArrangement = Arrangement.spacedBy(HelmSpacing.Sm),
         ) {
