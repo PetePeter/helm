@@ -126,6 +126,8 @@ internal fun PhoneDestinationContent(state: PhoneScaffoldState, actions: PhoneSc
                         onOpenActions = { home.openFromPlan(it, actions = true) },
                     ),
                     onReading = state.onReadingPlan,
+                    newestAsked = home.newestAskedPlanId == home.openPlanId,
+                    onNewestShown = home::newestShown,
                     modifier = Modifier.weight(1f),
                     terminal = { person ->
                         TerminalScreen(

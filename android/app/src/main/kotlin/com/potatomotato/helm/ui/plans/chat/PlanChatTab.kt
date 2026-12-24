@@ -18,6 +18,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -27,11 +29,14 @@ import com.potatomotato.helm.ble.LinkState
 import com.potatomotato.helm.data.PlanChatTarget
 import com.potatomotato.helm.data.PlanConversation
 import com.potatomotato.helm.link.PlanChatClient
+import com.potatomotato.helm.ui.chat.ChatFollow
 import com.potatomotato.helm.ui.chat.rememberMessageDraft
 import com.potatomotato.helm.ui.components.GhostButton
 import com.potatomotato.helm.ui.components.LoadNote
 import com.potatomotato.helm.ui.theme.HelmColors
 import com.potatomotato.helm.ui.theme.HelmSpacing
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 
 /** The plan's one conversation: who is on it, what was said, and where the next message goes. */
 @Composable
@@ -41,6 +46,9 @@ internal fun PlanChatTab(
     client: PlanChatClient,
     linkState: LinkState,
     links: PlanSessionLinks,
+    /** A tapped notification asks for the newest answer; [onNewestShown] uses the ask up. */
+    newestAsked: Boolean,
+    onNewestShown: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val view = conversation.view
@@ -70,7 +78,7 @@ internal fun PlanChatTab(
             if (view.entries.isEmpty() && conversation.sends.isEmpty()) {
                 LoadNote(stringResource(if (view.plan.open) R.string.plan_chat_empty else R.string.plan_chat_empty_closed))
             } else {
-                PlanThread(planId, conversation, client, linkState, now, sendActions)
+                PlanThread(planId, conversation, client, linkState, now, sendActions, newestAsked, onNewestShown)
             }
         }
         when {
@@ -100,17 +108,46 @@ private fun PlanThread(
     linkState: LinkState,
     now: Long,
     sendActions: PlanSendActions,
+    newestAsked: Boolean,
+    onNewestShown: () -> Unit,
 ) {
     val view = conversation.view ?: return
     val sends = conversation.sends.asReversed()
     val entries = view.entries.asReversed()
-    val list = remember(planId) { LazyListState() }
+    val list = rememberSaveable(planId, saver = LazyListState.Saver) { LazyListState() }
 
-    // A new row slides in below what is on screen; follow it only from the bottom, and always after an own send.
+    // Follow new rows only from the bottom, and always after an own send (see ChatFollow). Where the reader
+    // is gets decided when a scroll settles: the list holds its place by row key, so once new rows are in,
+    // the bottom is already some rows away. Laid out from the bottom up, the newest end is "backward".
     val newestSend = sends.firstOrNull()?.requestId
-    val newestEntry = entries.firstOrNull()?.id
-    LaunchedEffect(newestSend) { if (newestSend != null) list.animateScrollToItem(0) }
-    LaunchedEffect(newestEntry) { if (list.firstVisibleItemIndex <= 1) list.animateScrollToItem(0) }
+    val newest = newestSend ?: entries.firstOrNull()?.id
+    val follow = remember(list) {
+        val atEnd = list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0
+        ChatFollow(startsAtEnd = atEnd, tailKey = newest)
+    }
+    LaunchedEffect(list) {
+        snapshotFlow { list.isScrollInProgress }
+            .drop(1)
+            .filter { !it }
+            .collect { follow.settled(atEnd = !list.canScrollBackward) }
+    }
+    // A jump is over within one frame, so the settle watcher never sees it.
+    suspend fun jumpToNewest() {
+        follow.settled(atEnd = true)
+        list.scrollToItem(0)
+    }
+    LaunchedEffect(list, newest) {
+        if (newest == null) return@LaunchedEffect
+        val ownSend = newest == newestSend
+        // A finger on the list keeps it; where it lets go decides.
+        if (follow.onTail(newest, ownSend) && (ownSend || !list.isScrollInProgress)) jumpToNewest()
+    }
+    // From here on it follows, so answers that load after the tap are shown too.
+    LaunchedEffect(list, newestAsked) {
+        if (!newestAsked) return@LaunchedEffect
+        jumpToNewest()
+        onNewestShown()
+    }
 
     val nearOldest by remember(list) {
         derivedStateOf {

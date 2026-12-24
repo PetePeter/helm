@@ -95,6 +95,9 @@ internal class HelmHomeState {
     var chosenProjectId by mutableStateOf<String?>(null)
     var openWalkthroughId by mutableStateOf<String?>(null)
     var openPlanId by mutableStateOf<String?>(null)
+    /** The plan whose notification was tapped, until its chat has gone to the newest answer once. */
+    var newestAskedPlanId by mutableStateOf<String?>(null)
+        private set
     /** Which part of the open plan is showing. Saved, so rotation keeps it. */
     var planTab by mutableStateOf(PlanTab.Chat)
     /** The open session's to-do sheet is up. */
@@ -149,7 +152,11 @@ internal class HelmHomeState {
         openWalkthroughId = null
         // Also when it is the open chat's own notification: they cover that chat.
         dismissSessionOverlays()
-        if (planId != null) return openPlanFromTask(planId, sessionId)
+        if (planId != null) {
+            openPlanFromTask(planId, sessionId)
+            newestAskedPlanId = planId
+            return
+        }
         selectedSessionId = sessionId
         sessionTab = if (artifacts) SessionTab.Artifacts else SessionTab.Chat
         destination = Destination.Thread
@@ -379,9 +386,14 @@ internal class HelmHomeState {
 
     fun openPlan(planId: String) {
         openPlanId = planId
+        newestAskedPlanId = null
         planTab = PlanTab.Chat
         planReturn = null
         destination = Destination.PlanDetail
+    }
+
+    fun newestShown() {
+        newestAskedPlanId = null
     }
 
     fun openSequence(sequenceId: String) {

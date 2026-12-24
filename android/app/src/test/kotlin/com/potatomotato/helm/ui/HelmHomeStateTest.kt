@@ -170,6 +170,23 @@ class HelmHomeStateTest {
     }
 
     @Test
+    fun `only a tapped notification asks for the newest answer, once and for its own plan`() {
+        val state = HelmHomeState()
+        state.openPlan("p1")
+        assertNull("opened by hand", state.newestAskedPlanId)
+
+        state.openNotification("w1", artifacts = false, planId = "p1")
+        assertEquals("p1", state.newestAskedPlanId)
+        state.newestShown()
+        assertNull("used up", state.newestAskedPlanId)
+
+        state.openNotification("w1", artifacts = false, planId = "p1")
+        state.openPlan("p2")
+        state.openPlan("p1")
+        assertNull("another plan was opened before it was used", state.newestAskedPlanId)
+    }
+
+    @Test
     fun `the session list keeps its place through recreation`() {
         val state = HelmHomeState()
         state.sessionListState.requestScrollToItem(7, 40)

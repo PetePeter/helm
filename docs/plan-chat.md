@@ -155,6 +155,8 @@ That message is the one notification; the `planChat` notice must stay silent.
 - `planId` is the last key of the phone's `chat` record. Older phones ignore it and show a normal message.
 - A phone that knows it opens the plan from the notification, and counts the answer as read once the plan's chat was seen
   ([mobile-app.md](mobile-app.md#a-huddle-in-the-session-list)).
+- The tap shows the newest answer, once. After that the phone's chat follows new answers only from the bottom:
+  someone who scrolled up stays where they are (`ChatFollow`, as in a session's chat).
 - Only the answer is copied. The user's message stays in the plan.
 
 ## On the desktop

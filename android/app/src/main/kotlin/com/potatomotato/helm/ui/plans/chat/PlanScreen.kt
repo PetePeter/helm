@@ -57,6 +57,9 @@ internal fun PlanScreen(
     links: PlanSessionLinks,
     /** The plan whose conversation is in front of the user, or null. */
     onReading: (String?) -> Unit,
+    /** See [PlanChatTab]. */
+    newestAsked: Boolean,
+    onNewestShown: () -> Unit,
     modifier: Modifier = Modifier,
     terminal: @Composable (PlanPerson) -> Unit,
     detail: @Composable (Modifier) -> Unit,
@@ -74,7 +77,9 @@ internal fun PlanScreen(
         tabs -> Column(modifier = modifier) {
             TabRow(tabs = PlanTab.entries, selected = tab, labelRes = { it.labelRes }, onSelect = onTab)
             when (tab) {
-                PlanTab.Chat -> PlanChatTab(planId, conversation, client, linkState, links, Modifier.weight(1f))
+                PlanTab.Chat -> PlanChatTab(
+                    planId, conversation, client, linkState, links, newestAsked, onNewestShown, Modifier.weight(1f),
+                )
                 PlanTab.Terminal -> PlanTerminalTab(planId, conversation, client, Modifier.weight(1f), terminal)
                 PlanTab.Notebook -> PlanNotebookTab(planId, conversation, client, Modifier.weight(1f))
                 PlanTab.Plan -> detail(Modifier.weight(1f))
