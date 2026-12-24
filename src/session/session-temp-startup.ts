@@ -125,10 +125,10 @@ export function writeMissingSessionFiles(configDir: string): void {
   }
 }
 
-/** An empty plain file. Anything else under such a name is not Helm's: it is never written to or removed. */
+/** An empty plain file with no second name (hard link). Anything else under such a name is not Helm's: it is never written to or removed. */
 function isProcessFile(path: string): boolean {
   const info = lstatSync(path);
-  return info.isFile() && info.size === 0;
+  return info.isFile() && info.size === 0 && info.nlink === 1;
 }
 
 function addOwnHelmProcess(root: string): void {

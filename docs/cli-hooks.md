@@ -323,14 +323,14 @@ nothing) is the common case by design:
   [software-factory.md](software-factory.md#folder-trust-for-new-worktrees).
 - **SessionStart** — any pending one-shot handover (with persistent manifesto context, when present)
   comes first, followed by the **Session instructions** injection (standing rules for every hooked
-  session; default `Call session_info…`), the session's claimed plan, and its mission, out-of-band
+  session; default `Call session_info…`), where its [temp folder](session-temp-folder.md) is, the session's claimed plan, and its mission, out-of-band
   at startup and again after compaction or clear.
   Session instructions replace the per-CLI `initialPrompt` for hooked CLIs: one editable place instead
   of a copy per CLI type, and no text typed into the PTY 2s after spawn. Hookless CLI types (local
   models, cmd) still rely on `initialPrompt`, which stays available per CLI. A factory role gets only the mechanical `initialPrompt` items: slash commands and bare key or wait tokens. Free text is *interactive only* by default and skipped. The **Interactive only** toggle on each item row overrides that guess and is stored as `interactiveOnly` only when it differs from it (`initial-prompt-audience.ts`). The **+ Helm session init** item is marked for all roles. `renameCommand` is always sent. Nothing is preloaded
   wholesale. Ordinary context gets 2,500 characters (usually 800 per source,
   instructions up to 2,500). A pending handover gets its own room and is cut at 800 characters
-  without a manifesto; manifesto and role context also get separate room. After dropping
+  without a manifesto; manifesto, role context and the temp folder note also get separate room. After dropping
   trailing parts to fit, Helm inserts **Plan handovers** at the working plan
   position even if **Working plan** is off. Up to 1,500 extra characters
   plus a newline cover the template, notice and live dependency notes.

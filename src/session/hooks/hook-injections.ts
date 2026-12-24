@@ -31,6 +31,16 @@ export const HOOK_INJECTION_DEFINITIONS = [
     defaultTemplate: 'Call session_info to get Helm MCP initial information.',
   },
   {
+    id: 'sessionTemp',
+    label: 'Session temp folder',
+    group: 'Session start',
+    description:
+      'Where the session puts its scratch files. Left out when it has no temp folder. Value: {{path}}.',
+    // The path leads: a CLI may drop HELM_TMP from what its tools see.
+    defaultTemplate:
+      '[HELM_TMP] Put scratch files in this session\'s own temp folder: "{{path}}" (HELM_TMP, when set, names the same folder). Not in the project, a drive root or another temp folder. Helm deletes it after the session is closed and has left the recycle bin. Anything worth keeping, or meant for another session, goes in the repo, an artifact or a plan attachment.',
+  },
+  {
     id: 'workingPlan',
     label: 'Working plan',
     group: 'Session start',

@@ -70,6 +70,7 @@ import { escalationOf, resolveRoleContext, roleSourcesOf } from '../../session/h
 import { setupScheduledTaskHandlers } from './scheduled-task-handlers.js';
 import { setupRecycleBinHandlers } from './recycle-bin-handlers.js';
 import { SessionTempCleanup } from '../../session/session-temp-cleanup.js';
+import { findSessionTempDir } from '../../session/session-temp-dir.js';
 import { forgetOwnHelmProcess, writeMissingSessionFiles, type SessionTempStartup } from '../../session/session-temp-startup.js';
 import { RecycleBinPurgeMaintenance } from '../recycle-bin-purge-maintenance.js';
 import { setupRuntimeGroupHandlers } from './runtime-group-handlers.js';
@@ -879,6 +880,7 @@ export function registerIPCHandlers(
       return resolveContextLimits(cli, session.contextUsage?.window ?? cli?.contextWindow, factoryContextLimitsFor(factory, session));
     },
     getRoleContext: roleContextOf,
+    getSessionTempDir: findSessionTempDir,
     getHookInjectionOverrides: () => configLoader.getHookInjectionOverrides(),
     getDisabledHookInjections: (session) =>
       registry.getRequiredRuntime(session.userProfileId ?? '1').configLoader.getCliTypeEntry(session.cliType)?.disabledHookInjections ?? [],

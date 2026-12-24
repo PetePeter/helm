@@ -292,6 +292,26 @@ describe('never outside the root', () => {
     outsideIsIntact();
   });
 
+  it('makes and deletes nothing when the app-data path is relative', async () => {
+    const profile = makeProfile('1');
+    writeMissingSessionFiles(profile.configDir);
+    makeFolder('one');
+    const startup = prepareSessionTempStartup(() => ['1']);
+    expect(startup.orphans).toEqual(['one']);
+    for (const name of APP_DATA_VARS) process.env[name] = 'relative-app-data';
+
+    expect(ensureSessionTempDir('one')).toBeNull();
+    expect(prepareSessionTempStartup(() => ['1']).blocked).toContain('not an absolute path');
+    const cleanup = makeCleanup([profile], { startup });
+    await cleanup.sweep();
+    await cleanup.remove('one');
+    forgetOwnHelmProcess();
+
+    expect(existsSync('relative-app-data')).toBe(false);
+    for (const name of APP_DATA_VARS) process.env[name] = appData;
+    expect(exists('one')).toBe(true);
+  });
+
   it('leaves process files alone when the root is a link, also at exit', async () => {
     const dead = spawnSync(process.execPath, ['-e', '']).pid;
     const files = [`.helm-${dead}`, `.helm-${process.pid}`].map(name => join(outside, name));
@@ -318,6 +338,7 @@ describe('never outside the root', () => {
 
   it.each([
     ['a hard link', (file: string) => linkSync(join(outside, 'precious.txt'), file)],
+    ['an empty hard link', (file: string) => linkSync(join(outside, 'empty.txt'), file)],
     ['a file link', (file: string) => symlinkSync(join(outside, 'precious.txt'), file, 'file')],
     ['a dangling file link', (file: string) => symlinkSync(join(outside, 'created.txt'), file, 'file')],
     ['a junction', (file: string) => symlinkSync(outside, file, 'junction')],
@@ -326,6 +347,7 @@ describe('never outside the root', () => {
     writeMissingSessionFiles(profile.configDir);
     makeFolder('shell');
     const file = join(getSessionTempRoot(), `.helm-${process.pid}`);
+    writeFileSync(join(outside, 'empty.txt'), '');
     try {
       makeLink(file);
     } catch (error) {
@@ -338,7 +360,7 @@ describe('never outside the root', () => {
     expect(exists('shell')).toBe(true);
     forgetOwnHelmProcess();
     expect(readdirSync(getSessionTempRoot())).toContain(`.helm-${process.pid}`);
-    expect(readdirSync(outside)).toEqual(['precious.txt']);
+    expect(readdirSync(outside).sort()).toEqual(['empty.txt', 'precious.txt']);
     outsideIsIntact();
   });
 
@@ -553,6 +575,15 @@ describe('two Helm processes', () => {
     writeFileSync(processFile('what'), '');
     await makeCleanup([profile], { startup }).sweep();
     expect(exists('shell')).toBe(true);
+  });
+
+  it('keeps an empty hard link under the name of a process that is gone, and counts it as running', () => {
+    makeFolder('shell');
+    const dead = spawnSync(process.execPath, ['-e', '']).pid;
+    writeFileSync(join(outside, 'empty.txt'), '');
+    linkSync(join(outside, 'empty.txt'), processFile(dead));
+    expect(prepareSessionTempStartup(() => ['1']).blocked).toBe('another Helm is running');
+    expect(existsSync(processFile(dead))).toBe(true);
   });
 
   it('takes over the file a crashed Helm with the same process id left', () => {

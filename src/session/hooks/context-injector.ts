@@ -146,6 +146,8 @@ export interface ContextInjectorDeps {
    * session and anything outside a factory: they get nothing new.
    */
   getRoleContext?(session: SessionInfo): RoleContextInput | null;
+  /** The session's own temp folder, or null when it is not there (docs/session-temp-folder.md). */
+  getSessionTempDir?(sessionId: string): string | null;
   /** Injection ids the session's CLI type has switched off (cli-types.yaml disabledHookInjections). */
   getDisabledHookInjections?(session: SessionInfo): readonly string[];
 }
@@ -419,6 +421,9 @@ export class ContextInjector {
     // It is the session's whole job, so like a manifesto it is reserved space, never cut.
     const roleText = roleContext ? renderRoleStart(roleContext) : '';
     if (roleText) parts.push(roleText);
+    const tempDir = this.deps.getSessionTempDir?.(session.id);
+    const tempText = tempDir ? this.injection(session, 'sessionTemp', { path: tempDir }).trim() : '';
+    if (tempText) parts.push(tempText);
     const formattedManifesto = formatManifestoContext(this.deps.getManifestos?.(session.id) ?? []);
     const manifestoContext = formattedManifesto ? this.injection(session, 'manifestoContext', { content: formattedManifesto }) : '';
     const plan = this.deps.getClaimedPlan(session.id);
@@ -480,9 +485,9 @@ export class ContextInjector {
       : '';
     if (persistentPart) parts.unshift(persistentPart);
     const kept = parts.filter(Boolean);
-    // Persistent context (manifesto and pending handover) and the role block get their own
-    // budget, leaving the ordinary allowance intact for other context sources.
-    const protectedLength = persistentPart.length + (persistentPart ? 1 : 0) + roleText.length;
+    // Persistent context (manifesto and pending handover), the role block and the temp folder
+    // note get their own budget, leaving the ordinary allowance intact for other context sources.
+    const protectedLength = persistentPart.length + (persistentPart ? 1 : 0) + (roleText ? roleText.length + 1 : 0) + (tempText ? tempText.length + 1 : 0);
     // Select exactly the same prefix before spending the separate handover budget.
     const selected = cappedParts(kept, protectedLength + TOTAL_CAP_CHARS);
     let planHandoverInserted = false;

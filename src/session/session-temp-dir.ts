@@ -3,7 +3,7 @@
  * See docs/session-temp-folder.md.
  */
 import { lstatSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { getUserDataDir } from '../utils/app-paths.js';
 import { logger } from '../utils/logger.js';
 
@@ -17,12 +17,17 @@ const WINDOWS_DEVICE = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
 /** Folders this run gave to a session that has not closed since. One is made before its process or session row exists. */
 const inUse = new Set<string>();
 
-/** Holds session temp folders, plus Helm's own dot files for cleaning them up. Follows the sandbox, like every app-data path. */
+/**
+ * Holds session temp folders, plus Helm's own dot files for cleaning them up. Follows the sandbox, like every app-data path.
+ * Throws when the app-data path is not absolute: the root would then follow the working directory, into a repo for instance.
+ */
 export function getSessionTempRoot(): string {
-  return join(getUserDataDir(), ROOT_NAME);
+  const root = join(getUserDataDir(), ROOT_NAME);
+  if (resolve(root) !== root) throw new Error('the app-data folder is not an absolute path');
+  return root;
 }
 
-/** The session's folder, whether or not it exists; null for an id that is no safe folder name. */
+/** The session's folder, whether or not it exists; null for an id that is no safe folder name. Throws like the root. */
 export function sessionTempPath(sessionId: string): string | null {
   if (!SAFE_SESSION_ID.test(sessionId) || WINDOWS_DEVICE.test(sessionId)) return null;
   return join(getSessionTempRoot(), sessionId);
@@ -40,6 +45,16 @@ export function ensureSessionTempDir(sessionId: string): string | null {
     return dir;
   } catch (error) {
     logger.warn(`[SessionTemp] No temp folder for session ${sessionId}: ${error}`);
+    return null;
+  }
+}
+
+/** The session's folder when it is really there now, else null. Creates nothing and never throws. */
+export function findSessionTempDir(sessionId: string): string | null {
+  try {
+    const dir = sessionTempPath(sessionId);
+    return dir && isRealFolder(getSessionTempRoot()) && isRealFolder(dir) ? dir : null;
+  } catch {
     return null;
   }
 }
@@ -64,7 +79,11 @@ export function isSessionTempDirInUse(sessionId: string): boolean {
 /** A link would send the session's files, and a later clean-up, somewhere else. */
 function makeRealFolder(path: string): void {
   mkdirSync(path, { recursive: true });
-  if (!lstatSync(path).isDirectory()) throw new Error(`${path} is a link`);
+  if (!isRealFolder(path)) throw new Error(`${path} is a link`);
+}
+
+function isRealFolder(path: string): boolean {
+  return lstatSync(path).isDirectory();
 }
 
 /** The variables that send a session's tools to `dir`. */

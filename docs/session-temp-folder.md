@@ -5,7 +5,7 @@ Every session has its own temp folder, so its scratch files land in one place in
     <appData>/Helm/stmp/<session id>
 
 At start Helm creates the folder and points four variables at it: `TEMP`, `TMP`, `TMPDIR` and `HELM_TMP`. Most tools
-use the first three without being told. `HELM_TMP` is the name to use when a session is told where to write.
+use the first three without being told. `HELM_TMP` is Helm's own name for the folder.
 
 | Session | What gets the variables |
 |---|---|
@@ -13,14 +13,27 @@ use the first three without being told. `HELM_TMP` is the name to use when a ses
 | API tool | The commands its Shell tool runs |
 | ComfyUI, or a remote session opened here | Nothing here: ComfyUI has no process per session, and a remote session's folder is on the peer that runs it |
 
+## What a session is told
+
+An LLM can still pick a fixed path, so the session-start context holds one short note: put scratch files in this folder,
+when Helm deletes it, and where to put what is worth keeping. It comes again after a clear or compaction. Factory workers
+and reviewers get it the same way. The text is the **Session temp folder** injection in Settings, see [cli-hooks.md](cli-hooks.md).
+
+- The note gives the real path, because `HELM_TMP` can be missing from what a CLI's tools see.
+- It is left out when the folder is not there at that moment. Without the note, a session uses the normal temp folder.
+- A CLI without hooks gets only the variables, and so does an API tool, which has no session start.
+- Copilot documents no event after a clear or compaction, so it is told only at start and resume.
+
 ## Rules
 
 - **The folder follows the session id**, so a resumed or restored session finds its files again.
 - **Helm's folder wins over the CLI type.** A `TEMP`, `TMP` or `TMPDIR` in a CLI type's environment settings, in any
   letter case on Windows, is replaced. One log line gives the names, never the values.
-- **A session always starts.** If the folder cannot be created, Helm logs it and the session gets its normal environment.
+- **A session always starts.** If the folder cannot be created, Helm logs it and the session gets its normal environment,
+  without a `HELM_TMP` of its own (see [Limits](#limits)).
 - **The id must be a plain name:** letters, digits, `_` and `-`, at most 100, and no Windows device name. A link in
   place of the folder, or of the root, is refused.
+- **The root must be an absolute path.** With a relative app-data path no session gets a folder, and nothing is deleted.
 - **A sandbox keeps its own root**, because the app-data folder is the sandbox's own (see [sandbox-mode.md](sandbox-mode.md)). Its
   launcher already starts the app with the sandbox's temp folder, not that of the session it was launched from.
 - **Helm's own temp files** (large texts, artifact copies) are not kept here.
@@ -65,8 +78,8 @@ Helm's own files in the root start with a dot, which a session id cannot:
 
 - `.keep.json` is the keep list. The sweep never removes a folder it names; Forget, Empty, expiry and close still do.
   Once the damaged file is repaired, or no longer matters, delete the list to let the sweep clean up.
-- `.helm-<process id>` is an empty file that says a Helm is running. Files of processes that are gone are dropped. A link, or
-  a file with content, under such a name is left alone and counts as a running Helm. If another program now
+- `.helm-<process id>` is an empty file that says a Helm is running. Files of processes that are gone are dropped. A link, a
+  hard link or a file with content under such a name is left alone and counts as a running Helm. If another program now
   has that id, Helm deletes nothing until that program ends.
 
 ## Limits
@@ -74,6 +87,8 @@ Helm's own files in the root start with a dot, which a session id cannot:
 - **A lost `sessions.yaml` without a `sessions.yaml.bak` must be put back before the next start.** Plan claims of its sessions survive the start that finds it
   missing. The next start reads the new, empty list and drops them.
 - A session can still write to a fixed path outside this folder.
+- **An inherited `HELM_TMP`.** If Helm itself was started from a Helm session and a folder cannot be created, the new
+  session inherits the `HELM_TMP` of that other session. It gets no note.
 - **An older Helm writes no process file.** If one runs on the same data next to this version, its open shells look like
   leftovers, and the sweep can delete their folders.
 - **Path length.** On Windows the folder takes about 80 characters, against about 35 for the normal temp folder. Programs

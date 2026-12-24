@@ -9,9 +9,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { registerApiSessionHost } from '../src/session/api/api-session-host.js';
 import { spawnConfiguredSession, type ConfiguredSessionSpawnParams } from '../src/session/configured-session-spawn.js';
 import { SessionManager } from '../src/session/manager.js';
+import { ContextInjector } from '../src/session/hooks/context-injector.js';
+import type { RoleContextInput } from '../src/session/hooks/role-context.js';
 import { ProjectStore } from '../src/session/project-store.js';
 import { PtyManager, type PtyFactory, type PtyProcess } from '../src/session/pty-manager.js';
-import { ensureSessionTempDir, getSessionTempRoot, sessionTempPath } from '../src/session/session-temp-dir.js';
+import { ensureSessionTempDir, findSessionTempDir, getSessionTempRoot, sessionTempPath } from '../src/session/session-temp-dir.js';
 import { mergeEnv } from '../src/utils/env-merge.js';
 import { activateSandbox, deactivateSandbox } from '../src/utils/sandbox-state.js';
 import { resolveSandboxContext } from '../src/utils/sandbox.js';
@@ -111,9 +113,14 @@ describe('spawned sessions', () => {
     expect(readFileSync(join(dir, 'notes.txt'), 'utf8')).toBe('keep me');
   });
 
-  it('starts with the normal environment when the folder cannot be created', () => {
-    mkdirSync(dirname(getSessionTempRoot()), { recursive: true });
-    writeFileSync(getSessionTempRoot(), 'in the way');
+  it.each([
+    ['a file is in the way', () => {
+      mkdirSync(dirname(getSessionTempRoot()), { recursive: true });
+      writeFileSync(getSessionTempRoot(), 'in the way');
+    }],
+    ['the app-data path is relative', () => { for (const name of APP_DATA_VARS) process.env[name] = 'relative-app-data'; }],
+  ])('starts with the normal environment when %s', (_what, breakRoot) => {
+    breakRoot();
     const normal = mergeEnv([process.env]);
     spawn('cli');
     spawn('shell', { cliType: 'shell', command: '' });
@@ -126,6 +133,54 @@ describe('spawned sessions', () => {
     spawn('one', {}, { ...CLI, env: [{ name: own, value: 'C:\\elsewhere' }, { name: 'KEEP', value: 'yes' }] });
     expect(tempDirOf(ptys[0])).toBe(sessionTempPath('one'));
     expect(ptys[0].env.KEEP).toBe('yes');
+  });
+});
+
+describe('the note at session start', () => {
+  /** What the CLI is told, with instructions that fill the whole ordinary allowance. */
+  async function told(source: string, roleId?: string): Promise<string> {
+    const injector = new ContextInjector({
+      getSession: id => sessionManager.getSession(id),
+      getClaimedPlan: () => null,
+      getStartablePlans: () => [],
+      getHandover: () => undefined,
+      suggest: async () => null,
+      getProjectIdForDirectory: () => null,
+      getHookInjectionOverrides: () => ({ sessionInstructions: 'x'.repeat(2500), sessionInstructionsFactory: 'y'.repeat(2500) }),
+      getRoleContext: session => (roleId
+        ? { role: { id: roleId, name: roleId, brief: 'Do the plan.', skills: [] }, factory: { name: 'F', targetBranch: 'main' }, session } as unknown as RoleContextInput
+        : null),
+      getSessionTempDir: findSessionTempDir,
+    });
+    const reply = await injector.respond({ cli: 'claude', event: 'SessionStart', source, helmSessionId: 'one', receivedAt: 1, raw: {} });
+    return (reply!.body.hookSpecificOutput as { additionalContext: string }).additionalContext;
+  }
+
+  it("names the session's own folder at start and again after a clear or compaction, only while it is there", async () => {
+    spawn('one');
+    spawn('two');
+    const dir = tempDirOf(ptys[0]);
+    for (const source of ['startup', 'resume', 'clear', 'compact']) expect(await told(source)).toContain(`[HELM_TMP] Put scratch files in this session's own temp folder: "${dir}"`);
+
+    rmSync(dir, { recursive: true });
+    expect(await told('compact')).not.toContain('HELM_TMP');
+    symlinkSync(sessionTempPath('two')!, dir, 'junction');
+    expect(await told('compact')).not.toContain('HELM_TMP');
+  });
+
+  it.each(['worker', 'reviewer'])('reaches a factory %s beside its role', async (roleId) => {
+    spawn('one');
+    const context = await told('startup', roleId);
+    expect(context).toContain('y'.repeat(2500));
+    expect(context).toContain(`[HELM_ROLE] You are the ${roleId}`);
+    expect(context).toContain(tempDirOf(ptys[0]));
+  });
+
+  it('is left out when the folder could not be created', async () => {
+    mkdirSync(dirname(getSessionTempRoot()), { recursive: true });
+    writeFileSync(getSessionTempRoot(), 'in the way');
+    spawn('one');
+    expect(await told('startup')).not.toContain('HELM_TMP');
   });
 });
 
