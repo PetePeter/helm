@@ -25,8 +25,7 @@ class SessionClient internal constructor(
 ) {
 
     internal fun onLinkLost() {
-        sessionRefreshInFlight = false
-        sessionRefreshQueued = false
+        forgetSessionAsks()
         // Whatever Helm owed this phone by way of a change notice went with the
         // link, so the list is stale until the next link is asked.
         sessionsStale = true
@@ -68,6 +67,8 @@ class SessionClient internal constructor(
      */
     internal fun onLinkUp(): Boolean {
         chatCursorReported = false
+        // The loss hook may not have run (see above); the old channel's answer is not coming.
+        forgetSessionAsks()
         val reported = reportChatCursorIfNeeded()
         // A new channel may be a restarted Helm that owes this phone no notice.
         sessionsStale = true
@@ -76,9 +77,35 @@ class SessionClient internal constructor(
         return reported
     }
 
-    private var sessionRefreshInFlight = false
+    /** The number of the newest `session_list` request. Higher is newer. */
+    private var lastSessionAsk = 0L
+
+    /** The request a new refresh waits for; null when there is none, or its limit has passed. */
+    private var sessionAskUnderWay: Long? = null
+
+    /** Answers to requests before this one are outdated: a newer one landed, or the link is another. */
+    private var sessionAsksValidFrom = 0L
 
     private var sessionRefreshQueued = false
+
+    /** Nothing asked so far counts any more: it was asked on a link that is gone. */
+    private fun forgetSessionAsks() {
+        sessionAskUnderWay = null
+        sessionRefreshQueued = false
+        sessionAsksValidFrom = lastSessionAsk + 1
+    }
+
+    /**
+     * The answer to [ask] is overdue on a link that keeps talking, so it is probably lost. Stop
+     * waiting for it and ask again now, if a refresh was queued behind it or someone is looking.
+     */
+    private fun sessionAskOverdue(ask: Long) {
+        if (sessionAskUnderWay != ask) return
+        HelmLog.w(HelmLog.CLIENT, "session_list went unanswered on a busy link; asking again")
+        sessionAskUnderWay = null
+        sessionsStale = true
+        if (sessionRefreshQueued) refreshQueuedSessions() else refreshStaleSessions()
+    }
 
     /** Whether a screen showing sessions is visible right now. See [watchSessions]. */
     private var sessionsWatched = false
@@ -161,7 +188,7 @@ class SessionClient internal constructor(
         reportChatCursorIfNeeded()
         factories.expirePauses(core.now())
         // With one under way a refresh only queues, and that one's answer may be lost.
-        val queues = sessionRefreshInFlight
+        val queues = sessionAskUnderWay != null
         val sent = sessionsStale && refreshSessions() && !queues
         // A pause moves no session row, so a summary that is still owed is asked for by itself
         // unless a session answer is now on its way to bring it along.
@@ -171,21 +198,29 @@ class SessionClient internal constructor(
     /**
      * Ask for the session list — everything on a first fetch, only what moved
      * after that. At most one request crosses the link at a time; callers that
-     * arrive while it waits ask for one reconciliation afterward.
+     * arrive while it waits ask for one reconciliation afterward. It is waited for
+     * no longer than [HelmClient.ANSWER_LIMIT_MS]; after that a late answer still
+     * counts, but only until a newer one has landed.
      */
     fun refreshSessions(): Boolean {
         reportChatCursorIfNeeded()
-        if (sessionRefreshInFlight) {
+        if (sessionAskUnderWay != null) {
             sessionRefreshQueued = true
             return true
         }
-        sessionRefreshInFlight = true
+        val ask = ++lastSessionAsk
+        sessionAskUnderWay = ask
         // Fresh from the moment the request is ISSUED, not answered: a notice
         // that lands while it is in flight must be able to mark it stale again.
         sessionsStale = false
         val desktopId = core.linkedDesktop()
-        return core.call(HelmClient.METHOD_SESSION_LIST, sessionListParams()) { outcome ->
-            sessionRefreshInFlight = false
+        return core.call(
+            HelmClient.METHOD_SESSION_LIST, sessionListParams(), onOverdue = { sessionAskOverdue(ask) },
+        ) { outcome ->
+            val awaited = sessionAskUnderWay == ask
+            if (awaited) sessionAskUnderWay = null
+            // One that was given up on: only a list that is still news counts.
+            else if (outcome !is HelmClient.Outcome.Ok || ask < sessionAsksValidFrom) return@call
             try {
                 // A failed refresh leaves the previous list standing: stale data
                 // is more useful than an empty lie.
@@ -209,8 +244,9 @@ class SessionClient internal constructor(
                         "full=${changes.full}; the list held ${state.sessions.value.size} before the merge",
                 )
                 state.applyChanges(changes)
-                // Not when Helm said meanwhile that it moved again.
-                if (!sessionsStale) state.upToDate()
+                sessionAsksValidFrom = ask
+                // Not when Helm said meanwhile that it moved again, nor while a newer answer is due.
+                if (awaited && !sessionsStale) state.upToDate()
                 // Factory progress and asks ride the session poll: a refresh
                 // only when the list moved (an ask surfaces its manager's row).
                 if (factories.summaryDue(core.now()) || changes.full || changes.sessions.isNotEmpty() || changes.removed.isNotEmpty()) refreshFactories()
@@ -218,7 +254,7 @@ class SessionClient internal constructor(
                 HelmLog.i(HelmLog.CLIENT, "the list holds ${state.sessions.value.size} after the merge")
             } finally {
                 // A queued refresh is reconciliation, not a retry of only success.
-                refreshQueuedSessions()
+                if (awaited) refreshQueuedSessions()
             }
         }
     }

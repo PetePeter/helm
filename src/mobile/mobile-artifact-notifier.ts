@@ -29,6 +29,8 @@
 
 import { logger } from '../utils/logger.js';
 import type { ArtifactManager } from '../session/artifact-manager.js';
+import type { ProfileRuntime } from '../session/profile-runtime.js';
+import { ProfileBindings } from './profile-bindings.js';
 
 /** The slice of MobileChatBridge this drives. Narrow by design: no gate, no BLE. */
 export interface MobileArtifactSink {
@@ -77,5 +79,24 @@ export class MobileArtifactNotifier {
     } catch (error) {
       logger.warn(`[MobileArtifact] Could not push an artifact notice: ${error}`);
     }
+  }
+}
+
+type ArtifactRuntime = Pick<ProfileRuntime, 'userProfileId' | 'artifactManager'>;
+
+/** One MobileArtifactNotifier per profile, fed by that profile's ArtifactManager. */
+export class MobileArtifactNotifiers extends ProfileBindings<ArtifactRuntime> {
+  constructor(private readonly sink: MobileArtifactSink) { super(); }
+
+  protected bind({ artifactManager }: ArtifactRuntime): () => void {
+    const notifier = new MobileArtifactNotifier(this.sink, artifactManager);
+    const changed = (sessionId: string, artifactIds: string[]) => notifier.changed(sessionId, artifactIds);
+    const revealed = (sessionId: string, artifactId: string) => notifier.revealed(sessionId, artifactId);
+    artifactManager.on('artifact:changed', changed);
+    artifactManager.on('artifact:reveal', revealed);
+    return () => {
+      artifactManager.off('artifact:changed', changed);
+      artifactManager.off('artifact:reveal', revealed);
+    };
   }
 }

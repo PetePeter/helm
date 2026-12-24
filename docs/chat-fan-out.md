@@ -185,6 +185,10 @@ sequenceDiagram
   that phone until it fetches again, so a phone in a pocket costs one small
   record however busy the desktop gets. Two notices to one phone are at least a
   second apart, so a flickering dot cannot become a stream.
+- **Every profile has its own feed**, and the bridge follows it from the moment
+  the profile is added until it is removed (`followSessionFeed`), no restart
+  needed. The alert, artifact, User Tasks and factory notifiers do the same
+  through `ProfileBindings` (`src/mobile/profile-bindings.ts`).
 - **A notice carries no data**, only `kind` and `seq`. What the phone learns
   still comes through a gated call, so a device whose allow-list excludes
   `session_list` is never armed and never told.

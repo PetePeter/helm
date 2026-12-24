@@ -95,6 +95,7 @@ src/
 │   ├── mobile-chat-bridge.ts   # The phone as a ChatBridge, the inbound path via MobileGate, and outbound journal/push
 │   ├── mobile-chat-journal.ts  # Persisted session-lifetime message sequence for phone catch-up and desktop Chat history
 │   ├── mobile-alert-notifier.ts    # Session state / notify_user / flash_attention → a kind-bearing chat record over the open link. No dedup, deliberately
+│   ├── profile-bindings.ts     # Base of the per-profile phone notifiers: add on profile added, remove on profile removed, dispose at quit
 │   └── apk-release.ts          # Resolves the GitHub release asset URL for the RUNNING version, never `latest`. Availability is three-valued
 ├── voice/                       # Local STT/TTS used by desktop voice. See docs/voice-operator.md
 │   ├── openwhispr-transcriber.ts # OpenWhispr-backed audio → text (whisper-server + ffmpeg WAV conversion)

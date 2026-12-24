@@ -36,6 +36,9 @@ import { alertKindForTransition, alertText } from '../session/session-alert.js';
 import type { SessionAlertKind } from '../session/session-alert.js';
 import type { ProfileRuntime } from '../session/profile-runtime.js';
 import type { ActivityLevel } from '../types/session.js';
+import { ProfileBindings } from './profile-bindings.js';
+
+type AlertRuntime = Pick<ProfileRuntime, 'userProfileId' | 'sessionManager'>;
 
 /** The slice of MobileChatBridge this drives. Narrow by design: no gate, no BLE. */
 export interface MobileAlertSink {
@@ -53,29 +56,24 @@ export const FLASH_ALERT_TEXT = 'Needs your attention';
 
 const RECENT_CHAT_STATUS_SUPPRESSION_MS = 5_000;
 
-export class MobileAlertNotifier {
+export class MobileAlertNotifier extends ProfileBindings<AlertRuntime> {
   private readonly lastState = new Map<string, ActivityLevel>();
   private readonly recentChatMessagesAt = new Map<string, number>();
 
   constructor(
     private readonly sink: MobileAlertSink,
     private readonly now: () => number = Date.now,
-  ) {}
+  ) { super(); }
 
-  /** Observe state transitions and removals across every active profile. */
-  observeProfiles(runtimes: Iterable<Pick<ProfileRuntime, 'sessionManager'>>): () => void {
-    const managers = [...runtimes].map(runtime => runtime.sessionManager);
+  /** Observe the state transitions and removals of one profile's sessions. */
+  protected bind({ sessionManager }: AlertRuntime): () => void {
     const observe = (session: ObservedSession) => this.observe(session);
     const forget = (event: { sessionId: string }) => this.forget(event.sessionId);
-    for (const manager of managers) {
-      manager.on('session:updated', observe);
-      manager.on('session:removed', forget);
-    }
+    sessionManager.on('session:updated', observe);
+    sessionManager.on('session:removed', forget);
     return () => {
-      for (const manager of managers) {
-        manager.off('session:updated', observe);
-        manager.off('session:removed', forget);
-      }
+      sessionManager.off('session:updated', observe);
+      sessionManager.off('session:removed', forget);
     };
   }
 

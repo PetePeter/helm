@@ -156,7 +156,10 @@ removes.
   was the app's largest standing cost on a Bluetooth link. A notice that arrives
   while no such screen is visible only marks the list stale; nothing is fetched
   until one is. Never mid-transfer either: a `session_list` between the slices
-  of an attachment pull made every slice two round trips. See **Session change
+  of an attachment pull made every slice two round trips. An answer that is
+  still missing after 60 seconds on a link that keeps talking counts as lost and
+  is asked again; if it was only slow it is still used, unless a newer one landed
+  first. An answer from an earlier link never counts. See **Session change
   feed** in [chat-fan-out.md](chat-fan-out.md). The app therefore needs a Helm
   that speaks protocol 5 and refuses an older one by name.
 - **Terminal** (tab) — the session's terminal, live: the same rendered-screen

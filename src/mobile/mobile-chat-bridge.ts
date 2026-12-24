@@ -183,6 +183,8 @@ export class MobileChatBridge implements ChatBridge {
   /** Notices waiting out the gap, so a burst of moves schedules one send. */
   private readonly sessionNoticeTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly sessionNoticeSentAt = new Map<string, number>();
+  /** The session feeds listened to. Profiles come and go while the bridge runs. */
+  private readonly followedFeeds = new Set<MobileSessionFeed>();
   private readonly onSessionsMoved = () => {
     for (const machineId of this.sessionNoticeOwed.keys()) this.scheduleSessionNotice(machineId);
   };
@@ -204,7 +206,23 @@ export class MobileChatBridge implements ChatBridge {
     this.deps.walkthrough?.manager.on('walkthrough:changed', this.onWalkthrough);
     this.deps.links.on('message', this.onMessage);
     this.deps.links.on('offline', this.onOffline);
-    for (const feed of this.sessionFeeds()) feed.on('moved', this.onSessionsMoved);
+    for (const feed of this.sessionFeeds()) this.followSessionFeed(feed);
+  }
+
+  /** Listen to a profile's session feed. Before start() this does nothing: start() takes every feed there is. */
+  followSessionFeed(feed: MobileSessionFeed): void {
+    if (!this.listening || this.followedFeeds.has(feed)) return;
+    feed.on('moved', this.onSessionsMoved);
+    this.followedFeeds.add(feed);
+  }
+
+  /** The profile is going: let go of its feed, and of the notices its phones were still owed. */
+  unfollowSessionFeed(profileId: string, feed: MobileSessionFeed): void {
+    feed.off('moved', this.onSessionsMoved);
+    this.followedFeeds.delete(feed);
+    for (const [machineId, owed] of this.sessionNoticeOwed) {
+      if (owed.profileId === profileId) this.sessionNoticeOwed.delete(machineId);
+    }
   }
 
   /** Stop accepting inbound records. Idempotent. */
@@ -217,7 +235,8 @@ export class MobileChatBridge implements ChatBridge {
     this.contentPreview.clear();
     this.deps.links.off?.('message', this.onMessage);
     this.deps.links.off?.('offline', this.onOffline);
-    for (const feed of this.sessionFeeds()) feed.off('moved', this.onSessionsMoved);
+    for (const feed of this.followedFeeds) feed.off('moved', this.onSessionsMoved);
+    this.followedFeeds.clear();
     for (const timer of this.sessionNoticeTimers.values()) clearTimeout(timer);
     this.sessionNoticeTimers.clear();
     this.sessionNoticeOwed.clear();

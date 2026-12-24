@@ -151,9 +151,11 @@ export function bindProfileMcpServicesToMobile(
       },
     });
     service.setRingRetry(retry);
+    bridge.followSessionFeed(service.sessionChangeFeed);
     const previousDispose = set.dispose;
     set.dispose = () => {
       retry.dispose();
+      bridge.unfollowSessionFeed(set.userProfileId, service.sessionChangeFeed);
       previousDispose?.();
     };
   }

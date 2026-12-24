@@ -144,6 +144,9 @@ class HelmClient(
         val onOutcome: (Outcome) -> Unit,
         /** Set and replaced only while the call is still pending. */
         var deadline: Cancellable? = null,
+        /** Told once when [ANSWER_LIMIT_MS] passes [askedAt] unanswered. The call itself stays pending. */
+        var onOverdue: (() -> Unit)? = null,
+        val askedAt: Long = 0L,
     )
 
     /** How a call ended. A denial and a dead link are both [Failed] — by design. */
@@ -371,6 +374,7 @@ class HelmClient(
         id: String? = null,
         requestDeadlineMs: Long? = REQUEST_DEADLINE_MS,
         interruption: MobileCallInterruption? = null,
+        onOverdue: (() -> Unit)? = null,
         onOutcome: (Outcome) -> Unit,
     ): Boolean {
         val callId = id ?: nextCallId()
@@ -384,7 +388,7 @@ class HelmClient(
         // Registered BEFORE the link gets the bytes: the answer, or the end of the
         // link, can come before send returns and must find the call waiting.
         // Whoever takes the entry out reports the outcome, so it is reported once.
-        val waiting = PendingCall(onOutcome)
+        val waiting = PendingCall(onOutcome, onOverdue = onOverdue, askedAt = now())
         reserve(callId, waiting)
         if (!send(frame)) {
             HelmLog.w(HelmLog.CLIENT, "call $callId $method was not sent; there is no usable link")
@@ -414,14 +418,26 @@ class HelmClient(
      * plan board from ever loading. The chunks are encrypted, so which call
      * they belong to is unknowable here — any inbound bytes count: a link
      * that is talking is a link whose answers are queued, not lost.
+     *
+     * One lost answer on a busy link therefore never ends its call. A caller that
+     * cannot wait for ever passes `onOverdue`: it may ask again, while an answer
+     * that is only slow can still arrive.
      */
     private fun armDeadline(callId: String, call: PendingCall, timeoutMs: Long, delayMs: Long): Unit = synchronized(pending) {
         if (pending[callId] !== call) return@synchronized
         call.deadline = scheduler.schedule(delayMs) {
             if (synchronized(pending) { pending[callId] } !== call) return@schedule
             val quietFor = now() - lastInboundAt
-            if (quietFor < timeoutMs) armDeadline(callId, call, timeoutMs, timeoutMs - quietFor)
-            else settle(callId, Outcome.Failed(REQUEST_TIMED_OUT))
+            if (quietFor >= timeoutMs) {
+                settle(callId, Outcome.Failed(REQUEST_TIMED_OUT))
+                return@schedule
+            }
+            val onOverdue = call.onOverdue
+            val limitLeft = ANSWER_LIMIT_MS - (now() - call.askedAt)
+            if (onOverdue != null && limitLeft <= 0) call.onOverdue = null
+            val untilQuiet = timeoutMs - quietFor
+            armDeadline(callId, call, timeoutMs, if (call.onOverdue != null) minOf(untilQuiet, limitLeft) else untilQuiet)
+            if (onOverdue != null && limitLeft <= 0) onOverdue()
         }
     }
 
@@ -660,5 +676,8 @@ class HelmClient(
         internal val ANSWER_LOST = setOf(LINK_LOST, REQUEST_TIMED_OUT, ABANDONED)
 
         internal const val REQUEST_DEADLINE_MS = 10_000L
+
+        /** How long a call may go unanswered on a link that keeps talking before `onOverdue` is told. */
+        internal const val ANSWER_LIMIT_MS = 60_000L
     }
 }

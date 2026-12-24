@@ -430,7 +430,7 @@ describe('caller-profile MCP routing', () => {
       journal: new MobileChatJournal(),
     });
     const notifier = new MobileAlertNotifier(bridge);
-    const dispose = notifier.observeProfiles(composition.registry.all());
+    for (const runtime of composition.registry.all()) notifier.add(runtime);
     try {
       one.sessionManager.updateSession(sessionOne.id, { activityLevel: 'active' });
       two.sessionManager.updateSession(sessionTwo.id, { activityLevel: 'active' });
@@ -443,7 +443,7 @@ describe('caller-profile MCP routing', () => {
         kind: 'completion',
       });
     } finally {
-      dispose();
+      notifier.dispose();
     }
   });
 });

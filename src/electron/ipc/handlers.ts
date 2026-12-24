@@ -122,7 +122,8 @@ import { MobileAddressAdvertiser } from '../../mobile/mobile-address-advertiser.
 import { PrimaryLanAddressResolver } from '../../mobile/primary-lan-address.js';
 import { MobileAlertNotifier } from '../../mobile/mobile-alert-notifier.js';
 import { MobileFactoryNotifier } from '../../mobile/mobile-factory-notifier.js';
-import { MobileArtifactNotifier } from '../../mobile/mobile-artifact-notifier.js';
+import { MobileUserTaskNotifier } from '../../mobile/mobile-user-task-notifier.js';
+import { MobileArtifactNotifiers } from '../../mobile/mobile-artifact-notifier.js';
 import { setupProfileRuntimeDomain } from './profile-handlers.js';
 import { restartSessionWithResume } from '../../session/session-restart.js';
 import type { ProfileRuntime } from '../../session/profile-runtime.js';
@@ -1156,8 +1157,18 @@ export function registerIPCHandlers(
   const remoteServiceForRuntime = (runtime: typeof activeRuntime) => userProfileStore.isAdmin(runtime.userProfileId)
     ? remoteService
     : createRemoteServiceForRuntime(runtime);
-  // The bridge is built below; a factory can only flip once the app runs.
+  // The bridge is built below, so these reach it only when something happens.
   const mobileFactoryNotifier = new MobileFactoryNotifier(id => mobileChatBridge.sendFactoriesChanged(id));
+  const mobileAlertNotifier = new MobileAlertNotifier({
+    sendAlert: (sessionId, kind, text) => mobileChatBridge.sendAlert(sessionId, kind, text),
+  });
+  const mobileArtifactNotifiers = new MobileArtifactNotifiers({
+    sendArtifact: (sessionId, artifactId, title) => mobileChatBridge.sendArtifact(sessionId, artifactId, title),
+  });
+  const mobileUserTaskNotifier = new MobileUserTaskNotifier({
+    sendUserTasksChanged: profileId => mobileChatBridge.sendUserTasksChanged(profileId),
+  });
+  const mobileNotifiers = [mobileFactoryNotifier, mobileAlertNotifier, mobileArtifactNotifiers, mobileUserTaskNotifier];
   const planChatNotifier = new PlanChatNotifier({
     desktop: (profileId, planId) => {
       if (profileId === activeRuntime.userProfileId) broadcastToRenderers('planChat:changed', { planId });
@@ -1166,7 +1177,7 @@ export function registerIPCHandlers(
     chat: message => chatBroker.send(message),
   });
   for (const runtime of registry.all()) {
-    mobileFactoryNotifier.add(runtime);
+    for (const notifier of mobileNotifiers) notifier.add(runtime);
     planChatNotifier.add(runtime);
   }
   const profileDomain = setupProfileRuntimeDomain({
@@ -1180,13 +1191,13 @@ export function registerIPCHandlers(
       const runtime = profileComposition.getRequiredRuntime(id);
       writeMissingSessionFiles(runtime.configDir);
       recycleBinPurgeMaintenance.add(runtime);
-      mobileFactoryNotifier.add(runtime);
+      for (const notifier of mobileNotifiers) notifier.add(runtime);
       planChatNotifier.add(runtime);
       wireSessionRestart(runtime);
     },
     onProfileRemoved: id => {
       recycleBinPurgeMaintenance.remove(id);
-      mobileFactoryNotifier.remove(id);
+      for (const notifier of mobileNotifiers) notifier.remove(id);
       planChatNotifier.remove(id);
     },
     router: profileMcpRouter,
@@ -1294,7 +1305,6 @@ export function registerIPCHandlers(
     journal: mobileChatJournal,
   });
   profileDomain.bindMobileChatBridge(mobileChatBridge);
-  const mobileAlertNotifier = new MobileAlertNotifier(mobileChatBridge);
   mobileChatBridge.setChatMessageObserver(sessionId => mobileAlertNotifier.recordChatMessage(sessionId));
 
   registerComfyUiSessionHost(new ComfyUiSessionHost({
@@ -1387,29 +1397,6 @@ export function registerIPCHandlers(
 
   // State changes and notify_user alerts reach phones over the open link.
   notificationManager.setMobileNotifier(mobileAlertNotifier);
-  const disposeAlertObservers = mobileAlertNotifier.observeProfiles(registry.all());
-
-  // A board change nudges that profile's phones to refetch, so an open screen stays live.
-  const disposeUserTaskNotifiers = registry.all().map(runtime => {
-    const changed = () => {
-      try { mobileChatBridge.sendUserTasksChanged(runtime.userProfileId); }
-      catch (error) { logger.warn(`[MobileUserTasks] Could not notify phones: ${error}`); }
-    };
-    runtime.userTaskManager.on('userTasks:changed', changed);
-    return () => runtime.userTaskManager.off('userTasks:changed', changed);
-  });
-
-  const disposeArtifactNotifiers = registry.all().map(runtime => {
-    const notifier = new MobileArtifactNotifier(mobileChatBridge, runtime.artifactManager);
-    const changed = (sessionId: string, artifactIds: string[]) => notifier.changed(sessionId, artifactIds);
-    const revealed = (sessionId: string, artifactId: string) => notifier.revealed(sessionId, artifactId);
-    runtime.artifactManager.on('artifact:changed', changed);
-    runtime.artifactManager.on('artifact:reveal', revealed);
-    return () => {
-      runtime.artifactManager.off('artifact:changed', changed);
-      runtime.artifactManager.off('artifact:reveal', revealed);
-    };
-  });
 
   // Apply the persisted config now (starts the stack iff enabled).
   if (isServiceAllowed('fleet')) {
@@ -1461,9 +1448,7 @@ export function registerIPCHandlers(
         mobileChatBridge.stop();
         chatBroker.unregister(mobileChatBridge.provider);
         profileMcpServiceFactory.dispose();
-        disposeArtifactNotifiers.forEach(dispose => dispose());
-        disposeUserTaskNotifiers.forEach(dispose => dispose());
-        mobileFactoryNotifier.dispose();
+        for (const notifier of mobileNotifiers) notifier.dispose();
         planChatNotifier.dispose();
         profileComposition.dispose();
         stateDetector.dispose();
@@ -1477,7 +1462,6 @@ export function registerIPCHandlers(
         disposePeerManagement();
         disposeMobile();
         mobileAddressAdvertiser.dispose();
-        disposeAlertObservers();
         await mobileLinkManager.stop();
         await fleetController?.stop();
         logger.info('[IPC] Cleanup complete');
