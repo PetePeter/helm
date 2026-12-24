@@ -69,6 +69,13 @@ export interface NoteWrong {
   planId?: string;
 }
 
+/** The files of a checked note as they were at its check. Counts only while `at` is the note's `verifiedAt`. */
+export interface CheckedFiles {
+  at: number;
+  /** Path as in `files` -> hash of its content. A file that could not be read is absent. */
+  hashes: Record<string, string>;
+}
+
 /** What a session tried before it put an open note back. */
 export interface NoteAttempt {
   text: string;
@@ -168,6 +175,8 @@ export interface MemoryRecord {
   guessedBySessionId?: string;
   /** Left out of recall, but kept (`session/unchecked-notes.ts`). */
   wrong?: NoteWrong;
+  /** Set by Helm with `verifiedAt`; says whether a file changed since (`plan-notes/file-notes.ts`). */
+  checkedFiles?: CheckedFiles;
   attachments: MemoryAttachment[];
   [UNKNOWN_MEMORY_FIELDS]?: Record<string, unknown>;
 }
@@ -189,9 +198,9 @@ export interface MemoryNoteDetails
 
 /**
  * A record as the memory tools return it: the kind is always spelled out, and
- * the list of readers, which only grows, is left to its count.
+ * the list of readers, which only grows, is left to its count. File hashes tell a session nothing.
  */
-export type MemoryView = Omit<MemoryRecord, 'kind' | 'recallSessionIds'> & { kind: MemoryReadKind };
+export type MemoryView = Omit<MemoryRecord, 'kind' | 'recallSessionIds' | 'checkedFiles'> & { kind: MemoryReadKind };
 
 /** Renderer-safe list item; durable content is fetched only when selected. */
 export interface MemorySummary extends MemoryNoteDetails {
@@ -230,6 +239,8 @@ export interface MemoryListOptions {
   /** The user looks, not the session: it does not count among the note's readers. */
   byUser?: boolean;
   kind?: MemoryReadKind;
+  /** Only these notes. */
+  ids?: ReadonlySet<string>;
   /** Notes this plan created or was the last to verify. */
   planId?: string;
   /** Leave out the guesses the calling session may not see yet (`plan-notes/independent-start.ts`). */
@@ -348,7 +359,7 @@ export function cloneMemoryState(state: MemoryState): MemoryState {
 }
 
 export function toMemoryView(record: MemoryRecord): MemoryView {
-  const { recallSessionIds: _readers, ...view } = record;
+  const { recallSessionIds: _readers, checkedFiles: _hashes, ...view } = record;
   return { ...view, kind: readKind(record) };
 }
 
@@ -403,6 +414,7 @@ export function cloneMemoryRecord(record: MemoryRecord): MemoryRecord {
     ...(record.released ? { released: record.released.map((release) => ({ ...release })) } : {}),
     ...(record.stuck ? { stuck: { ...record.stuck } } : {}),
     ...(record.wrong ? { wrong: { ...record.wrong } } : {}),
+    ...(record.checkedFiles ? { checkedFiles: { ...record.checkedFiles, hashes: { ...record.checkedFiles.hashes } } } : {}),
     ...(record.recallSessionIds ? { recallSessionIds: [...record.recallSessionIds] } : {}),
     attachments: record.attachments.map((attachment) => ({ ...attachment })),
   };
@@ -426,7 +438,7 @@ export const NOTE_FIELD_SHAPES = {
 export type NoteField = keyof typeof NOTE_FIELD_SHAPES;
 export const NOTE_FIELDS = Object.keys(NOTE_FIELD_SHAPES) as NoteField[];
 
-/** The pool's fields, and the mark of a wrong note. Bookkeeping: a broken one is kept in the file as it is and does not cost the note its kind. */
+/** The pool's fields, the mark of a wrong note and the hashes of a check. Bookkeeping: a broken one is kept in the file as it is and does not cost the note its kind. */
 export const POOL_FIELD_SHAPES = {
   taken: isTake,
   tried: (value) => Array.isArray(value) && value.length > 0
@@ -441,6 +453,9 @@ export const POOL_FIELD_SHAPES = {
   guessedBySessionId: isFilledString,
   wrong: (value) => typeof value === 'object' && value !== null
     && isFilledString((value as NoteWrong).reason) && isDate((value as NoteWrong).at),
+  checkedFiles: (value) => typeof value === 'object' && value !== null && isDate((value as CheckedFiles).at)
+    && typeof (value as CheckedFiles).hashes === 'object' && (value as CheckedFiles).hashes !== null
+    && Object.values((value as CheckedFiles).hashes).every(isFilledString),
 } satisfies Partial<Record<keyof MemoryRecord, (value: unknown) => boolean>>;
 export const POOL_FIELDS = Object.keys(POOL_FIELD_SHAPES) as Array<keyof typeof POOL_FIELD_SHAPES>;
 

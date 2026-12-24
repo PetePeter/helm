@@ -7,6 +7,10 @@ import { logger } from '../../utils/logger.js';
 export interface ToldState {
   plans: string[];
   notes: Record<string, string>;
+  /** Notes that only counted in "5 more" of a cut list: marked as told, but never seen. */
+  cut?: string[];
+  /** Per project file the notes the session knows about, see `file-notes.ts`. */
+  files?: Record<string, string[]>;
 }
 
 /**
@@ -72,6 +76,12 @@ export class ToldStore {
         this.sessions.set(id, {
           plans: value.plans.filter(isString),
           notes: Object.fromEntries(Object.entries(value.notes).filter((entry): entry is [string, string] => isString(entry[1]))),
+          ...(Array.isArray(value.cut) ? { cut: value.cut.filter(isString) } : {}),
+          ...(isRecord(value.files) ? {
+            files: Object.fromEntries(Object.entries(value.files)
+              .filter((entry): entry is [string, unknown[]] => Array.isArray(entry[1]))
+              .map(([file, notes]) => [file, notes.filter(isString)])),
+          } : {}),
         });
       }
     } catch (error) {

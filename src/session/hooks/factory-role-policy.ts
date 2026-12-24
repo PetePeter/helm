@@ -21,7 +21,7 @@ import type { RoleDefinition } from '../../types/factory.js';
 import type { SessionInfo } from '../../types/session.js';
 import type { HookEvent } from './hook-normaliser.js';
 import type { HookPolicyDecision } from './hook-policy.js';
-import { COMMAND_KEYS, collectToolPaths, isInsideReal, toolText, touchesGitMetadata } from './hook-tool-input.js';
+import { COMMAND_KEYS, collectToolPaths, isInsideReal, patchTargets, toolText, touchesGitMetadata } from './hook-tool-input.js';
 import { OPAQUE, shellCommands, wordVariants, type ShellCommand } from './shell-words.js';
 import { changesDirectory, fullRightsShellRefusal, strictShellRefusal } from './shell-strict.js';
 
@@ -29,9 +29,6 @@ const WRITE_TOOLS = new Set([
   'edit', 'multiedit', 'write', 'notebookedit', 'apply_patch', 'create', 'str_replace_editor', 'write_file', 'edit_file', 'create_file',
 ]);
 const SHELL_TOOLS = new Set(['bash', 'powershell', 'pwsh', 'shell', 'local_shell', 'exec_command', 'execute']);
-const PATCH_KEYS = ['input', 'patch', 'diff', 'command', 'cmd'];
-const PATCH_FILE = /^\*\*\* (?:Add|Update|Delete) File: (.+?)\s*$/gm;
-const PATCH_MOVE = /^\*\*\* Move to: (.+?)\s*$/gm;
 
 const deny = (reason: string): HookPolicyDecision => ({ decision: 'deny', reason });
 const WORKTREE_HELP = 'Helm manages worktrees and branches: the manager makes one with factory_spawn and lands it with factory_merge.';
@@ -141,12 +138,6 @@ function decideWrite(
     }
   }
   return null;
-}
-
-function patchTargets(event: HookEvent): string[] {
-  const text = toolText(event, PATCH_KEYS);
-  if (!text) return [];
-  return [...text.matchAll(PATCH_FILE), ...text.matchAll(PATCH_MOVE)].map(match => match[1].replace(/^["']|["']$/g, ''));
 }
 
 /**

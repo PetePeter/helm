@@ -205,7 +205,8 @@ sequenceDiagram
   [cli-hooks.md](cli-hooks.md#plan-notes) for the events.
 
 **Already told** is kept per session in `plan-note-told.json`, next to
-`memories.json`: the plans whose list it got, and the version of each note.
+`memories.json`: the plans whose list it got, the version of each note, the notes a cut
+list left out, and the notes it knows about per file.
 Losing the file means a session is told once more, never that it misses
 something. Sessions that no longer exist are dropped when Helm starts.
 
@@ -226,6 +227,44 @@ New evidence for the same text does not settle it. A partner that no longer
 exists is dropped when the store loads. After a correction the link itself stays;
 linking the pair again marks it again. An older Helm keeps the mark in the file but
 does not clear it when it changes a note.
+
+## Notes about a file
+
+A session that reads or edits a file with notes gets one line about them, with the
+tool result:
+
+```
+- src/link/reconnect.ts: 2 facts, 1 guess; 1 to check again, the file differs from when it was checked. fact <id>: "The reconnect timer stops while the PC sleeps" (check again). Also: <id>, <id>
+```
+
+```mermaid
+flowchart LR
+    R[Read or edit] --> P[path from the project root]
+    P --> N{notes the session<br/>has not seen?}
+    N -- no --> S[nothing]
+    N -- yes --> H[hash the file] --> L[one line]
+```
+
+- **Once per session and file.** Again after a compaction or clear, and for a note that is
+  new or was changed; the line is then about that note only. A note the session wrote, or
+  saw in its plan's list or news, is left out. One that a cut list only counted is not.
+- **The same file in every checkout.** A path in a linked worktree counts as that path in
+  the main checkout, and must lie in a folder of the session's own project. The whole path
+  has to match (Windows ignores case). A junction or `subst` drive is not followed.
+- **Check again** compares content, never dates. Evidence on a fact or dead end stores a
+  hash of each of its `files`, as the checking session has them (`checkedFiles`). Line
+  endings do not count. No hash, no claim: notes checked before this existed, files above
+  1 MB, and a file that takes longer than 200 ms to read. On another branch the
+  file may really differ, and then the line says so.
+- **Old memories** (unchecked, without `files`) count for a file when their text has a path
+  with a slash that fits exactly one file of `git ls-files`. Helm loads that list in the
+  background, hidden, at the first file a session of the project uses, and at most once
+  every ten minutes after that. Without git only `files` counts. Nothing is written to the note.
+- **Never shown:** wrong, dormant and held-back notes, guesses of closed plans, run
+  results, summaries, watches, notes without a project or of another project.
+
+Which tools count, per CLI: [cli-hooks.md](cli-hooks.md#notes-about-a-file).
+Code: `src/session/plan-notes/file-notes.ts`, `file-paths.ts`, `project-files.ts`.
 
 ## Ideas
 
@@ -460,6 +499,10 @@ idea is still kept out of reminders and suggestions, and keeps its size limit.
 store that holds a `fact`, `guess` or `deadend`. They show no memories and refuse
 to save any, so the file keeps everything; the memories are back once a newer
 Helm runs. Never delete or "repair" the file for this.
+
+The file hashes of a check (`checkedFiles`) are only on facts and dead ends, so a version that
+does not know them either refuses the store or keeps them. After a check by such a version
+they no longer match its date and are ignored.
 
 An older Helm does not know the mark of a wrong note and shows the note as any other.
 Versions up to 5.0.13 also drop the mark and its reason when they save; the note itself

@@ -35,6 +35,30 @@ export function toolText(event: HookEvent, keys: string[]): string | undefined {
   return undefined;
 }
 
+const PATCH_KEYS = ['input', 'patch', 'diff', 'command', 'cmd'];
+const PATCH_FILE = /^\*\*\* (?:Add|Update|Delete) File: (.+?)\s*$/gm;
+const PATCH_MOVE = /^\*\*\* Move to: (.+?)\s*$/gm;
+
+/** The files an apply_patch call names in its headers. */
+export function patchTargets(event: HookEvent): string[] {
+  const text = toolText(event, PATCH_KEYS);
+  if (!text) return [];
+  return [...text.matchAll(PATCH_FILE), ...text.matchAll(PATCH_MOVE)].map(match => match[1].replace(/^["']|["']$/g, ''));
+}
+
+const CLAUDE_FILE_TOOLS: ReadonlySet<string> = new Set(['Read', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
+
+/**
+ * The files a tool call read or edited, as the CLI names them. Codex reads through
+ * its shell, and shell commands are not parsed, so for Codex only patches count.
+ */
+export function touchedFiles(event: HookEvent): string[] {
+  if (event.cli === 'codex') return event.toolName === 'apply_patch' ? patchTargets(event) : [];
+  if (event.cli !== 'claude' || !CLAUDE_FILE_TOOLS.has(event.toolName ?? '')) return [];
+  const file = toolString(event, ['file_path', 'notebook_path']);
+  return file ? [file] : [];
+}
+
 export function isInside(base: string, candidate: string): boolean {
   const rel = path.relative(normCase(base), normCase(candidate));
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));

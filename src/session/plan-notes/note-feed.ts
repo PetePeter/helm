@@ -44,6 +44,8 @@ export interface DueNotes {
   notes: DueNote[];
   /** Plans on which the session is asked for its own first guess. */
   guessFirst?: NotePlan[];
+  /** Set by `render`: the notes a cut list left out. */
+  cut?: string[];
 }
 
 /** How a plan is remembered while the others' guesses on it are held back. */
@@ -59,6 +61,11 @@ function versionOf(note: MemoryRecord): string {
     note.answeredBy && `answered ${note.answeredBy}`,
   ].filter(Boolean).join('|');
   return pool ? `${text}${POOL_MARK}${pool}` : text;
+}
+
+/** Whether the session has seen the note as it is now, in a plan's list or news. */
+export function hasSeen(told: ToldState, note: MemoryRecord): boolean {
+  return told.notes[note.id]?.split('|')[1] === String(note.updatedAt) && !told.cut?.includes(note.id);
 }
 
 const POOL_MARK = '|pool|';
@@ -136,7 +143,9 @@ export class PlanNoteFeed {
       ? (left: number) => `${left} more: ${due.plans.map((plan) => `memory_list {"planId": "${plan.id}"}`).join(', ')}`
       : (left: number) => `${left} more at your next step`;
     const { text, shown } = fitLines(lines, budget, more);
-    return { text, sent: due.mode === 'list' ? due : { ...due, notes: due.notes.slice(0, shown) } };
+    if (due.mode === 'news') return { text, sent: { ...due, notes: due.notes.slice(0, shown) } };
+    const cut = due.notes.slice(Math.max(0, shown - (due.guessFirst?.length ?? 0))).map((note) => note.id);
+    return { text, sent: { ...due, cut } };
   }
 
   markTold(sessionId: string, sent: DueNotes): void {
@@ -144,7 +153,12 @@ export class PlanNoteFeed {
     // One entry per plan: which of its two lists the session had last.
     const listed = sent.mode === 'list' ? sent.plans : [];
     const replaced = new Set(listed.flatMap((plan) => [plan.id, guessFirstKey(plan.id)]));
+    const sentIds = new Set(sent.notes.map((note) => note.id));
+    const cut = [...(told.cut ?? []).filter((id) => !sentIds.has(id)), ...sent.cut ?? []];
+    const { cut: _before, ...kept } = told;
     this.told.set(sessionId, {
+      ...kept,
+      ...(cut.length > 0 ? { cut } : {}),
       plans: [
         ...told.plans.filter((key) => !replaced.has(key)),
         ...listed.map((plan) => (sent.guessFirst?.includes(plan) ? guessFirstKey(plan.id) : plan.id)),

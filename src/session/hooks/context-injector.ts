@@ -24,6 +24,8 @@
  *    news, on SessionStart, prompts and PostToolUse. Never on Stop: a note is
  *    no reason to keep a session working.
  *
+ *    With PostToolUse also the notes about the file that was read or edited.
+ *
  * F. Plan chat — what the user wrote to the session's plan, whole and outside
  *    the total cap, on the same events as the notes. It is an instruction.
  *
@@ -36,10 +38,12 @@
  * throwing dep degrades to no-op, never to a broken session.
  */
 
+import { isAbsolute, resolve } from 'node:path';
 import type { SessionInfo, SessionMission } from '../../types/session.js';
 import { escalationOf, renderRolePrompt, renderRoleStart, type RoleContextInput } from './role-context.js';
 import { encodeAdditionalContext, encodeStopBlock } from './hook-encoder.js';
 import type { HookEvent } from './hook-normaliser.js';
+import { touchedFiles } from './hook-tool-input.js';
 import {
   resolveReminderDelivery,
   type ReminderDeliveryMode,
@@ -57,6 +61,7 @@ import type { SessionTodo } from '../../types/todo.js';
 
 import type { PlanManager } from '../plan-manager.js';
 import type { PlanChatFeed } from '../plan-chat/plan-chat-feed.js';
+import type { FileNotes, UsedFile } from '../plan-notes/file-notes.js';
 import type { PlanNoteFeed } from '../plan-notes/note-feed.js';
 import type { PoolNotice } from '../plan-notes/note-deadlines.js';
 
@@ -85,6 +90,8 @@ export interface ContextInjectorDeps {
   getPlanHandovers?(sessionId: string): PlanHandovers;
   /** The notes shared between the sessions on a plan (docs/memory.md). */
   getPlanNotes?(sessionId: string): PlanNoteFeed | undefined;
+  /** The notes about the files a session uses (docs/memory.md). */
+  getFileNotes?(sessionId: string): FileNotes | undefined;
   /** What the user wrote to the session's plan (docs/plan-chat.md). */
   getPlanChat?(sessionId: string): PlanChatFeed | undefined;
   /** Notes the session holds too long, or lost for that (docs/memory.md). */
@@ -383,7 +390,7 @@ export class ContextInjector {
         response = await this.respondUserPrompt(event, session, this.promptGenerations.get(session.id) ?? 0);
         break;
       case 'PostToolUse':
-        response = this.respondToolUse(event, session);
+        response = await this.respondToolUse(event, session);
         break;
       case 'Stop':
         response = this.respondStop(event, session);
@@ -708,13 +715,44 @@ export class ContextInjector {
 
   // -- E. Plan notes --------------------------------------------------------
 
-  private respondToolUse(event: HookEvent, session: SessionInfo): InjectorResponse {
+  private async respondToolUse(event: HookEvent, session: SessionInfo): Promise<InjectorResponse> {
     // The reply to a subagent's hook goes to the subagent, so the session would count as told without knowing.
     if (event.agentId) return null;
+    const usedFiles = await this.lookUpFiles(event, session);
+    // Nothing may be awaited from here on, or two hooks could tell the same.
     const planNotes = this.planNotesPart(session);
-    if (!planNotes) return null;
-    planNotes.sent();
-    return { statusCode: 200, body: encodeAdditionalContext(event, planNotes.text) };
+    planNotes?.sent();
+    const fileNotes = this.fileNotesPart(session, usedFiles, SOURCE_CAP_CHARS - (planNotes ? planNotes.text.length + 1 : 0));
+    fileNotes?.sent();
+    const text = [planNotes?.text, fileNotes?.text].filter(Boolean).join('\n');
+    return text ? { statusCode: 200, body: encodeAdditionalContext(event, text) } : null;
+  }
+
+  private async lookUpFiles(event: HookEvent, session: SessionInfo): Promise<UsedFile[]> {
+    try {
+      const files = touchedFiles(event);
+      if (files.length === 0 || !this.enabled(session, 'fileNotes')) return [];
+      const base = event.cwd ?? session.workingDir;
+      const absolute = files.filter(file => base || isAbsolute(file)).map(file => resolve(base ?? '', file));
+      return await this.deps.getFileNotes?.(session.id)?.lookUp(session.id, absolute) ?? [];
+    } catch (error) {
+      logger.warn('[HookInject] Could not look up the notes about a file', { sessionId: session.id, error });
+      return [];
+    }
+  }
+
+  private fileNotesPart(session: SessionInfo, used: readonly UsedFile[], budget: number): PlanNotesPart | null {
+    try {
+      const notes = this.deps.getFileNotes?.(session.id);
+      if (!notes || (used.length === 0 && !notes.hasWaiting(session.id))) return null;
+      const wrapper = this.injection(session, 'fileNotes');
+      if (!wrapper.trim()) return null;
+      const part = notes.render(session.id, used, budget - wrapper.length);
+      return part ? { text: this.injection(session, 'fileNotes', { content: part.text }), sent: () => part.sent() } : null;
+    } catch (error) {
+      logger.warn('[HookInject] Could not load the notes about a file', { sessionId: session.id, error });
+      return null;
+    }
   }
 
   /** The user's messages this session is due. They count as told, so call it only for a reply that goes out. */
@@ -731,6 +769,7 @@ export class ContextInjector {
 
   private forgetPlanContext(sessionId: string): void {
     this.deps.getPlanNotes?.(sessionId)?.forget(sessionId);
+    this.deps.getFileNotes?.(sessionId)?.forget(sessionId);
     this.deps.getPlanChat?.(sessionId)?.forget(sessionId);
   }
 
@@ -766,7 +805,7 @@ export class ContextInjector {
       const values = { humanId: due.plans.map(plan => plan.humanId ?? 'P-?').join(', ') };
       if (due.mode === 'list' && !this.injection(session, 'planNotes', values).trim()) {
         // The list is switched off: what is on the plan now is old, and only what follows is news.
-        feed.markTold(session.id, due);
+        feed.markTold(session.id, { ...due, cut: due.notes.map(note => note.id) });
         due = feed.due(session.id);
         if (!due) return null;
       }

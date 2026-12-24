@@ -5,7 +5,7 @@ import { MemoryPersistence } from './memory-persistence.js';
 import type { MemoryDiagnostic } from './memory-persistence.js';
 import { MemoryAttachmentManager } from './memory-attachment-manager.js';
 import { rankMemories, type RankedMemory } from './memory-search.js';
-import { isGeneralMemoryCandidate, withLiveAnswers, writeNote, type NoteInput } from './memory-kind-policy.js';
+import { isGeneralMemoryCandidate, withLiveAnswers, writeNote, type NoteInput, type NoteWriter } from './memory-kind-policy.js';
 import { isSettledGuess } from './closed-plan-notes.js';
 import { applyWrong, shouldAsk } from './unchecked-notes.js';
 import { guessFilter, mustGuessFirst } from './plan-notes/independent-start.js';
@@ -59,6 +59,8 @@ export interface MemoryManagerOptions {
   isProjectShared?: (projectId: string) => boolean;
   /** The sessions on a plan; without it no guess is ever held back. */
   membersOfPlan?: (planId: string) => readonly string[];
+  /** Hashes of project files as a session has them, kept with a check. Must not throw. */
+  hashFiles?: (sessionId: string, files: readonly string[]) => Record<string, string>;
 }
 
 /** On a `memory:changed` event: the session that made the change and every note it changed. Absent for the user's own edits. */
@@ -105,6 +107,7 @@ export class MemoryManager extends EventEmitter {
   private readonly canReadAll?: (sessionId: string) => boolean;
   private readonly isProjectShared?: (projectId: string) => boolean;
   private readonly membersOfPlan?: (planId: string) => readonly string[];
+  private readonly hashFiles?: MemoryManagerOptions['hashFiles'];
   private persistenceDiagnostic?: MemoryDiagnostic;
 
   constructor(options: MemoryManagerOptions = {}) {
@@ -115,6 +118,7 @@ export class MemoryManager extends EventEmitter {
     this.canReadAll = options.canReadAll;
     this.isProjectShared = options.isProjectShared;
     this.membersOfPlan = options.membersOfPlan;
+    this.hashFiles = options.hashFiles;
     this.persistence = options.persistence;
     this.attachmentManager = options.attachmentManager;
     this.persistSink = options.persist ?? (options.persistence ? (state) => options.persistence!.save(state) : undefined);
@@ -308,12 +312,17 @@ export class MemoryManager extends EventEmitter {
       ...(input.agentRun ? { agentRun: true } : {}),
       ...(input.summary ? { summary: true } : {}),
       attachments: [],
-    }, input, { at: timestamp, sessionId, planId });
+    }, input, this.writer(timestamp, sessionId, planId));
     this.mutate((candidate) => {
       candidate.records.push(record);
       return { type: 'create', id: record.id, ...(sessionId ? { sessionId } : {}), ...writtenBy(sessionId, [record.id]) };
     });
     return cloneMemoryRecord(record);
+  }
+
+  private writer(at: number, sessionId: string | undefined, planId: string | null): NoteWriter {
+    const hashFiles = this.hashFiles;
+    return { at, sessionId, planId, ...(sessionId && hashFiles ? { hashFiles: (files) => hashFiles(sessionId, files) } : {}) };
   }
 
   /** `sessionId` is who is writing: verifying a note is stamped with it and its plan. */
@@ -329,7 +338,7 @@ export class MemoryManager extends EventEmitter {
     }
     const timestamp = this.now();
     const planId = sessionId ? this.resolveSessionPlan?.(sessionId) ?? null : null;
-    const next = writeNote(cloneMemoryRecord(current), updates, { at: timestamp, sessionId, planId });
+    const next = writeNote(cloneMemoryRecord(current), updates, this.writer(timestamp, sessionId, planId));
     next.updatedAt = timestamp;
     this.mutate((candidate) => {
       const index = candidate.records.findIndex((record) => record.id === id);
@@ -874,8 +883,9 @@ function sortRecords(records: MemoryRecord[], sortBy: MemorySortField, order: 'a
   });
 }
 
-function matchesFilter(record: MemoryRecord, { kind, planId }: Pick<MemoryListOptions, 'kind' | 'planId'>): boolean {
-  return (kind === undefined || readKind(record) === kind)
+function matchesFilter(record: MemoryRecord, { kind, planId, ids }: Pick<MemoryListOptions, 'kind' | 'planId' | 'ids'>): boolean {
+  return (ids === undefined || ids.has(record.id))
+    && (kind === undefined || readKind(record) === kind)
     && (planId === undefined || record.planId === planId || record.verifiedByPlanId === planId);
 }
 

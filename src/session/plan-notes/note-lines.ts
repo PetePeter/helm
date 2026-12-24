@@ -54,6 +54,34 @@ export function renderNoteLine(note: NoteLine): string {
   return `- ${note.kind} ${id(note.id)}${disputed}${poolState(note)}: "${cleanNoteText(note.tldr, NOTE_TITLE_MAX)}"${scope}${steppedDown}`;
 }
 
+export interface FileNoteLine extends NoteLine {
+  /** The file is not what it was when the note was checked. */
+  stale: boolean;
+}
+
+const FILE_PATH_MAX = 200;
+const MORE_IDS_MAX = 3;
+const KIND_NAMES: Readonly<Record<MemoryReadKind, [one: string, many: string]>> = {
+  fact: ['fact', 'facts'], deadend: ['dead end', 'dead ends'], guess: ['guess', 'guesses'],
+  question: ['question', 'questions'], idea: ['idea', 'ideas'], [UNCHECKED_KIND]: ['unchecked', 'unchecked'],
+};
+
+/** One line for a file: how many notes, the first of them, and the ids of a few more. `notes` is not empty and in order of importance. */
+export function renderFileLine(file: string, notes: readonly FileNoteLine[]): string {
+  const counts = (Object.keys(KIND_NAMES) as MemoryReadKind[]).flatMap((kind) => {
+    const count = notes.filter((note) => note.kind === kind).length;
+    return count > 0 ? [`${count} ${KIND_NAMES[kind][count === 1 ? 0 : 1]}`] : [];
+  });
+  const stale = notes.filter((note) => note.stale).length;
+  const mark = (note: FileNoteLine) => (note.stale ? ' (check again)' : '');
+  const [first, ...rest] = notes;
+  const ids = rest.slice(0, MORE_IDS_MAX).map((note) => `${cleanNoteText(note.id, NOTE_ID_MAX)}${mark(note)}`);
+  if (rest.length > ids.length) ids.push(`${rest.length - ids.length} more`);
+  return `- ${cleanNoteText(file, FILE_PATH_MAX)}: ${counts.join(', ')}`
+    + `${stale > 0 ? `; ${stale} to check again, the file differs from when it was checked` : ''}.`
+    + ` ${renderNoteLine(first).slice(2)}${mark(first)}${ids.length > 0 ? `. Also: ${ids.join(', ')}` : ''}`;
+}
+
 function poolState({ takenBy, minutesLeft, stuck, answeredBy, freed, tries }: NoteLine): string {
   if (takenBy) return ` taken by "${cleanNoteText(takenBy, NOTE_ID_MAX)}"${minutesLeft === undefined ? '' : `, ${minutesLeft} min left`}`;
   if (answeredBy) return ` answered by ${cleanNoteText(answeredBy, NOTE_ID_MAX)}`;

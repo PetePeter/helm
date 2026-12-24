@@ -358,7 +358,7 @@ nothing) is the common case by design:
   Claude and Codex receive this output. Copilot drops
   `userPromptSubmitted` output, so per-prompt additions use its separate
   `userPromptTransformed` event; standing channel rules remain prepended.
-- **PostToolUse** — plan notes only (below), no hint. Tool-result queries were mostly JSON keys,
+- **PostToolUse** — plan notes and notes about the file (below), no hint. Tool-result queries were mostly JSON keys,
   ids and output noise, so their pointers were almost never fetched.
 - **SubagentStart** — memory recall for a subagent, on all three CLIs. The
   event carries no task text, so the parent's `PreToolUse` for its spawn tool
@@ -453,6 +453,29 @@ The text is built in one place, `src/session/plan-notes/note-lines.ts`;
   note back) and `poolStuck` (for the lead). Each is told once. `poolReleased` and
   `poolStuck` may also be typed into the terminal; see
   [memory.md](memory.md#time-limits).
+
+### Notes about a file
+
+What is known about a file reaches the session that uses it
+([memory.md](memory.md#notes-about-a-file)). `ContextInjector.fileNotesPart` sends it on
+PostToolUse, in the injection `fileNotes`.
+
+| CLI | Counts as using a file | When the model sees the line |
+|-----|------------------------|------------------------------|
+| Claude | `Read`, `Edit`, `MultiEdit`, `Write`, `NotebookEdit` | with the tool result, so after a read and before the edit |
+| Codex | `apply_patch` | with the result of its first edit, so **after** that edit, not before |
+| Copilot | nothing yet | |
+
+- **Why PostToolUse.** Text from PreToolUse arrives at the same place, next to the tool
+  result ([Claude's docs](https://code.claude.com/docs/en/hooks)), so it would not be earlier.
+  This way the notes stay away from the allow or deny decision.
+- **Codex reads through its shell**, and Helm does not parse shell commands for this.
+- Plan notes go first and both share 800 characters. A line without room comes at the
+  next PostToolUse.
+- **It can not fail a tool call.** Any error means no line. Helm waits at most 200 ms for
+  the file's content. A subagent's calls get nothing.
+- **Cost** inside Helm with 2,000 notes, median: 0.2 ms for a file without notes, 3 ms when a
+  line is due, 3 ms for the first call after a memory changed, nothing for other tools.
 
 ### Context-pressure alerts and editable injections
 
@@ -904,7 +927,7 @@ that value.
 | `src/session/hooks/hook-policy.ts` | PURE `(event, session, rules) -> allow / deny+reason`; fail open on everything unexpected |
 | `src/session/hooks/context-injector.ts` | SessionStart and prompt context, amber/red pressure alerts, nudges, one-shot Stop block |
 | `src/session/hooks/hook-injections.ts` | Shipped editable hook-injection templates and placeholder renderer |
-| `src/session/plan-notes/` | plan notes: `note-lines.ts` builds the text, `note-feed.ts` says what is due, `told-store.ts` keeps what was told, `note-deadlines.ts` the time limits |
+| `src/session/plan-notes/` | plan notes: `note-lines.ts` builds the text, `note-feed.ts` says what is due, `told-store.ts` keeps what was told, `note-deadlines.ts` the time limits, `file-notes.ts` the notes about a file |
 | `src/session/hooks/suggestion-scorer.ts` | G4 hint-only suggester: BM25, tuples only, caps + once-per-item ledger |
 | `src/session/hooks/suggestion-candidates.ts` | The suggester's candidate list: project skills and memories, plus the asking session's own bound memories |
 | `src/session/hooks/hook-encoder.ts` | per-CLI additionalContext nesting and the stop-block form |

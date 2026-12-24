@@ -46,7 +46,7 @@ export function withLiveAnswers(records: MemoryRecord[]): MemoryRecord[] {
   });
 }
 
-const STAMPS = ['verifiedAt', 'verifiedByPlanId', 'verifiedBySessionId'] as const;
+const STAMPS = ['verifiedAt', 'verifiedByPlanId', 'verifiedBySessionId', 'checkedFiles'] as const;
 
 /** The examples are for the sessions that read a refusal and have to retry. */
 const EVIDENCE_EXAMPLE = 'evidence: {"quote": "3 of 3 runs passed", "source": "npm test, 2026-01-31"}';
@@ -66,6 +66,8 @@ export interface NoteWriter {
   at: number;
   sessionId?: string;
   planId?: string | null;
+  /** Hashes of the note's files as the writer has them now. */
+  hashFiles?: (files: readonly string[]) => Record<string, string>;
 }
 
 type KindSource = Pick<MemoryRecord, 'kind' | typeof UNKNOWN_MEMORY_FIELDS>;
@@ -125,6 +127,8 @@ export function writeNote(
     next.verifiedAt = writer.at;
     if (writer.planId) next.verifiedByPlanId = writer.planId;
     if (writer.sessionId) next.verifiedBySessionId = writer.sessionId;
+    const hashes = next.files ? writer.hashFiles?.(next.files) ?? {} : {};
+    if (Object.keys(hashes).length > 0) next.checkedFiles = { at: writer.at, hashes };
   }
   const set = (['kind', 'evidence', 'scope', 'revisitWhen', 'files'] as const).filter((field) => input[field] !== undefined);
   dropRawValues(next, [...set, ...(clearStamps ? STAMPS : [])]);

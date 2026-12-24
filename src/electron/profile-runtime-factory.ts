@@ -6,6 +6,7 @@ import { ProjectStore } from '../session/project-store.js';
 import { SessionManager } from '../session/manager.js';
 import { PlanManager, type PlanCompletionParticipants } from '../session/plan-manager.js';
 import { describePlanNotes, isPlanClosed } from '../session/closed-plan-notes.js';
+import { hashFilesIn } from '../session/plan-notes/file-paths.js';
 import { attachPlanNotes } from '../session/plan-notes/attach.js';
 import { attachPlanChat } from '../session/plan-chat/attach.js';
 import { ArtifactManager } from '../session/artifact-manager.js';
@@ -125,6 +126,10 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     isProjectShared: projectId => projectStore.getById(projectId)?.memoryPrivate !== true,
     resolveSessionPlan: id => planManager.claimedPlanFor(id)?.id ?? null,
     membersOfPlan,
+    hashFiles: (id, files) => {
+      const session = sessionManager.getSession(id);
+      return session?.projectId && session.workingDir ? hashFilesIn(session.workingDir, files) : {};
+    },
     isPlanClosed: planId => isPlanClosed(planManager.getItem(planId)),
   });
   const noteLimits = () => configLoader.getNotePoolLimits();
@@ -138,7 +143,7 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     sessionManager.getSession(readerId)
       ? describePlanNotes(memoryManager.listPlanRecordsForSession(readerId, plan.id), plan.projectId)
       : ''));
-  const planNotes = attachPlanNotes({ toldFile: paths.planNotesToldFile, memoryManager, planManager, sessionManager, noteLimits });
+  const planNotes = attachPlanNotes({ toldFile: paths.planNotesToldFile, memoryManager, planManager, sessionManager, projectStore, noteLimits });
   const skillManager = new SkillManager(paths.skillsFile);
   const skillAnalyticsManager = new SkillAnalyticsManager(paths.skillAnalyticsFile);
   const scheduledTaskHistoryManager = new ScheduledTaskHistoryManager(Date.now, paths.scheduledTaskHistoryFile);
@@ -339,6 +344,7 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     memoryAttachmentManager,
     planAttachmentManager,
     planNotes: planNotes.feed,
+    fileNotes: planNotes.fileNotes,
     planChat: planChat.chat,
     planChatFeed: planChat.feed,
     skillManager,

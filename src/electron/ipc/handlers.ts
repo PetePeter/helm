@@ -831,6 +831,7 @@ export function registerIPCHandlers(
       return manager && plan ? manager.getHandovers(plan.id, sessionId) : {};
     },
     getPlanNotes: sessionId => registry.findSessionOwner(sessionId)?.planNotes,
+    getFileNotes: sessionId => registry.findSessionOwner(sessionId)?.fileNotes,
     getPlanChat: sessionId => registry.findSessionOwner(sessionId)?.planChatFeed,
     getPoolNotices: sessionId => registry.findSessionOwner(sessionId)?.noteDeadlines.dueFor(sessionId) ?? [],
     getStartablePlans: (dirPath, sessionId) => {
