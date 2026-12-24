@@ -52,13 +52,175 @@ class PairingControllerTest {
             it.sendPing()
         }
 
+    private var clock = 0L
+    private val handTimer = TestScheduler()
+    private var searches = 0
+    private val hand = HandPairing(handTimer, now = { clock }, onEnded = { searches++ })
+
+    /** The computer calls over Bluetooth, where only [hand] can say that this is to be a pairing. */
+    private fun call(controller: PairingController, machineId: String = "desktop-test", psk: ByteArray? = null): HelmInitiator {
+        pipes = PipePair()
+        controller.attach(pipes.phone, overBluetooth = true)
+        return HelmInitiator(pipes.helm, machineId = machineId, psk = psk, range = ProtocolVersion.LOCAL_RANGE).also { it.start() }
+    }
+
     private fun controller(onLinked: () -> Unit = {}) = PairingController(
         store = store,
         machineId = "phone-test",
         scheduler = TestScheduler(),
         onInbound = { inbound.add(it) },
         onLinked = onLinked,
+        hand = hand,
     )
+
+    @Test
+    fun `a pairing started by hand reaches the digits with a computer that lost its key, and replaces the old one`() {
+        val controller = controller()
+        pair(controller)
+        val oldPsk = store.load("desktop-test")
+
+        hand.start()
+        val desktop = call(controller)
+        assertEquals(PairingState.Comparing("desktop-test", desktop.sas), controller.state.value)
+        controller.confirm(true)
+        assertArrayEquals("only one side confirmed", oldPsk, store.load("desktop-test"))
+        desktop.sendPing()
+
+        assertEquals(PairingState.Linked("desktop-test"), controller.state.value)
+        assertFalse(oldPsk.contentEquals(store.load("desktop-test")))
+        assertFalse("the next link is an ordinary one", hand.open.value)
+        assertEquals("a pairing that worked has nothing to search for", 0, searches)
+        call(controller, psk = store.load("desktop-test"))
+        assertEquals(PairingState.Linked("desktop-test"), controller.state.value)
+    }
+
+    @Test
+    fun `no number of failed proofs starts a pairing`() {
+        val controller = controller()
+        pair(controller)
+        val psk = store.load("desktop-test")
+
+        repeat(7) {
+            call(controller)
+            assertFalse("no digits after failure $it", controller.state.value is PairingState.Comparing)
+            assertFalse(hand.open.value)
+        }
+
+        controller.dismissFailure()
+        call(controller, psk = psk)
+        assertEquals(PairingState.Linked("desktop-test"), controller.state.value)
+        assertArrayEquals(psk, store.load("desktop-test"))
+    }
+
+    @Test
+    fun `a pairing by hand that comes to nothing keeps the old key, ends, and lets the phone search again`() {
+        val controller = controller()
+        pair(controller)
+        val oldPsk = store.load("desktop-test")
+        val endings = listOf<Pair<String, () -> Unit>>(
+            "refused" to { controller.confirm(false) },
+            "cancelled" to { controller.cancel() },
+            "cancelled after the confirm here" to { controller.confirm(true); controller.cancel() },
+            "link lost" to { pipes.helm.close() },
+            "link lost after the confirm here" to { controller.confirm(true); pipes.helm.close() },
+            "nobody ever answered" to { handTimer.fire() },
+        )
+
+        endings.forEachIndexed { index, (how, end) ->
+            hand.start()
+            call(controller)
+            assertTrue(how, controller.state.value is PairingState.Comparing)
+            assertTrue(how, hand.holdsLine())
+
+            end()
+
+            assertTrue(how, pipes.phone.closed || pipes.helm.closed)
+            assertFalse(how, hand.holdsLine())
+            assertEquals("$how: searched exactly once", index + 1, searches)
+            assertArrayEquals(how, oldPsk, store.load("desktop-test"))
+            controller.dismissFailure()
+            call(controller)
+            assertEquals("$how: one look at digits per tap", PairingState.Idle, controller.state.value)
+            call(controller, psk = oldPsk)
+            assertEquals(how, PairingState.Linked("desktop-test"), controller.state.value)
+        }
+    }
+
+    @Test
+    fun `another known computer that calls first fails quietly and leaves the pairing open`() {
+        val controller = controller()
+        pair(controller, "desktop-office")
+        val officePsk = store.load("desktop-office")
+        val seen = mutableSetOf<PairingState>()
+
+        hand.start()
+        repeat(6) {
+            call(controller, "desktop-office", psk = officePsk)
+            seen += controller.state.value
+        }
+        assertEquals("no failure page for a key that was never offered", setOf<PairingState>(PairingState.Idle), seen)
+
+        val desktop = call(controller, "desktop-new")
+        assertEquals(PairingState.Comparing("desktop-new", desktop.sas), controller.state.value)
+        controller.confirm(true)
+        desktop.sendPing()
+        assertEquals(PairingState.Linked("desktop-new"), controller.state.value)
+        assertArrayEquals(officePsk, store.load("desktop-office"))
+    }
+
+    @Test
+    fun `starting or ending a pairing during a handshake changes nothing for that link`() {
+        fun halfway(change: () -> Unit): PairingState {
+            val controller = controller()
+            pipes = PipePair()
+            controller.attach(pipes.phone, overBluetooth = true)
+            change()
+            HelmInitiator(pipes.helm, machineId = "desktop-test", psk = null, range = ProtocolVersion.LOCAL_RANGE).start()
+            return controller.state.value
+        }
+        pair(controller())
+
+        assertEquals("started too late for this link", PairingState.Idle, halfway { hand.start() })
+        assertTrue("left while it was already coming", halfway { hand.leave() } is PairingState.Comparing)
+    }
+
+    @Test
+    fun `a pairing by hand is over when the user leaves or the time is up, even if the timer slept`() {
+        val controller = controller()
+        pair(controller)
+
+        hand.start()
+        hand.leave()
+        assertEquals(1, searches)
+        call(controller)
+        assertEquals(PairingState.Idle, controller.state.value)
+
+        hand.start()
+        handTimer.fire()
+        assertEquals(2, searches)
+        assertFalse(hand.holdsLine())
+
+        hand.start()
+        clock += HandPairing.LIMIT_MS
+        call(controller)
+        assertEquals("a link after the time is an ordinary one", PairingState.Idle, controller.state.value)
+        assertFalse(hand.holdsLine())
+        assertEquals(3, searches)
+        hand.end()
+        assertEquals("ending twice searches once", 3, searches)
+    }
+
+    @Test
+    fun `a link that works ends a pairing by hand, whatever carries it`() {
+        val controller = controller()
+        pair(controller)
+        hand.start()
+
+        connect(controller)
+
+        assertEquals("Wi-Fi still uses the stored key", PairingState.Linked("desktop-test"), controller.state.value)
+        assertFalse(hand.holdsLine())
+    }
 
     @Test
     fun `a first pairing asks the user to compare the desktop's own digits`() {

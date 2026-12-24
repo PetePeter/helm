@@ -41,11 +41,12 @@
     <string name="pairing_handshaking_detail">Your desktop connected. Waiting for it to answer.</string>
     <string name="pairing_failed_title">Pairing failed</string>
     <string name="pairing_failed_not_confirmed">The link ended before your desktop confirmed the digits. Nothing was stored on this phone. Pair again, and confirm on both.</string>
-    <string name="pairing_failed_key_mismatch">%1$s no longer has the same pairing key as this phone, so they cannot link. Pair them again over Wi-Fi, or unpair it here and pair again.</string>
+    <string name="pairing_failed_key_mismatch">%1$s no longer has the same pairing key as this phone, so they cannot link. Tap \"Pair a desktop\" here and pair them again.</string>
     <string name="pairing_retry">Back</string>
 
     <string name="pairing_wait_title">Waiting for your desktop</string>
     <string name="pairing_wait_instruction">This phone is advertising and cannot start pairing on its own. On your desktop, arm pairing for this phone — this screen finishes on its own once it connects.</string>
+    <string name="pairing_wait_not_open">No Bluetooth pairing is running. Start one below, or pair over Wi-Fi. While this phone is linked over Wi-Fi, Bluetooth stays off.</string>
     <string name="pairing_wait_elapsed">Waiting… %1$s</string>
     <string name="pairing_wait_still_waiting">Still waiting. Check Helm is running and pairing is armed on the desktop.</string>
     <string name="pairing_wait_readvertise">Advertise again</string>

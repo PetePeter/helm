@@ -4,6 +4,7 @@ import com.potatomotato.helm.data.Capabilities
 import com.potatomotato.helm.data.HelmPlanSequence
 import com.potatomotato.helm.data.PlanWrite
 import com.potatomotato.helm.link.HelmClient
+import com.potatomotato.helm.link.HelmPairing
 import com.potatomotato.helm.ui.plans.chat.PlanScreen
 import com.potatomotato.helm.ui.plans.chat.PlanSessionLinks
 import com.potatomotato.helm.ui.plans.chat.PlanTab
@@ -13,6 +14,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.potatomotato.helm.R
@@ -69,6 +71,7 @@ internal fun PhoneDestinationContent(state: PhoneScaffoldState, actions: PhoneSc
         Destination.Pairing -> {
             BackHandler(onBack = action.onBackToThread)
             AwaitingDesktopScreen(
+                open = HelmPairing.handPairingOpen.collectAsState().value,
                 linkState = state.linkState,
                 onReadvertise = action.onPairDesktop,
                 onPairAt = action.onPairAt,

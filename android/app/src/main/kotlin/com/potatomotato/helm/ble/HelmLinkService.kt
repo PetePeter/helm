@@ -89,7 +89,10 @@ class HelmLinkService : Service() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
                 BluetoothAdapter.STATE_ON -> recovery.onBluetoothOn()
-                BluetoothAdapter.STATE_OFF -> recovery.onBluetoothOff()
+                BluetoothAdapter.STATE_OFF -> {
+                    recovery.onBluetoothOff()
+                    HelmPairing.endHandPairing()
+                }
             }
         }
     }
@@ -115,6 +118,7 @@ class HelmLinkService : Service() {
         server.session = link
         gattServer = server
         session = link
+        HelmPairing.hangUpBluetooth = { handler.post { session?.forcePairingMode() } }
         // Registered UP FRONT so its state reports are never dropped, and so it
         // is already in place to resume the moment a better transport goes away.
         // Attaching is not the same as being connected — see HelmLink.attach.
@@ -199,6 +203,8 @@ class HelmLinkService : Service() {
         // Android tearing the service down is the one link-lifecycle event the
         // phone can see and the desktop cannot infer.
         HelmLog.i(TAG, "the link service is being destroyed")
+        HelmPairing.hangUpBluetooth = {}
+        HelmPairing.endHandPairing()
         // ONLY Bluetooth's rank: clearing every rank orphaned a live LAN socket,
         // which then blocked all redials as "already connected".
         HelmLink.detachRank(RANK_BLE)

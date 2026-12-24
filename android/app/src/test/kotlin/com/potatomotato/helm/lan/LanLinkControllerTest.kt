@@ -219,6 +219,36 @@ class LanLinkControllerTest {
     }
 
     @Test
+    fun `while a Bluetooth pairing needs the line no known desktop is dialled, and afterwards it is`() {
+        val mac = "10.98.1.21:47475"
+        var mayDial = true
+        var startsDuringDial = true
+        val late = FakeConnection()
+        val attempts = mutableListOf<String>()
+        val dialer = LanLinkSession.Dialer { host, port ->
+            attempts += "$host:$port"
+            // The user starts the pairing while this dial is on its way.
+            if (startsDuringDial) { startsDuringDial = false; mayDial = false; late } else FakeConnection()
+        }
+        val schedule = ManualSchedule()
+        val controller = LanLinkController(
+            MemoryAddresses(mutableMapOf("mac" to listOf(mac))), dialer, DeferredPump(), schedule = schedule, allowDial = { mayDial },
+        )
+        HelmLink.attach(RANK_BLE) {}
+
+        assertFalse(controller.tryConnect("mac"))
+        assertTrue("the late socket is not kept", late.closed)
+        schedule.runNext()
+        controller.resume(listOf("mac"))
+        assertEquals(1, attempts.size)
+        assertEquals("the line stays with Bluetooth", RANK_BLE, HelmLink.holderRank)
+
+        mayDial = true
+        controller.resume(listOf("mac"))
+        assertEquals(RANK_LAN, HelmLink.holderRank)
+    }
+
+    @Test
     fun `pairing by an unreachable address fails without scheduling a redial`() {
         val schedule = ManualSchedule()
         val controller = LanLinkController(MemoryAddresses(mutableMapOf()), FakeDialer(emptyMap()), DeferredPump(), schedule = schedule)

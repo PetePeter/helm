@@ -67,9 +67,13 @@ import kotlinx.coroutines.delay
  * [com.potatomotato.helm.link.PairingState.Comparing] interstitials sit above
  * this screen in HelmHome's routing, so this waiting state simply stops being
  * drawn rather than needing to hand off to them.
+ *
+ * [open]: a Bluetooth pairing is running. It ends by itself after a while, after one look at the digits
+ * and when the user leaves the app, and then the page must not claim to be waiting.
  */
 @Composable
 fun AwaitingDesktopScreen(
+    open: Boolean,
     linkState: LinkState,
     onReadvertise: () -> Unit,
     onPairAt: (address: String) -> Unit,
@@ -82,21 +86,23 @@ fun AwaitingDesktopScreen(
             modifier = Modifier.fillMaxSize().padding(HelmSpacing.Xl),
             contentAlignment = Alignment.Center,
         ) {
-            AwaitingDesktopBody(linkState = linkState, onReadvertise = onReadvertise, onPairAt = onPairAt, onCancel = onBack)
+            AwaitingDesktopBody(open = open, onReadvertise = onReadvertise, onPairAt = onPairAt, onCancel = onBack)
         }
     }
 }
 
 @Composable
 private fun AwaitingDesktopBody(
-    linkState: LinkState,
+    open: Boolean,
     onReadvertise: () -> Unit,
     onPairAt: (address: String) -> Unit,
     onCancel: () -> Unit,
 ) {
+    if (open) KeepScreenOn()
     var elapsedSeconds by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) {
-        while (true) {
+    LaunchedEffect(open) {
+        elapsedSeconds = 0
+        while (open) {
             delay(1_000)
             elapsedSeconds++
         }
@@ -124,19 +130,19 @@ private fun AwaitingDesktopBody(
     ) {
         // The app bar above already carries the title and the live LinkBadge;
         // repeating either here would be the same fact said twice on one screen.
-        CircularProgressIndicator(color = HelmColors.Accent)
+        if (open) CircularProgressIndicator(color = HelmColors.Accent)
 
         // The one instruction that used to live nowhere in the app: pairing
         // does not progress from this side, so the user needs to be told,
         // explicitly, to go act on the desktop.
         Text(
-            text = stringResource(R.string.pairing_wait_instruction),
+            text = stringResource(if (open) R.string.pairing_wait_instruction else R.string.pairing_wait_not_open),
             color = HelmColors.Dim,
             style = MaterialTheme.typography.bodyLarge,
             textAlign = TextAlign.Center,
         )
 
-        Text(
+        if (open) Text(
             text = stringResource(R.string.pairing_wait_elapsed, formatElapsed(elapsedSeconds)),
             color = HelmColors.Faint,
             style = MaterialTheme.typography.bodySmall,
@@ -151,7 +157,7 @@ private fun AwaitingDesktopBody(
             )
         }
 
-        AnimatedVisibility(visible = showPoked) {
+        AnimatedVisibility(visible = showPoked && open) {
             Text(
                 text = stringResource(R.string.pairing_wait_readvertised),
                 color = HelmColors.Accent,

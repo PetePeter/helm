@@ -104,6 +104,33 @@ On the phone (`PairingController`):
   the phone was on. The typed address is never redialled, and a redial never
   interrupts a pairing. The failure page goes away once that desktop is linked again.
 
+## Pairing a known computer again over Bluetooth
+
+Over Bluetooth the computer calls the phone, and nothing on the wire says whether it wants to pair or
+to link again. So the user's tap decides (`HandPairing`): *Pair a desktop* or *Advertise again* opens
+a pairing, and while it is open a Bluetooth link gets no stored key. It ends in the six digits or in
+nothing. The old key is replaced only when both ends confirmed.
+
+- Decided once per link, when it arrives. A link that is already shaking hands keeps its rule.
+- It ends with a working link, a refusal, a cancel, a link that ends after the digits were shown,
+  leaving the page or the app, Bluetooth going off, the link service stopping, a Wi-Fi pairing, or
+  after 5 minutes. Digits on screen may finish: they get 5 minutes of their own. It lives in memory only.
+- The screen stays on while the page waits and while the digits are shown: a screen that times out would
+  count as leaving the app. Locking the phone by hand still ends a waiting pairing.
+- A caller that fails before the digits does not end it: another known computer may call first.
+- While it is open the phone dials no known computer by itself, because Wi-Fi would take the line from
+  Bluetooth. Every end without a working link hangs up and starts the search again.
+- It does not start while Wi-Fi carries the link: Bluetooth is off then, and that link stays as it is.
+- While it is open, a known computer cannot link again over Bluetooth, and after its failed try it may
+  ignore the phone for up to a minute.
+- Arming only the desktop is not enough for a phone that still has a key; the tap on the phone is needed.
+
+**An attacker nearby** can call while the pairing is open, under any computer's name, and make the phone
+show digits. No desktop shows the same ones; relaying to the real desktop gives two different codes,
+with a chance of one in a million per try, and one tap allows one look at digits. Failed key proofs
+never open a pairing and never drop a key. What remains: a user who confirms without comparing, as in
+any first pairing, and somebody who blocks the line so that no pairing succeeds.
+
 ## Identity is `machineId`, never the BLE address
 
 Android rotates a peripheral's advertised address for privacy. Keying the registry

@@ -48,6 +48,7 @@ fun PairingScreen(
     onCancel: () -> Unit,
     confirmed: Boolean = false,
 ) {
+    KeepScreenOn()
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(HelmSpacing.Lg),

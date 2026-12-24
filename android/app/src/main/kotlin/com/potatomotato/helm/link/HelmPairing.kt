@@ -1,7 +1,9 @@
 package com.potatomotato.helm.link
 
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.os.SystemClock
+import com.potatomotato.helm.ble.BluetoothAccess
 import com.potatomotato.helm.ble.HelmLink
 import com.potatomotato.helm.ble.LinkScheduler
 import com.potatomotato.helm.ble.LinkState
@@ -117,6 +119,22 @@ object HelmPairing {
         log = { message -> HelmLog.i(HelmLog.WIRE, message) },
     )
 
+    /** Drops the Bluetooth link and advertises again. Set by the link service while it lives. */
+    @Volatile var hangUpBluetooth: () -> Unit = {}
+
+    private val hand = HandPairing(
+        scheduler = CoroutineScheduler(scope),
+        now = SystemClock::elapsedRealtime,
+        onEnded = {
+            HelmLog.i(HelmLog.CHANNEL, "the pairing started by hand over Bluetooth is over")
+            hangUpBluetooth()
+            rearm("the Bluetooth pairing ended")
+        },
+    )
+
+    /** Whether a Bluetooth pairing the user started is open. */
+    val handPairingOpen: StateFlow<Boolean> = hand.open
+
     /** What the pairing screen renders. Idle until the first link comes up. */
     val state: StateFlow<PairingState>
         get() = requireController().state
@@ -184,7 +202,7 @@ object HelmPairing {
         val watcher = AndroidNetworkWatcher(context.applicationContext)
         lan = LanLinkController(
             addresses = addresses,
-            allowDial = { TransportPreferences.preference.value.allowsLan },
+            allowDial = { TransportPreferences.preference.value.allowsLan && !hand.holdsLine() },
             allowRetry = { policy.phase.value.lanRetry },
             // A network appearing is when a dial can first succeed, and a
             // reason to search again for a phone that had given up. Only its
@@ -209,6 +227,9 @@ object HelmPairing {
         // case), which never sees a Bluetooth link-up to trigger one.
         policy.onSearchStarted = {
             scope.launch(Dispatchers.IO) { lan?.resume(chosenFirst(keys.pairedMachineIds())) }
+        }
+        scope.launch {
+            TransportPreferences.preference.collect { if (!it.allowsBluetooth) hand.end() }
         }
         // A change has to reach the live socket: gating the next dial alone
         // would leave a LAN link running for hours after it was switched off.
@@ -245,6 +266,7 @@ object HelmPairing {
             machineId = PhoneIdentity.machineId(context),
             scheduler = CoroutineScheduler(scope),
             onInbound = client::onInbound,
+            hand = hand,
             // LAUNCHED, not inline: onEstablished fires from inside the channel's
             // own machinery, and sending bytes back into it from that stack frame
             // is re-entrancy the channel never promised to survive.
@@ -335,6 +357,23 @@ object HelmPairing {
 
     fun cancel() = requireController().cancel()
 
+    /**
+     * The user asked to pair over Bluetooth; see [HandPairing]. Not while Wi-Fi carries the link or
+     * Bluetooth may not run: nobody could call, and the old computers would wait for nothing.
+     */
+    fun startHandPairing(context: Context) {
+        val radioOn = context.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true
+        val possible = radioOn && BluetoothAccess.granted.value &&
+            TransportPreferences.preference.value.allowsBluetooth && energy.phase.value != LinkEnergyPolicy.Phase.OnLan
+        if (possible) hand.start() else hand.end()
+    }
+
+    /** The user left the pairing page or the app. */
+    fun leaveHandPairing() = hand.leave()
+
+    /** Bluetooth is gone, so no pairing can come over it. */
+    fun endHandPairing() = hand.end()
+
     fun dismissFailure() = requireController().dismissFailure()
 
     fun forget(desktopId: String) {
@@ -359,7 +398,12 @@ object HelmPairing {
      */
     fun pairAt(address: String) {
         val target = if (':' in address) address else "$address:$PAIRING_PORT"
-        scope.launch(Dispatchers.IO) { lan?.pairAt(target) }
+        // Settled, not ended: the search that follows an end would race this dial for the line.
+        val wasByHand = hand.open.value
+        hand.settle()
+        scope.launch(Dispatchers.IO) {
+            if (lan?.pairAt(target) != true && wasByHand) rearm("nobody answered at the typed address")
+        }
     }
 
     fun use(desktopId: String) {
@@ -410,7 +454,7 @@ object HelmPairing {
         val rank = HelmLink.holderRank ?: return
         val pairAfresh = rank == RANK_LAN && lan?.pairing == true
         val onEnded = { if (pairAfresh) lan?.pairingFailed() }
-        pipe = HelmLinkPipe(scope, rank, onEnded).also { requireController().attach(it, pairAfresh) }
+        pipe = HelmLinkPipe(scope, rank, onEnded).also { requireController().attach(it, pairAfresh, overBluetooth = rank == RANK_BLE) }
     }
 
     private fun detach() {

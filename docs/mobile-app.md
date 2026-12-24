@@ -91,6 +91,9 @@ removes.
   **One at a time is reported here, never enforced here**: the phone advertises
   and the desktop connects, so the radio itself refuses a second central
   (`BleLinkSession.onCentralConnected`) and advertising stops once linked.
+- **Pair a desktop** — opens a Bluetooth pairing that asks for the six digits even if the phone still has
+  a key for that computer; see [mobile-pairing.md](mobile-pairing.md#pairing-a-known-computer-again-over-bluetooth).
+  The page says so when no pairing is running, for instance after leaving the app or while linked over Wi-Fi.
 - **Statistics** — a root surface independent of the selected session. The
   Timesheet view shows every project's You, AI and token totals, then drills
   into folder rows with the same hour, day, week and month periods as desktop.

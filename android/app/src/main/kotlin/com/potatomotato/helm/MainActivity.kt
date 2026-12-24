@@ -139,6 +139,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         showOverLockScreen(false)
+        if (!isChangingConfigurations) HelmPairing.leaveHandPairing()
         // The key-up of a held talk key never reaches a stopped activity.
         if (PttKey.held || VoiceCallService.call.value?.state?.pttHeld == true) {
             redKeyHeld = false

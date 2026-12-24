@@ -185,6 +185,10 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
     LaunchedEffect(homeState.destination) {
         if (homeState.destination != Destination.Thread) sessionSwipeOffset.snapTo(0f)
     }
+    // Here and not on the page itself: the pairing steps take the whole home screen away without the user leaving.
+    LaunchedEffect(homeState.destination) {
+        if (homeState.destination != Destination.Pairing) HelmPairing.leaveHandPairing()
+    }
     val sessionFilterUi = SessionListFilterUi(
         filter = filter,
         visible = SessionRows.showFilter(unfilteredSessions, filter),

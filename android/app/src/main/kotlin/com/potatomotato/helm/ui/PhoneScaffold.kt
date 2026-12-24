@@ -224,6 +224,8 @@ internal fun phoneScaffoldActions(input: PhoneActionContext): PhoneScaffoldActio
     val planDir = input.planDirPath
 
     val onPairDesktop = {
+        // Before the old link is dropped, so whoever calls next belongs to this pairing.
+        HelmPairing.startHandPairing(appContext)
         HelmLinkService.forcePairingMode(appContext)
         home.destination = Destination.Pairing
     }

@@ -70,6 +70,7 @@ class PairingController(
      * arrived. Empty by default so existing wiring and tests compile untouched.
      */
     private val onLinked: () -> Unit = {},
+    private val hand: HandPairing = HandPairing(scheduler, now = { 0L }),
     private val openChannel: (
         pipe: BytePipe,
         listener: SecureChannelListener,
@@ -91,6 +92,9 @@ class PairingController(
     private val lock = Any()
 
     @Volatile private var channel: SecureChannel? = null
+
+    /** Set while the link belongs to a pairing the user started over Bluetooth. */
+    @Volatile private var handLink: HandPairing.Link? = null
 
     /** The key of the pairing this phone's user confirmed, until the desktop's user did too. */
     private var unstored: Unstored? = null
@@ -117,18 +121,27 @@ class PairingController(
      * [pairAfresh] only when the user asked to pair on this very link: a stored key is then not
      * offered, so a computer that lost its half can be paired again. The stored key stays until
      * the new one replaces it.
+     *
+     * A link [overBluetooth] was opened by the computer, so there it depends on [HandPairing]. It is
+     * decided here, once: a pairing started or ended during the handshake changes nothing for this link.
      */
-    fun attach(pipe: BytePipe, pairAfresh: Boolean = false) {
+    fun attach(pipe: BytePipe, pairAfresh: Boolean = false, overBluetooth: Boolean = false) {
         HelmLog.i(HelmLog.CHANNEL, "handshake beginning on a fresh link")
         channel?.close("replaced by a new link")
+        lateinit var opened: SecureChannel
+        val byHand = if (overBluetooth) hand.takeLink { opened.close("the pairing took too long") } else null
+        handLink = byHand
+        val passOver = pairAfresh || byHand != null
         // Who is calling is known only once the computer has said so; with no key at all it can only be new.
+        // A known one may call during a pairing by hand and fail; that must not take the page away.
         val newPairing = pairAfresh || store.pairedMachineIds().isEmpty()
         // A link that comes back by itself must not wipe a failure nobody has read yet.
         if (newPairing || _state.value !is PairingState.Failure) {
             _state.value = PairingState.Handshaking(newPairing)
         }
-        channel = openChannel(pipe, this) { desktopId -> if (pairAfresh) null else storedKey(desktopId) }
-            .also { it.start() }
+        opened = openChannel(pipe, this) { desktopId -> storedKey(desktopId).takeUnless { passOver } }
+        channel = opened
+        opened.start()
     }
 
     /** The channel asks this as soon as the computer has named itself, before any proof. */
@@ -185,6 +198,7 @@ class PairingController(
     }
 
     private fun showLinked(desktopId: String) {
+        hand.settle()
         failedProofs.remove(desktopId)
         _state.value = PairingState.Linked(desktopId)
     }
@@ -193,6 +207,7 @@ class PairingController(
     fun cancel() {
         // Their own choice, so it is not reported back to them as a failure.
         synchronized(lock) { unstored = null }
+        hand.end()
         channel?.close("pairing cancelled by the user")
     }
 
@@ -237,6 +252,7 @@ class PairingController(
                 "SAS confirmation required: ${channel.sasConfirmationRequired}",
         )
         if (channel.sasConfirmationRequired) {
+            handLink?.digitsShown()
             _state.value = PairingState.Comparing(channel.peerMachine, channel.sas)
         } else {
             showLinked(channel.peerMachine)
@@ -282,6 +298,10 @@ class PairingController(
                 _state.value !is PairingState.Failure -> _state.value = PairingState.Idle
             }
         }
+        // Outside the lock: this may start the search for the old computers again.
+        val byHand = handLink
+        handLink = null
+        byHand?.ended()
     }
 
     private companion object {

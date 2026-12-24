@@ -58,7 +58,8 @@ class LanLinkController(
         { delayMs, action -> Thread({ Thread.sleep(delayMs); action() }, "helm-lan-retry").apply { isDaemon = true }.start() },
     /**
      * Whether the user is letting the network carry the link — false under the
-     * Bluetooth-only setting. Read at each decision rather than captured, so a
+     * Bluetooth-only setting, and while a pairing over Bluetooth needs the line
+     * (see HandPairing). Read at each decision rather than captured, so a
      * change takes effect on the next dial without re-wiring anything.
      *
      * Defaults to true: a build that never wires the setting dials as before.
@@ -139,7 +140,7 @@ class LanLinkController(
             // Remembered so switching back to Auto has a desktop to redial —
             // but never over one already chosen.
             if (lastMachineId == null) lastMachineId = machineId
-            log("not dialling: the network is switched off by preference")
+            log("not dialling: switched off by preference, or a Bluetooth pairing is open")
             return false
         }
         val lan = dial(machineId, replaces)
@@ -265,6 +266,11 @@ class LanLinkController(
             // The session keeps the connection; a second handle to it here would
             // be a way to close it behind the session's back.
             if (lan.connect(known) == null) return null
+            // Forbidden while it was dialling: attached now, it would take the line from a Bluetooth pairing.
+            if (!forPairing && !allowDial()) {
+                lan.close()
+                return null
+            }
             // Attached AFTER the socket is open, never before: a rank that is
             // registered but cannot carry bytes would silently swallow every send.
             synchronized(lock) {
