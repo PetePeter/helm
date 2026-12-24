@@ -48,6 +48,10 @@ export class SessionQuotaUsageTracker {
     if (session) this.applyHeld(session);
   };
 
+  private readonly onSessionRemoved = (event: { sessionId?: string }): void => {
+    if (typeof event?.sessionId === 'string') this.ledger.forgetSession(event.sessionId);
+  };
+
   constructor(options: SessionQuotaUsageTrackerOptions) {
     this.sessionManager = options.sessionManager;
     this.ledger = options.ledger;
@@ -65,6 +69,7 @@ export class SessionQuotaUsageTracker {
     if (this.started) return;
     this.started = true;
     this.sessionManager.on('session:added', this.onSessionAdded);
+    this.sessionManager.on('session:removed', this.onSessionRemoved);
     // Sessions restored from disk were added before this tracker existed and
     // their rows carry no quota; the ledger still holds the last known reading.
     for (const session of this.sessionManager.getAllSessions()) this.applyHeld(session);
@@ -82,7 +87,7 @@ export class SessionQuotaUsageTracker {
     const scope = session ? this.ledger.scopeForSession(session) : null;
     if (!session || !scope) return false;
 
-    if (snapshot && this.ledger.record(scope, snapshot)) {
+    if (snapshot && this.ledger.record(scope, snapshot, sessionId)) {
       const previous = this.histories.get(scope);
       // Stamped with when it was measured: a re-read of an old reading must not look like new data.
       const history = appendQuotaHistory(previous ?? [], snapshot, snapshot.measuredAtEpochMs);
@@ -109,6 +114,7 @@ export class SessionQuotaUsageTracker {
     if (!this.started) return;
     this.started = false;
     this.sessionManager.off('session:added', this.onSessionAdded);
+    this.sessionManager.off('session:removed', this.onSessionRemoved);
     if (this.resetTimer) clearTimeout(this.resetTimer);
     this.resetTimer = undefined;
     this.histories.clear();

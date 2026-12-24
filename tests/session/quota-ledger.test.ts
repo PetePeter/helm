@@ -375,3 +375,79 @@ describe('SessionQuotaUsageTracker over the ledger', () => {
     second.tracker.stop();
   });
 });
+
+describe('a usage reset inside an open window', () => {
+  const windows = { fiveResetsAt: T0 + 4 * HOUR, weekResetsAt: T0 + 48 * HOUR };
+
+  function rig(clock: { now: number }) {
+    const store = new SessionStore();
+    for (const id of ['worker', 'idle', 'idle-2']) store.sessions.set(id, session(id, 'claude-a'));
+    const ledger = makeLedger(clock);
+    const tracker = new SessionQuotaUsageTracker({ sessionManager: store, ledger, now: () => clock.now });
+    /** One statusline: stamped on arrival, as the MCP server does. */
+    const post = (id: string, atMin: number, five: number, week: number, over: Partial<typeof windows> = {}) => {
+      clock.now = T0 + atMin * MIN;
+      tracker.report(id, reading(clock.now, { ...windows, ...over, five, week }));
+      return [ledger.get('acct-1')?.fiveHour?.usedPercent, ledger.get('acct-1')?.weekly.usedPercent];
+    };
+    return { post };
+  }
+
+  it('takes a lower weekly at once when the 5h window is a later one, also over a stuck saved reading', () => {
+    const clock = { now: T0 };
+    rig(clock).post('worker', 0, 50, 80);
+    const { post } = rig(clock); // restarted: only the saved reading is left
+    expect(post('worker', 10, 2, 1, { fiveResetsAt: T0 + 5 * HOUR })).toEqual([2, 1]);
+    // An older payload from the window before must not bring the old level back.
+    expect(post('idle', 11, 50, 80)).toEqual([2, 1]);
+    expect(post('idle-2', 14, 49, 80)).toEqual([2, 1]);
+  });
+
+  it('takes a later 5h window at once even when the weekly reset moved earlier', () => {
+    const clock = { now: T0 };
+    rig(clock).post('worker', 0, 50, 80);
+    const { post } = rig(clock);
+    expect(post('worker', 10, 2, 1, { fiveResetsAt: T0 + 5 * HOUR, weekResetsAt: T0 + 40 * HOUR })).toEqual([2, 1]);
+  });
+
+  it('does not take a reset time that moved by seconds for a new window', () => {
+    const { post } = rig({ now: T0 });
+    post('worker', 0, 50, 80);
+    const rounded = { fiveResetsAt: windows.fiveResetsAt + 1000, weekResetsAt: windows.weekResetsAt + 1000 };
+    expect(post('idle', 1, 40, 70, rounded)).toEqual([50, 80]);
+    expect(post('idle', 5, 40, 70)).toEqual([50, 80]); // rounding does not make a resend news
+  });
+
+  it('takes a drop under unchanged reset times once it has lasted, whatever an idle session resends', () => {
+    const { post } = rig({ now: T0 });
+    post('idle', 0, 50, 80);
+    post('worker', 0, 50, 80);
+    expect(post('worker', 10, 2, 1)).toEqual([50, 80]);
+    expect(post('idle', 11, 50, 80)).toEqual([50, 80]);
+    expect(post('worker', 12, 2, 1)).toEqual([2, 1]);
+    expect(post('idle', 13, 50, 80)).toEqual([2, 1]);
+  });
+
+  it('never follows an idle session that keeps resending an old lower payload', () => {
+    const { post } = rig({ now: T0 });
+    post('idle', 0, 40, 70);
+    post('worker', 1, 50, 80);
+    for (const at of [2, 3, 6, 10]) expect(post('idle', at, 40, 70)).toEqual([50, 80]);
+  });
+
+  it('drops a pending fall when another session newly reports the held level', () => {
+    const { post } = rig({ now: T0 });
+    post('worker', 0, 50, 80);
+    post('worker', 5, 49, 80); // two posts that arrived in the wrong order
+    expect(post('idle', 6, 51, 80)).toEqual([51, 80]);
+    expect(post('worker', 8, 49, 80)).toEqual([51, 80]);
+  });
+
+  it('recovers after a restart with unchanged reset times once lower readings keep moving', () => {
+    const clock = { now: T0 };
+    rig(clock).post('worker', 0, 50, 80);
+    const { post } = rig(clock);
+    expect(post('worker', 10, 2, 1)).toEqual([50, 80]);
+    expect(post('worker', 13, 3, 1)).toEqual([3, 1]);
+  });
+});
