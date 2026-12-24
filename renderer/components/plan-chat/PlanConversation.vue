@@ -1,0 +1,104 @@
+<script setup lang="ts">
+/** Talk to a plan: who is on it, the conversation, and its notebook (docs/plan-chat.md). */
+import { computed, nextTick, ref, toRef } from 'vue';
+import AppButton from '../common/AppButton.vue';
+import EmptyState from '../common/EmptyState.vue';
+import PlanChatComposer from './PlanChatComposer.vue';
+import PlanChatMembers from './PlanChatMembers.vue';
+import PlanChatThread from './PlanChatThread.vue';
+import PlanNotebook from './PlanNotebook.vue';
+import { usePlanChat } from '../../composables/usePlanChat.js';
+
+const props = defineProps<{ planId: string }>();
+const chat = usePlanChat(toRef(props, 'planId'));
+const { plan, members, entries, more, notebook, readError, notebookError, sendError, sending, loadingOlder, target, draft } = chat;
+const thread = ref<InstanceType<typeof PlanChatThread> | null>(null);
+const composer = ref<InstanceType<typeof PlanChatComposer> | null>(null);
+
+const pickedSession = computed(() => target.value.kind === 'session' ? target.value.sessionId : null);
+const teamText = computed(() => {
+  const count = members.value.length;
+  if (count === 0) return 'Nobody on it';
+  return count === 1 ? '1 session' : `Huddle, ${count} sessions`;
+});
+
+function pickMember(sessionId: string): void {
+  chat.setTarget({ kind: 'session', sessionId });
+  composer.value?.focus();
+}
+
+async function send(): Promise<void> {
+  // The user wants to see the own message, wherever the thread was scrolled to.
+  if (await chat.send()) {
+    await nextTick();
+    thread.value?.toEnd();
+  }
+}
+</script>
+
+<template>
+  <section class="plan-conversation" aria-label="Plan conversation">
+    <EmptyState v-if="!plan && !readError" title="Loading the conversation…" loading />
+    <EmptyState v-else-if="!plan" title="The conversation could not be loaded" :hint="readError">
+      <template #action><AppButton variant="secondary" size="sm" class="focusable" @click="chat.refresh()">Try again</AppButton></template>
+    </EmptyState>
+    <template v-else>
+      <header class="plan-conversation__head">
+        <strong class="plan-conversation__title">{{ plan.title }}</strong>
+        <span class="plan-conversation__team">{{ teamText }} · {{ plan.status }}</span>
+      </header>
+      <div class="plan-conversation__columns">
+        <div class="plan-conversation__column plan-conversation__column--members">
+          <h3 class="plan-conversation__bar">On this plan</h3>
+          <PlanChatMembers :members="members" :open="plan.open" :selected-id="pickedSession" @pick="pickMember" />
+        </div>
+        <div class="plan-conversation__column plan-conversation__column--main">
+          <h3 class="plan-conversation__bar">Chat</h3>
+          <p v-if="readError" class="plan-conversation__error" role="alert">Not up to date: {{ readError }}</p>
+          <EmptyState v-if="!entries.length" class="plan-conversation__empty" title="No messages yet" :hint="plan.open ? 'Write to everyone, ask a question, or pick one session.' : undefined" />
+          <PlanChatThread v-else ref="thread" :entries="entries" :more="more" :loading-older="loadingOlder" @older="chat.loadOlder()" />
+          <PlanChatComposer
+            v-if="plan.open"
+            ref="composer"
+            v-model:draft="draft"
+            :members="members"
+            :target="target"
+            :sending="sending"
+            :error="sendError"
+            @target="chat.setTarget"
+            @send="send"
+          />
+          <p v-else class="plan-conversation__closed">This plan is closed, so nobody would read a new message.</p>
+        </div>
+        <div class="plan-conversation__column plan-conversation__column--notebook">
+          <h3 class="plan-conversation__bar">Notebook</h3>
+          <p v-if="notebookError" class="plan-conversation__error" role="alert">The notebook could not be read: {{ notebookError }}</p>
+          <PlanNotebook v-if="notebook" :notebook="notebook" />
+        </div>
+      </div>
+    </template>
+  </section>
+</template>
+
+<style scoped>
+.plan-conversation { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; overflow: hidden; container-type: inline-size; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-primary); color: var(--text-primary); font-size: var(--font-size-sm); }
+.plan-conversation > .empty-state { flex: 1; }
+.plan-conversation__head { display: flex; min-width: 0; flex: none; align-items: baseline; gap: var(--spacing-md); padding: 10px var(--spacing-md); border-bottom: 1px solid var(--border); background: var(--bg-secondary); }
+.plan-conversation__title { overflow: hidden; font-size: var(--font-size-md); text-overflow: ellipsis; white-space: nowrap; }
+.plan-conversation__team { flex: none; color: var(--text-secondary); }
+.plan-conversation__columns { display: grid; min-height: 0; flex: 1; grid-template-columns: minmax(150px, 18fr) minmax(0, 49fr) minmax(200px, 33fr); }
+.plan-conversation__column { display: flex; min-width: 0; min-height: 0; flex-direction: column; border-right: 1px solid var(--border); }
+.plan-conversation__column--notebook { border-right: 0; }
+.plan-conversation__bar { flex: none; margin: 0; padding: var(--spacing-sm) var(--spacing-md); border-bottom: 1px solid var(--border); background: var(--bg-secondary); color: var(--text-secondary); font-size: var(--font-size-sm); font-weight: 400; }
+.plan-conversation__empty { flex: 1; }
+.plan-conversation__error { flex: none; margin: 0; padding: var(--spacing-sm) var(--spacing-md); color: var(--danger); }
+.plan-conversation__closed { flex: none; margin: 0; padding: var(--spacing-sm) var(--spacing-md); border-top: 1px solid var(--border); color: var(--text-secondary); }
+
+/* The pop-out planner can be narrow: people become a row on top, the notebook goes below. */
+@container (max-width: 680px) {
+  .plan-conversation__columns { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) minmax(0, 30%); }
+  .plan-conversation__column { border-right: 0; border-bottom: 1px solid var(--border); }
+  .plan-conversation__column--members :deep(.plan-chat-members) { flex-direction: row; }
+  .plan-conversation__column--members :deep(.plan-chat-member) { width: 170px; }
+}
+</style>

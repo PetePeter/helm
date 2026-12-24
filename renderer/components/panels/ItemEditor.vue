@@ -17,6 +17,8 @@ import PlanChip from '../chips/PlanChip.vue';
 import { attachmentsClient, dialogClient } from '../../ipc/clients.js';
 import { usePlanEditorLinks } from '../../composables/usePlanEditorLinks.js';
 import { copyPlanRef } from '../../composables/useCopyPlanRef.js';
+import PlanConversation from '../plan-chat/PlanConversation.vue';
+import { usePlanChatStore, type PlanEditorTab } from '../../stores/plan-chat.js';
 
 export interface PlanCallbacks {
   onSave: (updates: { title: string; description: string; status: PlanStatus; stateInfo?: string; type?: 'bug' | 'feature' | 'research'; size?: PlanSize }) => void;
@@ -93,6 +95,7 @@ const stateInfoRef = ref<HTMLInputElement | null>(null);
 const typeSelectRef = ref<HTMLSelectElement | null>(null);
 const sizeSelectRef = ref<HTMLSelectElement | null>(null);
 const fieldsRef = ref<HTMLElement | null>(null);
+const conversationRef = ref<HTMLElement | null>(null);
 const bodyPromptRef = ref<InstanceType<typeof PromptTextarea> | null>(null);
 
 const attachments = ref<PlanAttachment[]>([]);
@@ -103,6 +106,10 @@ const attachmentError = ref('');
 const links = usePlanEditorLinks(toRef(props, 'planId'), computed(() => props.visible));
 const members = computed(() => planMembers(links.claims.value, state.sessions));
 const blockerPick = ref('');
+const planChat = usePlanChatStore();
+const TABS: ReadonlyArray<{ id: PlanEditorTab; label: string }> = [{ id: 'details', label: 'Details' }, { id: 'conversation', label: 'Conversation' }];
+/** A plan not saved yet has nobody to talk to. */
+const tab = computed<PlanEditorTab>(() => props.planId ? planChat.tab : 'details');
 const activePlanStatus = computed<PlanStatus>(() => (
   stateSelectRef.value?.disabled ? props.planStatus : status.value
 ));
@@ -219,7 +226,22 @@ watch([label, text, status, stateInfo, type, size], () => {
   scheduleAutoSave();
 }, { flush: 'post' });
 
+function selectTab(next: PlanEditorTab): void {
+  planChat.setTab(next);
+  if (next === 'details') void nextTick(applyFocus);
+}
+
+/** The conversation's own controls, for the gamepad. They come and go, so they are looked up per press. */
+function moveConversationFocus(step: 1 | -1): void {
+  const controls = [...conversationRef.value?.querySelectorAll<HTMLElement>('.focusable:not(:disabled)') ?? []];
+  if (!controls.length) return;
+  const at = controls.indexOf(document.activeElement as HTMLElement);
+  controls[at < 0 ? 0 : (at + step + controls.length) % controls.length].focus();
+}
+
 function applyFocus(): void {
+  // The conversation puts the cursor in its message box by itself.
+  if (tab.value === 'conversation') return;
   const elements = focusableElements.value;
   if (focusIndex.value >= elements.length) focusIndex.value = 0;
   elements[focusIndex.value]?.focus();
@@ -227,6 +249,7 @@ function applyFocus(): void {
 
 function handleButton(button: string): boolean {
   const dir = button === 'DPadUp' || button === 'ArrowUp' ? 'up' : button === 'DPadDown' || button === 'ArrowDown' ? 'down' : null;
+  if (dir && tab.value === 'conversation') { moveConversationFocus(dir === 'down' ? 1 : -1); return true; }
   if (dir === 'down') { focusIndex.value = (focusIndex.value + 1) % focusableElements.value.length; applyFocus(); return true; }
   if (dir === 'up') { const len = focusableElements.value.length; focusIndex.value = (focusIndex.value - 1 + len) % len; applyFocus(); return true; }
   if (button === 'A') { const active = document.activeElement; if (active?.tagName === 'BUTTON') (active as HTMLButtonElement).click(); return true; }
@@ -299,6 +322,8 @@ function doAutoSave(): void {
 function getHasUnsavedChanges(): boolean { return hasUnsavedChanges.value; }
 
 function onKeyDown(e: KeyboardEvent): void {
+  // Save closes the editor, which nobody means while writing a message.
+  if (tab.value === 'conversation' && e.key !== 'Escape') return;
   if ((e.key === 's' || e.key === 'S') && (e.ctrlKey || e.metaKey)) { e.preventDefault(); onSave(); }
   else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); onSave(); }
   else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onEscape(); }
@@ -372,18 +397,35 @@ defineExpose({ handleButton, hasUnsavedChanges: getHasUnsavedChanges });
   <div v-if="visible" class="item-editor-backdrop" @mousedown.self="onEscape">
   <div
     class="item-editor item-editor--plan"
+    :class="{ 'item-editor--conversation': tab === 'conversation' }"
     role="dialog"
     aria-modal="true"
     @keydown="onKeyDown"
   >
     <div class="item-editor-header">
       <span class="item-editor-title">{{ titleText }}</span>
+      <div v-if="planId" class="item-editor-tabs" role="tablist" aria-label="Plan">
+        <button
+          v-for="entry in TABS"
+          :key="entry.id"
+          type="button"
+          role="tab"
+          class="item-editor-tab"
+          :class="{ 'item-editor-tab--active': tab === entry.id }"
+          :aria-selected="tab === entry.id"
+          @click="selectTab(entry.id)"
+        >{{ entry.label }}</button>
+      </div>
       <span v-if="saveStatus !== 'clean'" class="plan-save-status" :class="`plan-save-status--${saveStatus}`">{{ saveStatusText }}</span>
       <button type="button" class="item-editor-close" title="Close (Esc)" aria-label="Close" @click="onEscape">✕</button>
     </div>
     <div v-if="planMetaText" class="item-editor-plan-meta">{{ planMetaText }}</div>
 
-    <div class="item-editor-columns">
+    <!-- The form stays mounted behind the conversation, so half-typed details survive a look at the other tab. -->
+    <div v-if="planId && tab === 'conversation'" ref="conversationRef" class="item-editor-conversation">
+      <PlanConversation :plan-id="planId" />
+    </div>
+    <div v-show="tab === 'details'" class="item-editor-columns">
       <div ref="fieldsRef" class="item-editor-fields">
         <label class="item-editor-field">
           <span class="item-editor-field__label">Title</span>
@@ -484,7 +526,7 @@ defineExpose({ handleButton, hasUnsavedChanges: getHasUnsavedChanges });
         />
       </div>
     </div>
-    <div class="item-editor-footer item-editor-actions">
+    <div v-show="tab === 'details'" class="item-editor-footer item-editor-actions">
       <AppButton variant="danger" size="sm" v-if="!showSuggestionActions" @click="onDelete">Archive</AppButton>
       <AppButton variant="secondary" size="sm" v-if="planHumanId" :title="`Copy reference ${planHumanId}`" @click="copyPlanRef(planHumanId, label)">⧉ Copy ref</AppButton>
       <span class="item-editor-footer__spacer" />
@@ -523,6 +565,14 @@ defineExpose({ handleButton, hasUnsavedChanges: getHasUnsavedChanges });
   border-radius: 8px;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
 }
+
+.item-editor--conversation { width: min(1280px, 96vw); height: min(860px, 92vh); }
+.item-editor-conversation { display: flex; min-height: 0; flex: 1; }
+.item-editor-tabs { display: flex; gap: 4px; }
+.item-editor-tab { padding: 5px 11px; border: 0; border-radius: 999px; background: transparent; color: var(--text-secondary); font: inherit; font-size: var(--font-size-sm); cursor: pointer; }
+.item-editor-tab:hover { background: var(--bg-hover); }
+.item-editor-tab--active, .item-editor-tab--active:hover { background: var(--accent-tint); color: var(--accent); }
+.item-editor-tab:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 .item-editor-columns {
   flex: 1;

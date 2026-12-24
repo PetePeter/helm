@@ -109,7 +109,9 @@ user's own phone.
 Skip a `from` you do not know.
 
 `members` has the sessions on the plan now, the lead first: `activity`, `frozen`, `outOfQuota`, and `taken`,
-the note it works on. `plan.open: false` means the plan is done: show the conversation, hide the input.
+the note it works on. `taken.releasesAt` is when Helm takes the note back; show it as minutes left. It moves with
+new evidence, and is absent when no limit is known; the notes in the notebook carry it too. `plan.open: false`
+means the plan is done: show the conversation, hide the input.
 
 **Colours.** Each person has a `colour`: 1, 2, 3 and so on. It is decided here, so desktop and phone agree; each
 screen maps the numbers to its own palette and repeats it past the end. A session keeps its number while
@@ -118,7 +120,8 @@ it is on the plan. The number of one that left may go to the next, and `0` means
 ### The notebook
 
 `open` is the pool in the order it is taken, the user's questions first. `facts`, `deadEnds` and `other`
-are newest first. A note without `author` is the user's. Every guess is shown: the
+are newest first. A note without `author` is the user's. `stuck`: it came back too often, so no session can take it
+for now ([memory.md](memory.md#the-pool-of-a-plan)). Every guess is shown: the
 [independent start](memory.md#independent-start) holds them back from sessions, not from the user.
 
 ### Sending
@@ -152,6 +155,19 @@ That message is the one notification; the `planChat` notice must stay silent.
 - A phone that knows it opens the plan from the notification.
 - Only the answer is copied. The user's message stays in the plan.
 
+## On the desktop
+
+The plan editor has two tabs, Details and Conversation; the app remembers the last one. Conversation shows who is
+on the plan, the chat, and the notebook.
+
+- **Badges** choose the target: Everyone, Question, or one session. A click on a session on the left picks its badge.
+  The choice stays after sending and is remembered per plan.
+- **The picked session leaves:** the badge goes back to Everyone. The text stays in the box and is not sent.
+- **Unsent text** is kept per plan until Helm closes. A failed send keeps it too; sending it again reuses the `requestId`.
+- **Keys:** Ctrl+Enter sends, Enter starts a new line, Esc closes the editor.
+- **Colours** of people are in `renderer/plans/plan-person-colors.ts`, apart from the activity dots. Lime is the user's.
+- **Text** from sessions is shown as text; only `http` and `https` addresses become links.
+
 ## Storage
 
 One file per plan, `plan-chats/<planId>.json` in the profile's folder: the entries, who was told what, and the
@@ -169,4 +185,7 @@ recycle bin. Fields and entry kinds an older Helm does not know stay in the file
 | `src/session/plan-chat/plan-chat-store.ts` | The files |
 | `src/session/plan-chat/attach.ts` | Follows claims, notes and sessions of one profile |
 | `src/electron/ipc/plan-chat-handlers.ts` | The desktop's door |
+| `renderer/composables/usePlanChat.ts` | Reading, following and sending for the desktop view |
+| `renderer/stores/plan-chat.ts` | Badge and unsent text per plan, last tab |
+| `renderer/components/plan-chat/` | The desktop view |
 | `src/mobile/mobile-gate.ts` | The phone's door ([mobile-gate.md](mobile-gate.md#a-plans-conversation)) |

@@ -210,6 +210,20 @@ describe('the conversation of a plan', () => {
     ]);
   });
 
+  it('tells both screens when a taken note goes back, and which note nobody can take', () => {
+    const id = runtime.memoryManager.createForSession('a', { kind: 'question', tldr: 'which port?', content: '' }).id;
+    const note = () => runtime.planChat.notebook({ planId }).open[0];
+    runtime.notePool.take('b', id);
+    const { at, releasesAt } = note().taken!;
+    expect(releasesAt).toBe(at + runtime.configLoader.getNotePoolLimits().releaseMinutes * 60_000);
+    expect(read().members.find((member) => member.sessionId === 'b')!.taken).toMatchObject({ noteId: id, releasesAt });
+
+    runtime.notePool.putBack('b', id, 'looked, nothing');
+    expect(note()).not.toHaveProperty('stuck');
+    for (let n = 0; n < 2; n++) { runtime.notePool.take('b', id); runtime.notePool.putBack('b', id, 'looked, nothing'); }
+    expect(note()).toMatchObject({ id, stuck: true, tries: 3 });
+  });
+
   it('leaves the answer to who settled the question, whoever wrote the fact', async () => {
     const { entryId } = send('Is the saver on?', { kind: 'question' });
     const noteId = runtime.planChat.notebook({ planId }).open[0].id;

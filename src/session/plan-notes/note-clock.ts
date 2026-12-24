@@ -37,7 +37,11 @@ export function releasesAt(taken: NoteTake, limits: NotePoolLimits): number {
 }
 
 export function minutesLeft(taken: NoteTake, limits: NotePoolLimits, now: number): number {
-  return Math.max(0, Math.ceil((releasesAt(taken, limits) - now) / MINUTE_MS));
+  return minutesUntil(releasesAt(taken, limits), now);
+}
+
+export function minutesUntil(at: number, now: number): number {
+  return Math.max(0, Math.ceil((at - now) / MINUTE_MS));
 }
 
 /** Another quote or source than the note had. Rewording the note itself is no evidence, and neither is sending the same again. */

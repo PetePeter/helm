@@ -419,7 +419,7 @@ export class PlanChat extends EventEmitter {
         ...(session.lastActiveAt !== undefined ? { lastActiveAt: session.lastActiveAt } : {}),
         ...(session.frozen ? { frozen: true as const } : {}),
         ...(isOutOfQuota(session) ? { outOfQuota: true as const } : {}),
-        ...(note?.taken ? { taken: { noteId: note.id, kind: readKind(note), text: note.tldr, at: note.taken.at } } : {}),
+        ...(note?.taken ? { taken: { noteId: note.id, kind: readKind(note), text: note.tldr, at: note.taken.at, releasesAt: this.deps.pool.releasesAt(note.taken) } } : {}),
       };
     });
   }
@@ -494,7 +494,8 @@ export class PlanChat extends EventEmitter {
       at: note.updatedAt,
       ...(note.content && note.content !== note.tldr ? { detail: note.content } : {}),
       ...(note.sessionId ? { author: this.personOf(plan.id, note.sessionId) } : {}),
-      ...(note.taken ? { taken: { ...this.personOf(plan.id, note.taken.sessionId), at: note.taken.at } } : {}),
+      ...(note.taken ? { taken: { ...this.personOf(plan.id, note.taken.sessionId), at: note.taken.at, releasesAt: this.deps.pool.releasesAt(note.taken) } } : {}),
+      ...(note.stuck ? { stuck: true as const } : {}),
       ...(note.tried ? { tries: note.tried.length } : {}),
       ...(note.scope ? { scope: note.scope } : {}),
       ...(note.evidence ? { evidence: { ...note.evidence } } : {}),

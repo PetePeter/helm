@@ -10,7 +10,7 @@ import { isCheckedKind, isOpenKind } from '../memory-kind-policy.js';
 import type { MemoryManager } from '../memory-manager.js';
 import type { MemoryKind, MemoryRecord, NoteTake } from '../../types/memory.js';
 import { GUESS_FIRST } from './independent-start.js';
-import { DEFAULT_NOTE_POOL_LIMITS, endTake, minutesLeft, STUCK_AFTER_RETURNS, type NotePoolLimits } from './note-clock.js';
+import { DEFAULT_NOTE_POOL_LIMITS, endTake, minutesLeft, releasesAt, STUCK_AFTER_RETURNS, type NotePoolLimits } from './note-clock.js';
 
 export const TRIED_TEXT_MAX = 1_000;
 
@@ -163,6 +163,11 @@ export class NotePool {
       .map((record) => record.id);
     if (ids.length > 0) this.memory.changePool(ids, (record) => endTake(record, this.now()));
     return ids;
+  }
+
+  /** When Helm takes the note back, unless new evidence comes in. */
+  releasesAt(taken: NoteTake): number {
+    return releasesAt(taken, this.limits());
   }
 
   private refuse(sessionId: string, planId: string, reason: 'held' | 'busy', taken: NoteTake): TakeResult & { taken: false } {

@@ -22,6 +22,8 @@ export interface PlanChatTaken {
   kind: MemoryReadKind;
   text: string;
   at: number;
+  /** When Helm takes it back; new evidence moves it. Absent: no limit known. */
+  releasesAt?: number;
 }
 
 export interface PlanChatMember extends PlanChatPerson {
@@ -96,7 +98,9 @@ export interface PlanNotebookNote {
   /** Absent: the user wrote it ("From you"). */
   author?: PlanChatPerson;
   at: number;
-  taken?: PlanChatPerson & { at: number };
+  taken?: PlanChatPerson & { at: number; releasesAt?: number };
+  /** Came back too often without new evidence: no session can take it for now. */
+  stuck?: true;
   /** How often it was put back. */
   tries?: number;
   scope?: string;
