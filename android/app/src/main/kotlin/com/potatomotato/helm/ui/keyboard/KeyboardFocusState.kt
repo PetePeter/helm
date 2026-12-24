@@ -18,7 +18,6 @@ internal class KeyboardFocusState {
     val sessionListRequester = FocusRequester()
     val todoPaneRequester = FocusRequester()
 
-    var todosSheetOpen by mutableStateOf(false)
     var activeInWindowModalCount by mutableStateOf(0)
         private set
     var pendingFocusTarget by mutableStateOf<KeyboardFocusTarget?>(null)
@@ -35,8 +34,7 @@ internal class KeyboardFocusState {
         pendingFocusTarget = KeyboardFocusTarget.Sessions
     }
 
-    fun focusTodos(expandedPane: Boolean) {
-        todosSheetOpen = !expandedPane
+    fun focusTodos() {
         pendingFocusTarget = KeyboardFocusTarget.Todos
     }
 

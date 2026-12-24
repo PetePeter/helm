@@ -39,6 +39,7 @@ import com.potatomotato.helm.ble.BluetoothAccess
 import com.potatomotato.helm.ble.HelmLinkService
 import com.potatomotato.helm.link.HelmPairing
 import com.potatomotato.helm.link.PairingState
+import com.potatomotato.helm.log.HelmLog
 import com.potatomotato.helm.notify.AndroidNotifications
 import com.potatomotato.helm.notify.IncomingRing
 import com.potatomotato.helm.notify.RingGreeting
@@ -85,8 +86,9 @@ class MainActivity : ComponentActivity() {
                 ActivityInfo.SCREEN_ORIENTATION_FULL_USER
             }
         // A cold start from a notification tap: the extra is on the launch intent
-        // and there is no composition yet to hand it to, so it is parked.
-        takeNotificationTap(intent)
+        // and there is no composition yet to hand it to, so it is parked. Not on a
+        // rotation: that tap was honoured, and "the newest chat" has moved since.
+        if (savedInstanceState == null) takeNotificationTap(intent)
         takeOperatorKey()
         takePttKey()
         setContent { HelmTheme { HelmRoot() } }
@@ -223,10 +225,16 @@ class MainActivity : ComponentActivity() {
             PendingOpen.request(sessionId)
             return
         }
-        PendingOpen.request(
-            intent?.getStringExtra(AndroidNotifications.EXTRA_SESSION_ID),
-            intent?.getBooleanExtra(AndroidNotifications.EXTRA_ARTIFACTS, false) == true,
-        )
+        if (intent?.action == AndroidNotifications.OPEN_NEWEST_ACTION) {
+            val newest = AndroidNotifications.openNewest(this)
+            HelmLog.i(HelmLog.NOTIFY, "notification tap: bundle, newest session ${newest?.sessionId}, artifacts=${newest?.artifacts}")
+            PendingOpen.request(newest?.sessionId, newest?.artifacts == true)
+            return
+        }
+        val sessionId = intent?.getStringExtra(AndroidNotifications.EXTRA_SESSION_ID) ?: return
+        val artifacts = intent.getBooleanExtra(AndroidNotifications.EXTRA_ARTIFACTS, false)
+        HelmLog.i(HelmLog.NOTIFY, "notification tap: session $sessionId, artifacts=$artifacts")
+        PendingOpen.request(sessionId, artifacts)
     }
 }
 

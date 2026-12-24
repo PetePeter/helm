@@ -608,6 +608,14 @@ cannot be noticed is the silent one.
 > outcome, never what was typed — [`HelmLog`'s one rule](../android/app/src/main/kotlin/com/potatomotato/helm/log/HelmLog.kt),
 > enforced by `NoPayloadInLogsTest`.
 
+**One bundle, and where a tap on it goes.** All session rows share one group with
+Helm's own summary (`AlertBundle`). Without it Android bundles them itself, and a
+tap on that bundle only launches the app: the chat already open stays. A row, an
+expanded row and a heads-up open their own chat. The collapsed bundle opens the
+chat with the newest message, looked up on the shade when the tap arrives,
+because Android never says which line was tapped; an older line needs expanding
+first. The link, call and ring notifications stay outside the group.
+
 ## Logs — always on, exportable without a cable
 
 The phone logs to disk in every build, and the session list carries a `⤓` next

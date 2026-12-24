@@ -1,6 +1,7 @@
 package com.potatomotato.helm.ui.tablet
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import com.potatomotato.helm.ble.LinkState
@@ -45,14 +46,17 @@ internal fun TabletSessionDetail(
         sessionActions(keepWarm, session.frozen, capabilities)
     }
     val actionBar: @Composable () -> Unit = {
-        SessionActionBar(
-            actions = actionModel,
-            sessionName = session.name,
-            clis = clis,
-            onAction = actions.onSessionAction,
-            onRename = actions.onRename,
-            onSwitchCli = actions.onSwitchCli,
-        )
+        // An open menu or question belongs to the session it was opened on.
+        key(session.id) {
+            SessionActionBar(
+                actions = actionModel,
+                sessionName = session.name,
+                clis = clis,
+                onAction = actions.onSessionAction,
+                onRename = actions.onRename,
+                onSwitchCli = actions.onSwitchCli,
+            )
+        }
     }
     SessionTabScaffold(
         modifier = modifier,

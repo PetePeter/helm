@@ -100,6 +100,12 @@ internal class SessionActionDialogState {
     fun finishSwitch() {
         switching = false
     }
+
+    fun dismiss() {
+        cancelConfirmation()
+        finishRename()
+        finishSwitch()
+    }
 }
 
 @Composable

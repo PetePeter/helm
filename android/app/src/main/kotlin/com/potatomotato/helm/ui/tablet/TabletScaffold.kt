@@ -40,13 +40,11 @@ internal fun TabletScaffold(
 ) {
     val appContext = LocalContext.current.applicationContext
     val heightStore = remember(appContext) { SharedPreferencesTabletPaneHeightStore(appContext) }
-    var pickerOpen by rememberSaveable { mutableStateOf(false) }
-    var fallbackTodosOpen by rememberSaveable { mutableStateOf(false) }
+    // Per open session: a notification that opens another one must not leave the picker over it.
+    var pickerOpen by rememberSaveable(state.homeState.selectedSessionId) { mutableStateOf(false) }
     val keyboardFocus = LocalKeyboardFocusState.current
-    val todosOpen = keyboardFocus?.todosSheetOpen ?: fallbackTodosOpen
-    val setTodosOpen: (Boolean) -> Unit = { open ->
-        if (keyboardFocus != null) keyboardFocus.todosSheetOpen = open else fallbackTodosOpen = open
-    }
+    val todosOpen = state.homeState.todosSheetOpen
+    val setTodosOpen: (Boolean) -> Unit = { open -> state.homeState.todosSheetOpen = open }
     val shellState = TabletShellState(pickerOpen, todosOpen)
     val session = state.open
     val atRoot = session == null && state.homeState.destination == com.potatomotato.helm.ui.Destination.Thread

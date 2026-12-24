@@ -10,7 +10,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import com.potatomotato.helm.ui.PhoneScaffoldActions
 import com.potatomotato.helm.ui.PhoneScaffoldState
-import com.potatomotato.helm.ui.control.SessionActionDialogState
 import com.potatomotato.helm.ui.control.SessionActionDialogs
 import com.potatomotato.helm.ui.components.TodoSheet
 import com.potatomotato.helm.ui.tablet.TabletLayout
@@ -23,7 +22,6 @@ internal fun KeyboardWorkspaceHost(
     layout: TabletLayout,
     focus: KeyboardFocusState,
     bindingStore: PttKeyBindingStore,
-    actionDialogs: SessionActionDialogState,
     content: @Composable () -> Unit,
 ) {
     CompositionLocalProvider(LocalKeyboardFocusState provides focus) {
@@ -43,9 +41,9 @@ internal fun KeyboardWorkspaceHost(
                     stroke = event.toKeyStroke(),
                     workspaceBlocked = workspaceShortcutsBlocked(
                         activeInWindowModalCount = focus.activeInWindowModalCount,
-                        todosSheetOpen = focus.todosSheetOpen,
+                        todosSheetOpen = state.homeState.todosSheetOpen,
                         destination = state.homeState.destination,
-                        actionDialogOpen = actionDialogs.isOpen,
+                        actionDialogOpen = state.homeState.actionDialogs.isOpen,
                     ),
                     sessionViewFocused = state.open != null &&
                         state.homeState.destination == com.potatomotato.helm.ui.Destination.Thread,
@@ -56,7 +54,6 @@ internal fun KeyboardWorkspaceHost(
                     KeyCommandContext(
                         state = state,
                         actions = actions,
-                        actionDialogs = actionDialogs,
                         focus = focus,
                         layout = layout,
                     ),
@@ -67,7 +64,7 @@ internal fun KeyboardWorkspaceHost(
             content()
             state.open?.let { session ->
                 SessionActionDialogs(
-                    state = actionDialogs,
+                    state = state.homeState.actionDialogs,
                     sessionName = session.name,
                     clis = state.clis,
                     onAction = actions.overlay.onSessionAction,
@@ -75,10 +72,10 @@ internal fun KeyboardWorkspaceHost(
                     onSwitchCli = actions.overlay.onSwitchCli,
                     showConfirmationDialog = true,
                 )
-                if (layout == TabletLayout.Phone && focus.todosSheetOpen) {
+                if (layout == TabletLayout.Phone && state.homeState.todosSheetOpen) {
                     TodoSheet(
                         todos = session.todos,
-                        onDismiss = { focus.todosSheetOpen = false },
+                        onDismiss = { state.homeState.todosSheetOpen = false },
                     )
                 }
             }

@@ -58,7 +58,6 @@ import com.potatomotato.helm.voice.sharedPttKeyBindingStore
 import com.potatomotato.helm.ui.operator.operatorSummary
 import com.potatomotato.helm.ui.components.HomeTab
 import com.potatomotato.helm.ui.control.ActionNoticeBar
-import com.potatomotato.helm.ui.control.rememberSessionActionDialogState
 import com.potatomotato.helm.ui.keyboard.KeyboardFocusState
 import com.potatomotato.helm.ui.keyboard.KeyboardWorkspaceHost
 import com.potatomotato.helm.ui.operator.withoutOperator
@@ -77,7 +76,6 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
     val context = LocalContext.current
     val keyboardFocus = remember { KeyboardFocusState() }
     val pttBindingStore = remember(context) { sharedPttKeyBindingStore(context) }
-    val keyboardActionDialogs = rememberSessionActionDialogState()
     val saveableStateHolder = rememberSaveableStateHolder()
     val linkState by HelmLink.state.collectAsState()
     val sessions by client.sessions.state.sessions.collectAsState()
@@ -508,7 +506,6 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
                 layout = layout,
                 focus = keyboardFocus,
                 bindingStore = pttBindingStore,
-                actionDialogs = keyboardActionDialogs,
             ) {
                 if (tabletSessions) {
                     TabletScaffold(phoneState, phoneActions, layout)

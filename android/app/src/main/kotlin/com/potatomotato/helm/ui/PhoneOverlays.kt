@@ -1,6 +1,7 @@
 package com.potatomotato.helm.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.res.stringResource
 import com.potatomotato.helm.R
 import com.potatomotato.helm.ui.components.DialogAction
@@ -19,17 +20,20 @@ internal fun PhoneOverlays(state: PhoneScaffoldState, actions: PhoneScaffoldActi
     if (state.open != null && state.homeState.destination == Destination.Sheet) {
         val session = state.open
         BackHandler(onBack = actions.overlay.onBackToThread)
-        SessionSheet(
-            sessionName = session.name,
-            keepWarm = session.keepWarm,
-            frozen = session.frozen,
-            capabilities = state.capabilities,
-            onDismiss = actions.overlay.onBackToThread,
-            onAction = actions.overlay.onSessionAction,
-            onRename = actions.overlay.onRenameSession,
-            clis = state.clis,
-            onSwitchCli = actions.overlay.onSwitchCli,
-        )
+        // A call can change the session under the sheet; its open question must not follow.
+        key(session.id) {
+            SessionSheet(
+                sessionName = session.name,
+                keepWarm = session.keepWarm,
+                frozen = session.frozen,
+                capabilities = state.capabilities,
+                onDismiss = actions.overlay.onBackToThread,
+                onAction = actions.overlay.onSessionAction,
+                onRename = actions.overlay.onRenameSession,
+                clis = state.clis,
+                onSwitchCli = actions.overlay.onSwitchCli,
+            )
+        }
     }
 
     if (state.homeState.leaving && atRoot) {

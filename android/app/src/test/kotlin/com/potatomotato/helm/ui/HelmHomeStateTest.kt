@@ -1,5 +1,7 @@
 package com.potatomotato.helm.ui
 
+import com.potatomotato.helm.ui.control.sessionActions
+import com.potatomotato.helm.data.Capabilities
 import androidx.compose.runtime.saveable.SaverScope
 import com.potatomotato.helm.data.SessionAction
 import com.potatomotato.helm.ui.components.HomeTab
@@ -93,6 +95,57 @@ class HelmHomeStateTest {
             chatBefore.copy(selectedSessionId = "chat-notified", sessionTab = SessionTab.Chat, destination = Destination.Thread),
             chatState.snapshot(),
         )
+    }
+
+    /** The walkthrough is drawn over every destination, so a tap under it would change nothing the user can see. */
+    @Test
+    fun `notification closes an open walkthrough so its chat is visible`() {
+        val state = HelmHomeState().apply {
+            selectedSessionId = "a"
+            openWalkthroughId = "tour"
+        }
+
+        state.openNotification("b", artifacts = false)
+
+        assertEquals("b", state.selectedSessionId)
+        assertNull(state.openWalkthroughId)
+    }
+
+    /** Left up, they would show A's to-dos over B, and confirming A's "Close" would close B. */
+    @Test
+    fun `a to-do sheet and a Close question opened on A never reach B`() {
+        val moves = mapOf<String, HelmHomeState.() -> Unit>(
+            "notification" to { openNotification("b", artifacts = false) },
+            "call" to { followCallTarget("b") },
+            "pick" to { selectSession("b") },
+        )
+        for ((name, move) in moves) {
+            val state = withOverlaysOn("a")
+
+            state.move()
+
+            assertEquals(name, "b", state.selectedSessionId)
+            assertFalse(name, state.todosSheetOpen)
+            assertNull(name, state.actionDialogs.confirm())
+        }
+    }
+
+    @Test
+    fun `a notification for the open chat uncovers it, picking that chat again changes nothing`() {
+        val tapped = withOverlaysOn("a").apply { openNotification("a", artifacts = false) }
+        assertFalse(tapped.todosSheetOpen)
+        assertFalse(tapped.actionDialogs.isOpen)
+
+        val picked = withOverlaysOn("a").apply { selectSession("a") }
+        assertTrue(picked.todosSheetOpen)
+        assertEquals(SessionAction.Close, picked.actionDialogs.confirm())
+    }
+
+    private fun withOverlaysOn(sessionId: String) = HelmHomeState().apply {
+        selectedSessionId = sessionId
+        todosSheetOpen = true
+        val all = Capabilities.Known(SessionAction.entries.map { it.tool }.toSet())
+        actionDialogs.select(sessionActions(keepWarm = false, frozen = false, capabilities = all).entry(SessionAction.Close))
     }
 
     @Test

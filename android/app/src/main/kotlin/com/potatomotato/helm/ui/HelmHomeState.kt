@@ -7,6 +7,7 @@ import androidx.compose.runtime.saveable.listSaver
 import com.potatomotato.helm.ui.components.HomeTab
 import com.potatomotato.helm.ui.components.HomeTabHistory
 import com.potatomotato.helm.ui.components.SessionTab
+import com.potatomotato.helm.ui.control.SessionActionDialogState
 import com.potatomotato.helm.ui.plans.PlanSpawn
 import com.potatomotato.helm.ui.sessions.SessionListFilter
 import com.potatomotato.helm.ui.sessions.SessionRows
@@ -48,6 +49,7 @@ internal class HelmHomeState {
             // Opening any session leaves the Factory page some other way, so a
             // later Back must not jump to a stale chat.
             if (value != null) factoryReturn = null
+            if (value != selectedId) dismissSessionOverlays()
             selectedId = value
         }
 
@@ -83,6 +85,10 @@ internal class HelmHomeState {
     var chosenProjectId by mutableStateOf<String?>(null)
     var openWalkthroughId by mutableStateOf<String?>(null)
     var openPlanId by mutableStateOf<String?>(null)
+    /** The open session's to-do sheet is up. */
+    var todosSheetOpen by mutableStateOf(false)
+    /** Confirm, rename and CLI picker for the open session. */
+    val actionDialogs = SessionActionDialogState()
     /** The broadcast sheet is up. Its text lives in the client, not here. */
     var broadcastOpen by mutableStateOf(false)
 
@@ -111,9 +117,22 @@ internal class HelmHomeState {
     // never asked, and back is one tap away if they still mean it.
     var leaving by mutableStateOf(false)
 
+    /**
+     * What is drawn over a session belongs to that session. Left up while another
+     * one opens, A's "Close" would be confirmed on B.
+     */
+    private fun dismissSessionOverlays() {
+        todosSheetOpen = false
+        actionDialogs.dismiss()
+    }
+
     /** A notification chooses its requested session tab and always returns to the thread surface. */
     fun openNotification(sessionId: String, artifacts: Boolean) {
         broadcastOpen = false
+        // Drawn over every destination: left open, it would hide the chat the tap asked for.
+        openWalkthroughId = null
+        // Also when it is the open chat's own notification: they cover that chat.
+        dismissSessionOverlays()
         selectedSessionId = sessionId
         sessionTab = if (artifacts) SessionTab.Artifacts else SessionTab.Chat
         destination = Destination.Thread

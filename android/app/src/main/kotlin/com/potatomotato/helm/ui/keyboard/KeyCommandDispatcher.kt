@@ -6,14 +6,12 @@ import com.potatomotato.helm.ui.Destination
 import com.potatomotato.helm.ui.PhoneScaffoldActions
 import com.potatomotato.helm.ui.PhoneScaffoldState
 import com.potatomotato.helm.ui.components.HomeTab
-import com.potatomotato.helm.ui.control.SessionActionDialogState
 import com.potatomotato.helm.ui.control.sessionActions
 import com.potatomotato.helm.ui.tablet.TabletLayout
 
 internal data class KeyCommandContext(
     val state: PhoneScaffoldState,
     val actions: PhoneScaffoldActions,
-    val actionDialogs: SessionActionDialogState,
     val focus: KeyboardFocusState,
     val layout: TabletLayout,
 )
@@ -45,7 +43,8 @@ internal fun dispatchKeyCommand(command: KeyCommand, context: KeyCommandContext)
         }
         KeyCommand.FocusTodos -> if (state.open != null) {
             showSessionsThread(state)
-            context.focus.focusTodos(expandedPane = context.layout == TabletLayout.Expanded)
+            home.todosSheetOpen = context.layout != TabletLayout.Expanded
+            context.focus.focusTodos()
         }
         KeyCommand.NewSession -> if (state.capabilities.permits(SessionAction.Spawn)) {
             context.actions.root.onNewSession()
@@ -87,5 +86,5 @@ private fun selectAction(action: SessionAction, context: KeyCommandContext) {
         capabilities = context.state.capabilities,
     )
     val entry = catalogue.entries[action] ?: return
-    context.actionDialogs.select(entry)?.let(context.actions.overlay.onSessionAction)
+    context.state.homeState.actionDialogs.select(entry)?.let(context.actions.overlay.onSessionAction)
 }

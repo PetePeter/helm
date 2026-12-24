@@ -8,6 +8,9 @@ import android.app.RemoteInput
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.compose.ui.graphics.toArgb
 import com.potatomotato.helm.MainActivity
@@ -58,6 +61,7 @@ class AndroidNotifications(private val context: Context) : NotificationPort {
 
     override fun cancel(alert: Alert) {
         manager.cancel(alert.notificationId)
+        dropAbandonedSummarySoon()
     }
 
     /**
@@ -80,6 +84,8 @@ class AndroidNotifications(private val context: Context) : NotificationPort {
             .setColor(alert.kind.accent)
             .setColorized(false)
             .setContentIntent(openSession(alert))
+            .setGroup(AlertBundle.GROUP)
+            .addExtras(target(alert))
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(true)
@@ -87,10 +93,49 @@ class AndroidNotifications(private val context: Context) : NotificationPort {
     private fun show(alert: Alert, notification: Notification) {
         try {
             manager.notify(alert.notificationId, notification)
+            // Always reposted: swiping the bundle away took the last one with it.
+            manager.notify(SUMMARY_ID, summary(alert))
+            dropAbandonedSummarySoon()
         } catch (error: SecurityException) {
             // POST_NOTIFICATIONS was revoked mid-session. The link is fine.
             Log.w(TAG, "could not post an alert for ${alert.sessionId}: ${error.javaClass.simpleName}")
         }
+    }
+
+    /**
+     * The bundle's own row. It borrows the channel of the row just posted, so it
+     * sits in the same section of the shade, and leaves all noise to the rows.
+     *
+     * No auto-cancel: a summary takes every row with it, and the chats that were
+     * not opened are still unread.
+     */
+    private fun summary(alert: Alert): Notification =
+        Notification.Builder(context, alert.kind.channelId)
+            .setContentTitle(context.getString(R.string.app_name))
+            .setSmallIcon(R.drawable.ic_notification_helm)
+            .setColor(ACCENT_ARGB)
+            .setContentIntent(openNewest())
+            .setGroup(AlertBundle.GROUP)
+            .setGroupSummary(true)
+            .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
+            .setOnlyAlertOnce(true)
+            .build()
+
+    /**
+     * Take the summary down once no row is left under it.
+     *
+     * Delayed, and restarted by every post, because the system applies posts and
+     * cancels a moment later: asked at once, the shade still lists a cancelled row
+     * or misses a new one, and dropping the summary would take that new row too.
+     */
+    private fun dropAbandonedSummarySoon() {
+        main.removeCallbacks(dropAbandonedSummary)
+        main.postDelayed(dropAbandonedSummary, SHADE_SETTLE_MS)
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private val dropAbandonedSummary = Runnable {
+        if (AlertBundle.isAbandoned(shade(manager))) manager.cancel(SUMMARY_ID)
     }
 
     /**
@@ -149,8 +194,7 @@ class AndroidNotifications(private val context: Context) : NotificationPort {
         val intent = Intent(context, MainActivity::class.java)
             .setAction("${OPEN_ACTION}.${alert.sessionId}")
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            .putExtra(EXTRA_SESSION_ID, alert.sessionId)
-        if (alert.kind == AlertKind.Artifact) intent.putExtra(EXTRA_ARTIFACTS, true)
+            .putExtras(target(alert))
 
         return PendingIntent.getActivity(
             context,
@@ -160,7 +204,56 @@ class AndroidNotifications(private val context: Context) : NotificationPort {
         )
     }
 
+    /** What a tap on this row wants, for its own intent and for the bundle's. */
+    private fun target(alert: Alert): Bundle = Bundle().apply {
+        putString(EXTRA_SESSION_ID, alert.sessionId)
+        if (alert.kind == AlertKind.Artifact) putBoolean(EXTRA_ARTIFACTS, true)
+    }
+
+    /** Names no session: which one is newest is looked up when the tap arrives. */
+    private fun openNewest(): PendingIntent =
+        PendingIntent.getActivity(
+            context,
+            SUMMARY_ID,
+            Intent(context, MainActivity::class.java)
+                .setAction(OPEN_NEWEST_ACTION)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
     companion object {
+        /** A tap on the collapsed bundle. Read by [MainActivity]. */
+        const val OPEN_NEWEST_ACTION = "com.potatomotato.helm.action.OPEN_NEWEST"
+
+        /**
+         * Honour a tap on the bundle: null when no row is left. The row is taken down
+         * here because after a restart nobody else remembers posting it, and a chat
+         * already read would stay "the newest" for every later tap.
+         */
+        fun openNewest(context: Context): PendingOpen.Target? {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            val opening = AlertBundle.open(shade(manager)) ?: return null
+            manager.cancel(opening.rowId)
+            if (opening.dropSummary) manager.cancel(SUMMARY_ID)
+            return opening.target
+        }
+
+        private fun shade(manager: NotificationManager): List<AlertBundle.Row> =
+            manager.activeNotifications.map {
+                AlertBundle.Row(
+                    id = it.id,
+                    group = it.notification.group,
+                    isSummary = it.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0,
+                    postedAtMs = it.postTime,
+                    sessionId = it.notification.extras.getString(EXTRA_SESSION_ID),
+                    artifacts = it.notification.extras.getBoolean(EXTRA_ARTIFACTS, false),
+                )
+            }
+
+        /** The top of the reserved range, so no alert row can ever share it. */
+        private const val SUMMARY_ID = Alert.RESERVED_NOTIFICATION_ID_MAX
+        private const val SHADE_SETTLE_MS = 500L
+
         /** The session a notification tap is asking for. Read by [MainActivity]. */
         const val EXTRA_SESSION_ID = "com.potatomotato.helm.OPEN_SESSION"
 
