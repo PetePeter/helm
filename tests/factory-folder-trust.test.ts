@@ -8,13 +8,13 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { answerFactoryFolderTrust } from '../src/session/factory-folder-trust.js';
+import { answerFactoryFolderTrust, launchStaysIn } from '../src/session/factory-folder-trust.js';
 import { FactoryManager } from '../src/session/factory-manager.js';
 import { worktreePathFor } from '../src/session/factory-git.js';
 import { CLAUDE_FOLDER_TRUST, CODEX_FOLDER_TRUST, COPILOT_FOLDER_TRUST, LEGACY_TRUST_FOLDER_PROMPT } from '../src/config/startup-prompt-rules.js';
 import { TerminalScreenBuffer } from '../src/session/terminal-screen-buffer.js';
 import { CLAUDE_TRUST_CAPTURE_SIZE, claudeTrustCapture } from './fixtures/claude-folder-trust-capture.js';
-import { codex178FolderTrust, knownStartupPromptText } from './fixtures/startup-prompts.js';
+import { claude2FolderTrust, codex178FolderTrust, knownStartupPromptText } from './fixtures/startup-prompts.js';
 import type { HookProvider } from '../src/session/hooks/hook-normaliser.js';
 import type { SessionInfo } from '../src/types/session.js';
 
@@ -84,11 +84,13 @@ async function fakeTui(bytes: string, marker: string, selected: number, size: { 
 
 type Tui = Awaited<ReturnType<typeof fakeTui>>;
 
-const claudeTui = () => fakeTui(claudeTrustCapture.dialog, '\u276f', 0);
+/** Claude 2.1.354's dialog asking about `folder`, on a terminal the longest path here fits on unless told otherwise. */
+const claudeDialog = (folder: string) => claude2FolderTrust.replace('X:\\repo', () => folder);
+const claudeTui = (folder = worktree, size = { cols: 400, rows: SIZE.rows }) => fakeTui(claudeDialog(folder), '\u276f', 0, size);
 const codexTui = () => fakeTui(knownStartupPromptText.codexFolderTrust, '\u203a', 0);
-const copilotTui = (selected = 0) => fakeTui(knownStartupPromptText.copilotFolderTrust, '\u276f', selected);
+const copilotTui = (selected = 0) => fakeTui(knownStartupPromptText.copilotFolderTrust.replace('X:\\repo.helm-worktrees\\w1', () => worktree), '\u276f', selected, { cols: 400, rows: SIZE.rows });
 
-function setup(session: Partial<SessionInfo>, tui: Tui | null, provider: HookProvider = 'claude') {
+function setup(session: Partial<SessionInfo>, tui: Tui | null, provider: HookProvider | null = 'claude', launchCommand: string | null = 'cli --flag') {
   const factories = new FactoryManager({ persist: () => {}, projectExists: () => true, liveSessionCount: () => 0 });
   const factory = factories.create({ projectId: 'p1', name: 'F', targetBranch: 'main' });
   const member: SessionInfo = { id: 's1', name: 'worker-1', cliType: 'claude', processId: 1, factoryId: factory.id, workingDir: worktree, ...session };
@@ -102,6 +104,7 @@ function setup(session: Partial<SessionInfo>, tui: Tui | null, provider: HookPro
       repoDir: factory => (factory.projectId === 'p1' ? projectDir : undefined),
       write: (_id, data) => { if (tui) tui.write(data); else writes.push(data); },
       readScreen: () => (tui ? tui.readScreen() : Promise.resolve([])),
+      launchCommand: () => launchCommand ?? undefined,
       recordEvent: (id, event) => { factories.recordEvent(id, event); },
       pollMs: 1,
     },
@@ -113,10 +116,10 @@ afterEach(() => { vi.useRealTimers(); });
 
 describe('answerFactoryFolderTrust', () => {
   it.each([['its own worktree', worktree], ['the project dir', projectDir]])('accepts for a factory member in %s, and logs it once', async (_label, dir) => {
-    const tui = await claudeTui();
+    const tui = await claudeTui(dir);
     const t = setup({ workingDir: dir }, tui);
     await expect(t.answer()).resolves.toBe(true);
-    // The real capture's cursor starts on "No, exit": one step down, seen on screen, then Enter.
+    // The cursor starts on "No, exit": one step down, seen on screen, then Enter.
     expect(t.writes).toEqual([ARROW_DOWN, ENTER]);
     expect(tui.labels[tui.state.selected]).toBe('Yes, I trust this folder');
     expect(t.events()).toEqual([expect.objectContaining({ kind: 'trust', text: `trusted folder ${dir} for worker-1`, sessionId: 's1' })]);
@@ -163,17 +166,14 @@ describe('answerFactoryFolderTrust', () => {
   });
 
   it('steers by the live dialog, never by a dead one left above it (inline relaunch, UAT U14d)', async () => {
-    // The capture's dead dialog ends on "❯ Yes, I trust this folder"; the live one below starts on "No, exit".
+    // The capture's dead dialog, about another folder, ends on "❯ Yes, I trust this folder"; the live one starts on "No, exit".
     const relaunched = [
       '\x1b[30;1H',
       "Claude Code didn't start because this folder isn't trusted.",
-      'X:\\repo>claude',
-      ' Quick safety check: Is this a project you created or one you trust?',
-      '',
-      ' \u276f No, exit',
-      '   Yes, I trust this folder',
+      `${worktree}>claude`,
+      claudeDialog(worktree),
     ].join('\r\n');
-    const tui = await fakeTui(claudeTrustCapture.dialog + relaunched, '\u276f', 0, { cols: SIZE.cols, rows: 60 });
+    const tui = await fakeTui(claudeTrustCapture.dialog + relaunched, '\u276f', 0, { cols: 400, rows: 60 });
     const t = setup({}, tui);
     await expect(t.answer()).resolves.toBe(true);
     expect(t.writes).toEqual([ARROW_DOWN, ENTER]);
@@ -188,17 +188,21 @@ describe('answerFactoryFolderTrust', () => {
     expect(tui.labels[tui.state.selected]).toBe('1. Trust and continue');
   });
 
-  it.each(['\u203a', '>'])('codex 0.178: accepts for a factory member with cursor %s, and leaves an ordinary session to its user', async cursor => {
+  it.each(['\u203a', '>'])('codex 0.178, which names no folder: accepts for member and ordinary session with cursor %s', async cursor => {
     const screen = codex178FolderTrust.replace('\u203a', cursor);
-    const member = setup({}, await fakeTui(screen, cursor, 0), 'codex');
-    await expect(member.answer(CODEX_FOLDER_TRUST.rule.regex)).resolves.toBe(true);
-    expect(member.writes).toEqual([ENTER]);
-
-    // The dialog names no folder, so Helm cannot tell which one it would trust.
-    const ordinary = setup({ factoryId: undefined }, await fakeTui(screen, cursor, 0), 'codex');
-    await expect(ordinary.answer(CODEX_FOLDER_TRUST.rule.regex)).resolves.toBe(false);
-    expect(ordinary.writes).toEqual([]);
+    for (const session of [{}, { factoryId: undefined }]) {
+      const t = setup(session, await fakeTui(screen, cursor, 0), 'codex');
+      await expect(t.answer(CODEX_FOLDER_TRUST.rule.regex)).resolves.toBe(true);
+      expect(t.writes).toEqual([ENTER]);
+    }
   });
+
+  it.each([['its command line works elsewhere', `codex -C "${elsewhere}"`], ['the CLI Helm started has quit', null]])(
+    'codex: leaves the dialog to the user when %s', async (_why, command) => {
+      const t = setup({ factoryId: undefined }, await codexTui(), 'codex', command);
+      await expect(t.answer(CODEX_FOLDER_TRUST.rule.regex)).resolves.toBe(false);
+      expect(t.writes).toEqual([]);
+    });
 
   it('answers no choice screen that no rule names', async () => {
     const t = setup({}, await codexTui(), 'codex');
@@ -227,13 +231,72 @@ describe('answerFactoryFolderTrust', () => {
   });
 
   it.each([true, false])('ordinary session trusts only the displayed working directory (match %s)', async matches => {
-    const screen = ['Trust this folder?', projectDir, 'Files here can run code without asking. Learn more', '',
-      '  No, exit', '\u276f Yes, I trust this folder', '', 'Enter to confirm'].join('\r\n');
-    const tui = await fakeTui(screen, '\u276f', 1, { cols: 240, rows: SIZE.rows }); // a long temp path must not wrap
-    const t = setup({ factoryId: undefined, workingDir: matches ? projectDir : elsewhere }, tui);
+    const t = setup({ factoryId: undefined, workingDir: matches ? projectDir : elsewhere }, await claudeTui(projectDir));
     await expect(t.answer()).resolves.toBe(matches);
-    expect(t.writes).toEqual(matches ? [ENTER] : []);
+    expect(t.writes).toEqual(matches ? [ARROW_DOWN, ENTER] : []);
     expect(t.events()).toEqual([]);
+  });
+
+  it.each([['another folder', () => claudeTui(elsewhere)], ['no folder', () => fakeTui(knownStartupPromptText.claudeFolderTrust, '\u276f', 0)]])(
+    'leaves a factory member whose dialog shows %s to its user', async (_what, dialog) => {
+      const t = setup({}, await dialog());
+      await expect(t.answer()).resolves.toBe(false);
+      expect(t.writes).toEqual([]);
+      expect(t.events()).toEqual([]);
+    });
+
+  it("accepts a member's dialog that shows its main repository instead of the worktree", async () => {
+    await expect(setup({}, await claudeTui(projectDir)).answer()).resolves.toBe(true);
+  });
+
+  it('without a provider: answers a dialog that shows the folder, never one that names none', async () => {
+    const session = { factoryId: undefined };
+    await expect(setup(session, await claudeTui(), null).answer()).resolves.toBe(true);
+    const codex = setup(session, await codexTui(), null);
+    await expect(codex.answer(CODEX_FOLDER_TRUST.rule.regex)).resolves.toBe(false);
+    expect(codex.writes).toEqual([]);
+  });
+
+  describe('a folder path that wraps', () => {
+    const long = join(root, 'a-long-folder-name-'.repeat(4), 'my repo here');
+    mkdirSync(long, { recursive: true });
+    const trusts = async (dir: string, shown: string, cols = 400) => {
+      const t = setup({ factoryId: undefined, workingDir: dir }, await fakeTui(claudeDialog(shown), '\u276f', 0, { cols, rows: 40 }));
+      const answered = await t.answer();
+      expect(t.writes).toEqual(answered ? [ARROW_DOWN, ENTER] : []);
+      return answered;
+    };
+
+    it('is the same folder when the terminal wraps it, at any width', async () => {
+      for (let cols = 60; cols <= long.length + 2; cols += 7) expect(await trusts(long, long, cols), `${cols} columns`).toBe(true);
+    });
+
+    it('is the same folder when the CLI wraps it, inside a word or at a space', async () => {
+      const cut = long.length - 20;
+      expect(await trusts(long, `${long.slice(0, cut)}\r\n ${long.slice(cut)}`)).toBe(true);
+      expect(await trusts(long, long.replace('my repo', 'my\r\n repo'))).toBe(true);
+    });
+
+    it.each([['at the edge', `${projectDir}\r\n -old`, '-old'], ['at a space', `${projectDir}\r\n old`, ' old']])(
+      'is not ours when a longer path breaks right behind ours, %s', async (_how, shown, rest) => {
+        const longer = `${projectDir}${rest}`;
+        mkdirSync(longer);
+        try {
+          expect(await trusts(projectDir, shown)).toBe(false);
+          expect(await trusts(longer, shown)).toBe(true);
+        } finally { rmSync(longer, { recursive: true }); }
+      });
+
+    it('is not ours when the same rows also spell another folder', async () => {
+      const [spaced, joined] = [join(root, 'a b'), join(root, 'ab')];
+      for (const dir of [spaced, joined]) mkdirSync(dir);
+      expect(await trusts(spaced, `${join(root, 'a')}\r\n b`)).toBe(false);
+    });
+  });
+
+  it('ignores the launch line above the dialog', async () => {
+    const tui = await fakeTui(`${worktree}>claude --session-id 1\r\n${claudeDialog(worktree)}`, '\u276f', 0, { cols: 400, rows: 40 });
+    await expect(setup({ factoryId: undefined }, tui).answer()).resolves.toBe(true);
   });
 
   it('leaves an ordinary session with no visible folder path to its user', async () => {
@@ -254,6 +317,15 @@ describe('answerFactoryFolderTrust', () => {
     const t = setup({}, null);
     await expect(t.answer(CLAUDE_FOLDER_TRUST.rule.regex, true)).resolves.toBe(false);
     expect(t.writes).toEqual([]);
+  });
+
+  it.each([
+    ['codex --model m', true], [`codex -C "${worktree}"`, true], ['codex --cd=.', true], ['codex -c model=x --add-dir Y:\\', true],
+    [`codex -C ${elsewhere}`, false], ['codex --cd=..', false], ['codex -C..', false], ['codex -C', false],
+    [`cmd /c "codex --cd ${elsewhere}"`, false], ['cmd /c "cd.. && codex"', false], ['cmd /c "codex --model m"', true],
+    [`cd /d "${elsewhere}" && codex`, false], ['cd.. & codex', false],
+  ])('judges whether "%s" stays in the folder', (command, stays) => {
+    expect(launchStaysIn(command, worktree)).toBe(stays);
   });
 
   it('only answers a prompt whose keys it knows', async () => {

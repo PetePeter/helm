@@ -88,6 +88,10 @@ describe('ConfigLoader.getStartupPrompts', () => {
     expect(loader.getStartupPrompts(ids.claudeOwn)).toEqual([{ regex: 'my own rule' }]);
   });
 
+  it('gives a CLI type without a provider only the dialogs that show their folder', () => {
+    expect(loader.getStartupPrompts(ids.unknown)).toEqual([CLAUDE_FOLDER_TRUST.rule, COPILOT_FOLDER_TRUST.rule]);
+  });
+
   it('respects an explicit empty list as disabled', () => {
     expect(loader.getStartupPrompts(ids.codexOff)).toEqual([]);
   });

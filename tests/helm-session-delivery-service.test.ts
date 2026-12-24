@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { CliExitedError } from '../src/session/startup-prompt-gate.js';
+import { CliExitedError, setHelmAnswering } from '../src/session/startup-prompt-gate.js';
 import { pendingStartup, scheduleSessionReloadPrompt } from '../src/session/session-reload-prompt.js';
 import { HelmSessionDeliveryService } from '../src/mcp/services/helm-session-delivery-service.js';
 import { ComfyUiSessionHost, registerComfyUiSessionHost } from '../src/session/comfyui/comfyui-session-host.js';
@@ -122,6 +122,56 @@ describe('HelmSessionDeliveryService', () => {
       await vi.runAllTimersAsync();
       await sent;
       expect(ptyManager.deliverText.mock.calls.some(c => c[1].includes('after-rename'))).toBe(true);
+    });
+
+    describe('from another session', () => {
+      const from = { senderSessionId: 'sender-session', senderSessionName: 'SenderSession' };
+      const texts = (deps: ReturnType<typeof makeDeps>) => deps.ptyManager.deliverText.mock.calls.map(call => call[1].trim()).filter(Boolean);
+      afterEach(() => setHelmAnswering('recv-session', false));
+
+      it('arrives after the first prompt, even when it was sent while the rename was held', async () => {
+        const deps = makeDeps({ helmPreambleForInterSession: false });
+        deps.ptyManager.deliverText.mockImplementation(async (_id, text) => {
+          if (text.startsWith('/rename')) await new Promise(resolve => setTimeout(resolve, 1000));
+        });
+        scheduleSessionReloadPrompt({
+          sessionId: deps.receiver.id, cliSessionName: 'x', isResume: false, contextText: 'FIRST',
+          cfg: { renameCommand: '/rename x', initialPromptDelay: 100 } as any,
+          sessionManager: deps.sessionManager as any, ptyManager: deps.ptyManager as any, configLoader: deps.configLoader as any,
+        });
+        await vi.advanceTimersByTimeAsync(500);
+        const sent = deps.service.sendTextToSession(deps.receiver.id, 'SECOND', from);
+        await vi.runAllTimersAsync();
+        await sent;
+        expect(texts(deps)).toEqual(['/rename x', 'FIRST', 'SECOND']);
+      });
+
+      it('waits while Helm answers the startup prompt', async () => {
+        const deps = makeDeps({ helmPreambleForInterSession: false });
+        const receiver = Object.assign(deps.receiver, { blockedOn: 'startup-prompt' as string | undefined });
+        setHelmAnswering(receiver.id, true);
+        const sent = deps.service.sendTextToSession(receiver.id, 'hello', from);
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(texts(deps)).toEqual([]);
+        receiver.blockedOn = undefined;
+        await vi.runAllTimersAsync();
+        await sent;
+        expect(texts(deps)).toEqual(['hello']);
+      });
+
+      it('is refused, and never typed later, once the prompt is left to the user', async () => {
+        const deps = starting();
+        const receiver = Object.assign(deps.receiver, { blockedOn: 'startup-prompt' as string | undefined });
+        setHelmAnswering(receiver.id, true);
+        const outcome = deps.service.sendTextToSession(receiver.id, 'hello', from).then(() => 'sent', (error: Error) => error.message);
+        await vi.advanceTimersByTimeAsync(1000);
+        setHelmAnswering(receiver.id, false);
+        await vi.advanceTimersByTimeAsync(300);
+        expect(await outcome).toMatch(/answered first/);
+        receiver.blockedOn = undefined;
+        await vi.runAllTimersAsync();
+        expect(texts(deps)).toEqual([]);
+      });
     });
 
     it('rejects every queued turn when the CLI quits during start-up, typing none of them', async () => {

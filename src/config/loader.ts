@@ -46,7 +46,7 @@ import {
   type ReminderDeliveryMode,
   type ReminderId,
 } from '../session/reminder-delivery.js';
-import { BUILT_IN_STARTUP_PROMPTS } from './startup-prompt-rules.js';
+import { BUILT_IN_STARTUP_PROMPTS, UNMAPPED_STARTUP_PROMPTS } from './startup-prompt-rules.js';
 import {
   isHookInjectionId,
   type HookInjectionId,
@@ -1589,7 +1589,7 @@ export class ConfigLoader {
     if (Array.isArray(config?.startupPrompts)) return config.startupPrompts;
     // The stored provider only: a name or command is never evidence here.
     const family = config?.provider;
-    return family ? BUILT_IN_STARTUP_PROMPTS[family] : [];
+    return family ? BUILT_IN_STARTUP_PROMPTS[family] : UNMAPPED_STARTUP_PROMPTS;
   }
 
   addPattern(cliType: string, rule: PatternRule): void {

@@ -22,6 +22,38 @@ export function isShowingStartupPrompt(session: Pick<SessionInfo, 'blockedOn'> |
   return session?.blockedOn === 'startup-prompt';
 }
 
+/**
+ * Sessions whose startup prompt Helm is answering itself, from the prompt until it is known to be left to the
+ * user. Read together with `blockedOn`, which ends it once the prompt is gone.
+ */
+const answering = new Set<string>();
+
+export function setHelmAnswering(sessionId: string, isAnswering: boolean): void {
+  if (isAnswering) answering.add(sessionId);
+  else answering.delete(sessionId);
+}
+
+/** A startup prompt shows and nobody but the user will answer it. */
+export function isStartupPromptLeftToUser(session: Pick<SessionInfo, 'id' | 'blockedOn'> | null | undefined): boolean {
+  return isShowingStartupPrompt(session) && !answering.has(session!.id);
+}
+
+const SHELL_PROGRAM = /^(?:cmd|powershell|pwsh|bash|sh|zsh|fish|nu|wsl)(?:\.exe)?$/i;
+/** Arguments that leave a shell interactive. Any other may give it a command or script to run, so it counts as one. */
+const INTERACTIVE_SHELL_ARGS = /^(?:\s+(?:\/[adqu]|\/[efv]:(?:on|off)|-nologo|-noprofile|-nop|-noexit|-(?:executionpolicy|ep)\s+\w+|-i|-l|-il|-li|--login|(?:-d|--distribution)\s+[\w.-]+))*\s*$/i;
+
+/**
+ * Whether a session's command line starts a plain interactive shell (none: the bare PTY shell). Judged by the
+ * command line, as a CLI type without a provider can be a shell or an agent Helm does not know, also one started
+ * through a shell (`cmd /c mycli`), and only the agent has a start-up to wait for.
+ */
+export function launchesPlainShell(commandLine: string | undefined): boolean {
+  const program = /^\s*(?:"([^"]*)"|(\S+))/.exec(commandLine ?? '');
+  if (!program) return true;
+  return SHELL_PROGRAM.test((program[1] ?? program[2]).split(/[\\/]/).pop()!)
+    && INTERACTIVE_SHELL_ARGS.test(commandLine!.slice(program[0].length));
+}
+
 /** Why a send to a session on a startup prompt is refused rather than delivered into it. */
 export function startupPromptRefusal(session: Pick<SessionInfo, 'name'>): string {
   return `${session.name} is showing a startup prompt (such as a folder-trust or sign-in choice); it must be answered first`;

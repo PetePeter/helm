@@ -35,9 +35,16 @@ export interface StartupPromptWatcherOptions {
   readScreen: (sessionId: string) => Promise<string[]>;
   /**
    * True for a CLI that reports readiness (its SessionStart hook): until then a first prompt is held,
-   * since its startup prompt may not have painted yet. Others are only held while a prompt shows.
+   * since its startup prompt may not have painted yet.
    */
   awaitsReady?: (sessionId: string) => boolean;
+  /**
+   * True for a CLI that reports nothing: its first prompt is held until its screen has settled. False for a
+   * plain shell, which is only held while a prompt shows.
+   */
+  awaitsSettled?: (sessionId: string) => boolean;
+  /** The CLI has bracketed paste on (PtyManager.isBracketedPasteEnabled): it reads input. */
+  isPasteEnabled?: (sessionId: string) => boolean;
   /** The CLI is gone and its shell is left (PtyManager.hasCliLeftShell). */
   hasCliExited?: (sessionId: string) => boolean;
   startupWindowMs?: number;
@@ -61,6 +68,12 @@ interface WatchState extends StartupPromptStart {
   excerpt?: string;
   /** Readiness arrived; the watch ends as soon as no prompt is on screen. */
   ready: boolean;
+  /** When output last arrived; undefined before the first. */
+  lastOutputAt?: number;
+  /** The screen settled with no prompt on it. A prompt that shows later starts the wait again. */
+  settled: boolean;
+  /** The CLI Helm started was seen to quit: whatever runs in this terminal now, Helm did not start. */
+  sawCliExit: boolean;
   /** The screen read in flight, and whether output arrived since it started. */
   checking?: Promise<void>;
   recheck: boolean;
@@ -68,6 +81,10 @@ interface WatchState extends StartupPromptStart {
 
 const DEFAULT_STARTUP_WINDOW_MS = 60_000;
 const DEFAULT_REMINDER_DELAY_MS = 30_000;
+/** Silence that counts as settled once the CLI reads input. */
+const SETTLED_QUIET_MS = 300;
+/** The same for a CLI that never turns bracketed paste on: long, as the silence of a slow start looks alike. */
+const SETTLED_QUIET_WITHOUT_PASTE_MS = 5_000;
 const MAX_EXCERPT_LENGTH = 240;
 /** Non-blank lines a live dialog may show below its matched line: its other options and footer. */
 const MAX_LINES_BELOW_PROMPT = 4;
@@ -145,6 +162,8 @@ export class StartupPromptWatcher extends EventEmitter {
       ...start,
       prompts,
       ready: false,
+      settled: false,
+      sawCliExit: false,
       recheck: false,
       startupTimer: setTimeout(() => { void this.endStartupWindow(start.sessionId); }, this.startupWindowMs),
     };
@@ -154,7 +173,10 @@ export class StartupPromptWatcher extends EventEmitter {
   /** Output arrived: re-read the screen. Only the rendered screen is judged, never the chunk. */
   processOutput(sessionId: string, _rawText?: string): void {
     const state = this.watches.get(sessionId);
-    if (state) void this.check(state);
+    if (!state) return;
+    state.lastOutputAt = Date.now();
+    if (this.options.hasCliExited?.(sessionId)) state.sawCliExit = true;
+    void this.check(state);
   }
 
   /**
@@ -171,14 +193,31 @@ export class StartupPromptWatcher extends EventEmitter {
 
   /**
    * Whether a text delivery must wait: a startup prompt is on screen now (read fresh, so a dialog
-   * painted after the last check still counts), or a CLI that reports readiness has not yet done so.
+   * painted after the last check still counts), or the CLI is not up yet: it reports readiness and has
+   * not done so, or it reports nothing and its screen has not settled. The startup window ends either wait.
    */
   async isHoldingDelivery(sessionId: string): Promise<boolean> {
     const state = this.watches.get(sessionId);
     if (!state) return false;
     await this.check(state);
     if (this.watches.get(sessionId) !== state) return false;
-    return Boolean(state.blockedPrompt) || (state.prompts.length > 0 && Boolean(this.options.awaitsReady?.(sessionId)));
+    if (state.blockedPrompt) return true;
+    if (this.options.awaitsReady?.(sessionId)) return state.prompts.length > 0;
+    if (!this.options.awaitsSettled?.(sessionId)) return false;
+    // Judged right after the screen read above, so output that came since makes it noisy again.
+    state.settled ||= this.isQuiet(state);
+    return !state.settled;
+  }
+
+  private isQuiet(state: WatchState): boolean {
+    if (state.lastOutputAt === undefined) return false;
+    const needed = this.options.isPasteEnabled?.(state.sessionId) ? SETTLED_QUIET_MS : SETTLED_QUIET_WITHOUT_PASTE_MS;
+    return Date.now() - state.lastOutputAt >= needed;
+  }
+
+  /** Whether the CLI Helm started in this terminal has quit since; also true once start-up is no longer watched. */
+  hasStartedCliQuit(sessionId: string): boolean {
+    return this.watches.get(sessionId)?.sawCliExit ?? true;
   }
 
   /** Whether this start showed a prompt the CLI is not yet known to have got past. */
@@ -287,6 +326,7 @@ export class StartupPromptWatcher extends EventEmitter {
 
   private block(state: WatchState, prompt: CompiledPrompt, excerpt: string): void {
     state.excerpt = excerpt;
+    state.settled = false;
     this.prompted.add(state.sessionId);
     if (state.blockedPrompt === prompt) return;
 

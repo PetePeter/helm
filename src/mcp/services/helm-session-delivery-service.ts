@@ -28,7 +28,7 @@ import { buildTranscriptResumePrompt, writeStrippedTranscript } from '../../sess
 import { pendingStartup, scheduleSessionReloadPrompt } from '../../session/session-reload-prompt.js';
 import { promptTimerStamp } from '../../session/prompt-staleness.js';
 import { noLongerRecipient } from '../../session/broadcast-service.js';
-import { CliExitedError, isShowingStartupPrompt, startupPromptRefusal } from '../../session/startup-prompt-gate.js';
+import { CliExitedError, isShowingStartupPrompt, isStartupPromptLeftToUser, STARTUP_PROMPT_POLL_MS, startupPromptRefusal } from '../../session/startup-prompt-gate.js';
 import { parseSequence } from '../../input/sequence-parser.js';
 import {
   buildLargeTextTempFileNotice,
@@ -303,14 +303,47 @@ export class HelmSessionDeliveryService {
     text: string,
     options?: SendTextOptions,
   ): Promise<SendTextResult> {
-    if (options?.source === 'desktop' || (options?.senderSessionId && isMobileSessionId(options.senderSessionId))) {
-      const target = this.findSession(sessionRef);
-      if (target) return this.afterStartup(target, () => this.sendText(target.id, text, options, true));
-    }
-    return this.sendText(sessionRef, text, options, true);
+    const target = this.findSession(sessionRef);
+    if (!target) return this.sendText(sessionRef, text, options, true);
+    const send = () => this.sendText(target.id, text, options, true);
+    const fromUser = options?.source === 'desktop' || (options?.senderSessionId && isMobileSessionId(options.senderSessionId));
+    return fromUser ? this.afterStartup(target, send) : this.afterStartupUnlessLeftToUser(target, send);
   }
 
-  /** Run a user's send now, or in order behind the session's startup. */
+  /**
+   * A session's message takes its place behind the first prompt too, but never waits for a person: once the
+   * startup prompt is left to the user it is refused, as a sender that hangs for hours cannot act on it.
+   */
+  private async afterStartupUnlessLeftToUser<T>(target: SessionInfo, send: () => Promise<T>): Promise<T> {
+    const refusal = () => new Error(startupPromptRefusal(target));
+    if (isStartupPromptLeftToUser(target)) throw refusal();
+    let state: 'queued' | 'sending' | 'refused' = 'queued';
+    const queued = this.afterStartup(target, async () => {
+      // A resume registers no start-up to wait for, so the prompt Helm is answering is waited out here.
+      while (isShowingStartupPrompt(target) && !isStartupPromptLeftToUser(target) && this.sessionManager.getSession(target.id) === target) {
+        await new Promise<void>(resolve => { setTimeout(resolve, STARTUP_PROMPT_POLL_MS); });
+      }
+      if (state === 'refused' || isStartupPromptLeftToUser(target)) throw refusal();
+      state = 'sending';
+      return send();
+    });
+    // The first prompt may be held for as long as the user takes; the sender hears of it now.
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const leftToUser = new Promise<never>((_resolve, reject) => {
+      timer = setInterval(() => {
+        if (state !== 'queued' || !isStartupPromptLeftToUser(target)) return;
+        state = 'refused';
+        reject(refusal());
+      }, STARTUP_PROMPT_POLL_MS);
+    });
+    try {
+      return await Promise.race([queued, leftToUser]);
+    } finally {
+      clearInterval(timer);
+    }
+  }
+
+  /** Run a send now, or in order behind the session's startup. */
   private async afterStartup<T>(target: SessionInfo, send: () => Promise<T>): Promise<T> {
     const wait = this.startupChat.get(target) ?? pendingStartup(target);
     if (!wait) return send();

@@ -16,7 +16,7 @@ const rules = {
 };
 
 /** A real watcher judging a real headless-xterm screen, fed the way PtyManager feeds both. */
-function makeWatcher(options: { size?: { cols: number; rows: number }; awaitsReady?: boolean } = {}) {
+function makeWatcher(options: { size?: { cols: number; rows: number }; awaitsReady?: boolean; hasCliExited?: () => boolean } = {}) {
   const updateSession = vi.fn();
   const screens = new TerminalScreenBuffer();
   const watcher = new StartupPromptWatcher({
@@ -24,6 +24,7 @@ function makeWatcher(options: { size?: { cols: number; rows: number }; awaitsRea
     updateSession,
     readScreen: sessionId => screens.viewport(sessionId),
     awaitsReady: () => options.awaitsReady ?? false,
+    hasCliExited: options.hasCliExited,
     startupWindowMs: 60_000,
     reminderDelayMs: 30_000,
   });
@@ -162,6 +163,20 @@ describe('StartupPromptWatcher', () => {
     expect(await t.watcher.isHoldingDelivery('hooked')).toBe(true);
     t.watcher.markReady('hooked');
     expect(await t.watcher.isHoldingDelivery('hooked')).toBe(false);
+    t.watcher.dispose();
+  });
+
+  it('knows once the CLI Helm started has quit, even when another one runs there now', async () => {
+    let exited = false;
+    const t = makeWatcher({ hasCliExited: () => exited });
+    t.watch('s1', 'codex');
+    await t.output('s1', 'starting');
+    expect(t.watcher.hasStartedCliQuit('s1')).toBe(false);
+    exited = true;
+    await t.output('s1', 'C:\\work>');
+    exited = false;
+    await t.output('s1', codex178FolderTrust);
+    expect(t.watcher.hasStartedCliQuit('s1')).toBe(true);
     t.watcher.dispose();
   });
 

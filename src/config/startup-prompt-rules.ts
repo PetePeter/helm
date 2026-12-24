@@ -31,6 +31,10 @@ export const ENTER = '\r';
 export interface FolderTrustPrompt {
   provider: HookProvider;
   rule: StartupPromptRule;
+  /** Case-insensitive regex for the dialog's own first row, borders stripped: what stands above it is not the dialog. */
+  title: string;
+  /** The dialog shows which folder it asks about; false for one that never does (Codex). */
+  namesFolder: boolean;
   /** Case-insensitive regex for the accept option's label, as it reads after the cursor glyph. */
   acceptOption: string;
   /** The cursor glyphs that can mark the selected option row, one character each. */
@@ -49,6 +53,8 @@ export interface FolderTrustPrompt {
 export const CLAUDE_FOLDER_TRUST: FolderTrustPrompt = {
   provider: 'claude',
   rule: { regex: 'yes,\\s+i\\s+trust\\s+this\\s+folder' },
+  title: '^(trust\\s+this\\s+folder\\?|accessing\\s+workspace:)$',
+  namesFolder: true,
   acceptOption: '^(\\d+\\.\\s+)?yes,\\s+i\\s+trust\\s+this\\s+folder',
   selectedMarker: '\u276f',
   moveKey: ARROW_DOWN,
@@ -64,6 +70,8 @@ export const CLAUDE_FOLDER_TRUST: FolderTrustPrompt = {
 export const CODEX_FOLDER_TRUST: FolderTrustPrompt = {
   provider: 'codex',
   rule: { regex: 'trust\\s+and\\s+continue' },
+  title: '^trust\\s+this\\s+folder\\?$',
+  namesFolder: false,
   supersededRules: ['open\\s+restricted'],
   acceptOption: '^(\\d+\\.\\s+)?trust\\s+and\\s+continue$',
   selectedMarker: '\u203a>',
@@ -78,6 +86,8 @@ export const CODEX_FOLDER_TRUST: FolderTrustPrompt = {
 export const COPILOT_FOLDER_TRUST: FolderTrustPrompt = {
   provider: 'copilot',
   rule: { regex: 'remember\\s+this\\s+folder\\s+for\\s+future\\s+sessions' },
+  title: '^(confirm\\s+folder\\s+trust|do\\s+you\\s+trust\\s+the\\s+files\\s+in\\s+this\\s+folder\\?)$',
+  namesFolder: true,
   acceptOption: '^yes$',
   selectedMarker: '\u276f',
 };
@@ -96,9 +106,15 @@ export const BUILT_IN_STARTUP_PROMPTS: Record<'claude' | 'codex' | 'copilot', St
   copilot: [...LEGACY_PROMPTS.copilot, COPILOT_FOLDER_TRUST.rule],
 };
 
+/**
+ * For a CLI type without a provider: the dialogs that show their folder. Which CLI it runs is unknown, so
+ * only a dialog that proves what it asks about can be answered there.
+ */
+export const UNMAPPED_STARTUP_PROMPTS: StartupPromptRule[] = FOLDER_TRUST_PROMPTS.filter(prompt => prompt.namesFolder).map(prompt => prompt.rule);
+
 /** The folder-trust prompt a provider's CLI shows under `rule`, or undefined. */
 export function folderTrustPromptFor(provider: HookProvider | null | undefined, rule: string): FolderTrustPrompt | undefined {
-  return FOLDER_TRUST_PROMPTS.find(prompt => prompt.provider === provider && prompt.rule.regex === rule);
+  return FOLDER_TRUST_PROMPTS.find(prompt => prompt.rule.regex === rule && (provider ? prompt.provider === provider : prompt.namesFolder));
 }
 
 const SUPERSEDED_TAIL = '[\\s\\S]{0,300}';

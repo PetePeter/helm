@@ -56,12 +56,13 @@ export function trackHookedSessions(
 /**
  * Whether a session's first prompt waits for its SessionStart hook. Until the
  * async disk check resolves, the CLI type's hook config (a mapped provider)
- * decides synchronously; once it resolves, `hooked` does.
+ * decides synchronously; once it resolves, `hooked` does. Never for Codex: it reports only with its first
+ * turn, so the wait would always cost the whole startup window. Its settled screen releases the prompt.
  */
 export function awaitsHookReady(
   session: Pick<SessionInfo, 'hooked'> | null | undefined,
   cliTypeEntry: Parameters<typeof cliTypeProvider>[0],
 ): boolean {
-  if (!session) return false;
+  if (!session || cliTypeProvider(cliTypeEntry) === 'codex') return false;
   return session.hooked ?? Boolean(cliTypeProvider(cliTypeEntry));
 }

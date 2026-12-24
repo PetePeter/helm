@@ -140,6 +140,8 @@ export class PtyManager extends EventEmitter {
   private fitted = new Set<string>();
   /** Timestamp of each session's most recent PTY output, for quiet-window waits. */
   private lastOutputAt: Map<string, number> = new Map();
+  /** The command line each CLI was started with. */
+  private launchCommands: Map<string, string> = new Map();
   /** One-shot exit handlers, bound to the process they were set for. */
   private exitInterceptors = new Map<string, { pty: PtyProcess; handler: (exitCode: number) => boolean }>();
 
@@ -204,6 +206,7 @@ export class PtyManager extends EventEmitter {
     // command+args: escaped to prevent metacharacter injection (for fresh spawns)
     try {
       if (rawCommand) {
+        this.launchCommands.set(sessionId, rawCommand);
         ptyProcess.write(rawCommand + '\r');
       } else if (command) {
         const escapedArgs = args.map(arg => escapeShellArg(arg));
@@ -211,6 +214,7 @@ export class PtyManager extends EventEmitter {
         const fullCommand = escapedArgs.length > 0
           ? escapedCommand + ' ' + escapedArgs.join(' ')
           : escapedCommand;
+        this.launchCommands.set(sessionId, fullCommand);
         ptyProcess.write(fullCommand + '\r');
       }
     } catch (error) {
@@ -294,6 +298,7 @@ export class PtyManager extends EventEmitter {
       this.sizes.delete(sessionId);
       this.fitted.delete(sessionId);
       this.lastOutputAt.delete(sessionId);
+      this.launchCommands.delete(sessionId);
       // During app shutdown every PTY dies at once; those exits are not
       // session closures, so no listener may act on them.
       if (this.shuttingDown) return;
@@ -549,6 +554,7 @@ export class PtyManager extends EventEmitter {
     this.sizes.delete(sessionId);
     this.fitted.delete(sessionId);
     this.lastOutputAt.delete(sessionId);
+    this.launchCommands.delete(sessionId);
   }
 
   /** Latch app shutdown. From here on, PTY exits are consequences of the app
@@ -583,6 +589,7 @@ export class PtyManager extends EventEmitter {
     this.sizes.clear();
     this.fitted.clear();
     this.lastOutputAt.clear();
+    this.launchCommands.clear();
   }
 
   /** Check if a PTY exists for a session. */
@@ -593,6 +600,11 @@ export class PtyManager extends EventEmitter {
   /** Get the PID of a session's PTY. */
   getPid(sessionId: string): number | undefined {
     return this.ptys.get(sessionId)?.pid;
+  }
+
+  /** The command line typed into the session's shell at spawn; undefined for a bare shell or an adopted process. */
+  getLaunchCommand(sessionId: string): string | undefined {
+    return this.launchCommands.get(sessionId);
   }
 
   /** Get all active session IDs. */

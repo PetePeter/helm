@@ -144,5 +144,6 @@
   pasteMode: pty
   submitSuffix: \r
   helmPreambleForInterSession: false
-  # Other / plain shell: no CLI family, so no hooks, quota or folder-trust answers.
+  # Other / plain shell: no CLI family, so no hooks or quota. A folder-trust dialog that
+  # shows the session's own folder is still answered (docs/software-factory.md).
   provider: null

@@ -537,7 +537,7 @@ flowchart LR
     O[PTY output] --> S[rendered screen<br/>TerminalScreenBuffer] --> W[StartupPromptWatcher<br/>startup-prompt-rules.ts]
     W -->|blockedOn: startup-prompt| G[delivery gate<br/>PtyManager.deliverText]
     G -.holds.-> P[first prompt, context text]
-    W -->|blocked event| F{factory member<br/>in its project dir<br/>or own worktree?}
+    W -->|blocked event| F{dialog shows the folder<br/>Helm started the session in?}
     F -->|yes| A[steer to the least persistent yes,<br/>Enter only once seen selected<br/>log: trusted folder dir for name]
     F -->|no| C[tell the creator / alert]
 ```
@@ -547,10 +547,13 @@ flowchart LR
   "*name* is showing a startup prompt …; it must be answered first". Bare keys sent with `session_send_input` still pass; a key inside text Helm
   delivers itself (a first prompt starting with `{Down}`) waits like the text.
 - **The first prompt waits for readiness.** For a CLI with hooks the gate also holds text until its
-  `SessionStart` hook (or the 60-second startup window; Codex starts have reported just after it, so
-  there the window is what releases the text): a prompt sent a second after spawn lands
+  `SessionStart` hook (or the 60-second startup window): a prompt sent a second after spawn lands
   before the dialog paints, and its Enter would answer the dialog. Before each write and each submit
   the gate re-reads the screen, so a hook that arrives while the dialog still shows releases nothing.
+  A CLI that reports nothing, or like Codex only with its first turn, is held until its screen has settled: bracketed
+  paste on, 300 ms without output and no prompt on a fresh read (UAT round 5: a dialog painted just after the text went out took its
+  Enter). One that never turns bracketed paste on is released after 5 s of silence. After an answered
+  prompt the wait starts again; the 60-second window ends it in any case. Plain shells are not held.
   Activity never marks a CLI ready: Helm's own first-prompt keystrokes are activity (UAT U14).
 - **An open choice outlasts the window.** While a prompt shows, known or recognised by its shape
   ([pattern-matcher.md](pattern-matcher.md)), text stays held however long nobody answers. The start-up
@@ -567,13 +570,24 @@ flowchart LR
   paste off, is taken for one that got past it. A delivery already waiting is still stopped.
 - **Held texts stay separate messages.** The rename and each init item take the session's delivery lock
   like any other text, so texts released together are each submitted before the next is typed.
+- **Messages come after the first prompt.** What other sessions, desktop Chat and the phone send during
+  start-up queues behind the first prompt, each as its own message. While Helm is answering the startup
+  prompt another session's message waits; once the prompt is left to the user it is refused, also when it
+  was already waiting.
 - **It is visible**: the session row reads *Waiting*, and `session_get` / `session_list` carry
   `blockedOn: startup-prompt`. The mark is never saved, so a restart starts without it.
-- **Folder trust** applies to ordinary sessions when the dialog shows the session's working
-  directory. Factory members must be in the factory repository or a Helm worktree. Helm logs
-  factory answers as trust events. The paired phone's Terminal stays interactive while queued
-  messages wait for startup. Codex 0.178's dialog names no folder, so an ordinary Codex session's is
-  left to the user.
+- **Folder trust** is answered, for ordinary sessions and factory members, only when the dialog shows the
+  session's working directory. A member must also be in the factory repository or a Helm worktree, and its
+  dialog may show that repository instead. Helm logs factory answers as trust events. A CLI type without a
+  provider gets the same answer for the Claude and Copilot dialogs. Any other folder, or none, is left to
+  the user with an alert. The paired phone's Terminal stays interactive while queued messages wait for
+  startup.
+- **Reading the folder.** Only the live dialog counts, from its title to its options, so a shell line above
+  it does not. A long path wraps, at the edge or at a space, and text can follow it without a gap. Helm
+  reads the rows every way they can be read; when another reading is an existing folder too (`X:\repo` with
+  `-old` on the next row), it is unclear which is meant and Helm presses nothing.
+- **Codex names no folder.** Its dialog is answered only for the CLI Helm started, while that CLI has not
+  quit, and only when its command line does not go elsewhere (`-C`, `--cd`, a `cd` before it).
 - **Trust choices** are Claude *Yes, I trust this folder*, Codex *Trust and continue* and
   Copilot CLI *Yes* for this session.
 - **Never a blind Enter** (UAT U14b). Sent on the dialog's first paint, Claude's arrow was lost

@@ -94,13 +94,14 @@ the current rules anchor on an option label. A match marks the session `blockedO
 'startup-prompt'`, which holds every text delivery and refuses `session_send_text`
 until the prompt is gone (see
 [software-factory.md](software-factory.md#folder-trust-for-new-worktrees)). The rules
-themselves never write; Helm tells the creator session, or raises an alert, unless a
-factory member answers its own folder-trust prompt. The shipped rules live in
-`src/config/startup-prompt-rules.ts`; each folder-trust definition also names its accept
+themselves never write; Helm tells the creator session, or raises an alert, unless the prompt is
+a folder-trust dialog for the session's own folder, which Helm answers. The shipped rules live in
+`src/config/startup-prompt-rules.ts`; each folder-trust definition also names its first row (`title`), whether it shows the folder (`namesFolder`), its accept
 option's label (`acceptOption`), the cursor glyph of the selected row (`selectedMarker`) and
 the key that steps toward it (`moveKey`), so the answer is verified on the rendered screen
 before any Enter. A CLI type with no `startupPrompts` value
-inherits its stored `provider`'s defaults; `startupPrompts: []` turns start-up prompt detection
+inherits its stored `provider`'s defaults, or without a provider the dialogs that show their folder
+(Claude, Copilot); `startupPrompts: []` turns start-up prompt detection
 off, the shape check below included.
 
 **Prompts no rule knows.** CLIs reword their prompts (Codex 0.178 did), so the watcher also looks at
@@ -111,7 +112,7 @@ or status line below means none is open. Such a prompt blocks and alerts like a 
 never answers it.
 
 Known gaps: a start-up screen without that shape (free text, "press any key") is not noticed, and text
-is released into it once the CLI reports ready or the 60 seconds are over; so is a prompt that first
+is released into it once the CLI reports ready, its screen has settled or the 60 seconds are over; so is a prompt that first
 paints after that. A numbered draft in a composer with nothing at all below it reads as a prompt until
 it is sent.
 

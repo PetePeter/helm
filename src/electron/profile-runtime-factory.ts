@@ -42,6 +42,7 @@ import { EtaTracker } from '../session/eta-tracker.js';
 import { PatternMatcher } from '../session/pattern-matcher.js';
 import { StartupPromptWatcher } from '../session/startup-prompt-watcher.js';
 import { awaitsHookReady } from '../session/hooks/hooked-sessions.js';
+import { launchesPlainShell } from '../session/startup-prompt-gate.js';
 import { MqttTriggerManager } from '../session/mqtt-trigger-manager.js';
 import { RoleManager } from '../session/role-manager.js';
 import { loadRoles, saveRoles } from '../session/role-persistence.js';
@@ -302,6 +303,12 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
       const session = sessionManager.getSession(sessionId);
       return awaitsHookReady(session, session ? configLoader.getCliTypeEntry(session.cliType) : null);
     },
+    // `cmd /c claude` is no plain shell: a mapped provider says so.
+    awaitsSettled: (sessionId) => {
+      const session = sessionManager.getSession(sessionId);
+      return !!(session && configLoader.getCliTypeEntry(session.cliType)?.provider) || !launchesPlainShell(ptyManager.getLaunchCommand(sessionId));
+    },
+    isPasteEnabled: sessionId => ptyManager.isBracketedPasteEnabled(sessionId),
   });
 
   return {

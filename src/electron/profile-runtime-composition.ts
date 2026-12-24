@@ -51,6 +51,7 @@ import { renderHookInjection } from '../session/hooks/hook-injections.js';
 import { sweepEtaOverruns } from '../session/eta-overrun-watchdog.js';
 import type { ProfileRuntime } from '../session/profile-runtime.js';
 import { initializeMainProcessAdminGuard } from './ipc/admin-guard.js';
+import { setHelmAnswering } from '../session/startup-prompt-gate.js';
 import { answerFactoryFolderTrust } from '../session/factory-folder-trust.js';
 import { isServiceAllowed } from '../utils/sandbox-state.js';
 
@@ -390,7 +391,10 @@ export class ProfileRuntimeComposition {
     const { sessionManager, startupPromptWatcher } = runtime;
     const onStarting = (event: { sessionId: string; cliType: string; creatorSessionId?: string }) => startupPromptWatcher.watch(event);
     const onSpawnFailed = (event: { sessionId: string }) => startupPromptWatcher.removeSession(event.sessionId);
-    const onRemoved = (event: SessionRemovedEvent) => startupPromptWatcher.removeSession(event.sessionId);
+    const onRemoved = (event: SessionRemovedEvent) => {
+      startupPromptWatcher.removeSession(event.sessionId);
+      setHelmAnswering(event.sessionId, false);
+    };
     // Only a hook says the CLI is ready. Activity never does: Helm's own first prompt is PTY input,
     // and counting it ended the watch before the folder-trust dialog painted (UAT U14).
     const onHook = (event: HookEvent) => {
@@ -402,6 +406,7 @@ export class ProfileRuntimeComposition {
       notify: (sessionId, title, content) => { notificationManager.notifyLlmDirected(sessionId, title, content); },
     };
     const onBlocked = async (event: Parameters<typeof routeStartupPrompt>[0]) => {
+      if (!event.repeat) setHelmAnswering(event.sessionId, true);
       const answered = await answerFactoryFolderTrust(event, {
         getSession: sessionId => sessionManager.getSession(sessionId),
         providerOf: cliType => runtime.configLoader.getCliTypeEntry(cliType)?.provider,
@@ -412,12 +417,14 @@ export class ProfileRuntimeComposition {
         },
         write: (sessionId, data) => { this.ptyManager.write(sessionId, data, 'system'); },
         readScreen: sessionId => this.ptyManager.getTerminalViewport(sessionId),
+        launchCommand: sessionId => startupPromptWatcher.hasStartedCliQuit(sessionId) ? undefined : this.ptyManager.getLaunchCommand(sessionId),
         recordEvent: (factoryId, factoryEvent) => { runtime.factoryManager.recordEvent(factoryId, factoryEvent); },
       }).catch((error: unknown) => {
         logger.warn(`[StartupPrompt] Factory folder trust failed for ${event.sessionId}: ${String(error)}`);
         return false;
       });
       if (answered) return;
+      setHelmAnswering(event.sessionId, false);
       await routeStartupPrompt(event, routing);
     };
 

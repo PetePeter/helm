@@ -7,10 +7,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PtyManager, type PtyProcess } from '../src/session/pty-manager.js';
 import { StartupPromptWatcher } from '../src/session/startup-prompt-watcher.js';
-import { CliExitedError, waitWhileStartupPrompt } from '../src/session/startup-prompt-gate.js';
+import { CliExitedError, launchesPlainShell, waitWhileStartupPrompt } from '../src/session/startup-prompt-gate.js';
 import { pendingStartup, scheduleSessionReloadPrompt } from '../src/session/session-reload-prompt.js';
 import { deliverPromptSequenceToSession } from '../src/session/sequence-delivery.js';
 import { promptSubmitSignal } from '../src/session/prompt-submit-signal.js';
+import { awaitsHookReady } from '../src/session/hooks/hooked-sessions.js';
 import { StateDetector } from '../src/session/state-detector.js';
 import { CLAUDE_TRUST_CAPTURE_SIZE, claudeTrustCapture } from './fixtures/claude-folder-trust-capture.js';
 import { BUILT_IN_STARTUP_PROMPTS } from '../src/config/startup-prompt-rules.js';
@@ -25,7 +26,7 @@ const WELCOME = cliMainScreen;
 /** Codex left: paste mode off, and the shell's own prompt on a cleared screen. */
 const CODEX_QUIT = '\x1b[?2004l\x1b[2J\x1b[HC:\\work>';
 
-function setup(options: { hooked?: boolean; cli?: 'claude' | 'codex' } = {}) {
+function setup(options: { hooked?: boolean; cli?: 'claude' | 'codex'; launch?: string } = {}) {
   const writes: string[] = [];
   let onData: ((data: string) => void) | undefined;
   let onExit: ((exit: { exitCode: number }) => void) | undefined;
@@ -45,7 +46,9 @@ function setup(options: { hooked?: boolean; cli?: 'claude' | 'codex' } = {}) {
     getPrompts: () => BUILT_IN_STARTUP_PROMPTS[options.cli ?? 'claude'],
     updateSession: (_id, updates) => { session.blockedOn = updates.blockedOn; },
     readScreen: id => manager.getTerminalViewport(id),
-    awaitsReady: () => options.hooked ?? false,
+    awaitsReady: () => awaitsHookReady({ hooked: options.hooked ?? false }, { provider: options.cli ?? 'claude' }),
+    awaitsSettled: id => !launchesPlainShell(manager.getLaunchCommand(id)),
+    isPasteEnabled: id => manager.isBracketedPasteEnabled(id),
     hasCliExited: id => manager.hasCliLeftShell(id),
   });
   manager.on('data', (id: string, data: string) => watcher.processOutput(id, data));
@@ -58,7 +61,8 @@ function setup(options: { hooked?: boolean; cli?: 'claude' | 'codex' } = {}) {
     onCliExited: sid => watcher.reportCliExited(sid),
     pollMs: 10,
   }, isCancelled));
-  manager.spawn({ sessionId: 'w1', command: '', ...CLAUDE_TRUST_CAPTURE_SIZE });
+  manager.spawn({ sessionId: 'w1', rawCommand: options.launch ?? 'my-cli', command: '', ...CLAUDE_TRUST_CAPTURE_SIZE });
+  writes.length = 0; // the launch line itself
   watcher.watch({ sessionId: 'w1', cliType: 'claude' });
   return {
     manager, writes, watcher, session, stateDetector,
@@ -104,6 +108,78 @@ describe('delivery behind a startup prompt', () => {
     await done;
     expect(t.writes.at(-1)).toBe('\r');
     t.dispose();
+  });
+
+  describe('a CLI without hooks', () => {
+    const lands = async (t: ReturnType<typeof setup>, withinMs: number) => {
+      const from = Date.now();
+      while (t.writes.length === 0 && Date.now() - from < 90_000) await vi.advanceTimersByTimeAsync(50);
+      expect(t.writes.join('')).toContain('first prompt');
+      expect(Date.now() - from).toBeLessThanOrEqual(withinMs);
+    };
+
+    it.each(['claude', 'cmd /c mycli', 'pwsh -NoLogo -Command mycli'])('gets nothing typed when its trust dialog paints after the prompt was due (UAT round 5): %s', async launch => {
+      const t = setup({ launch });
+      t.output('C:\\work>claude\r\n');
+      const done = t.manager.deliverText('w1', 'first prompt', { withReturn: true });
+      await vi.advanceTimersByTimeAsync(2_000);
+      t.output(ENABLE_PASTE);
+      await vi.advanceTimersByTimeAsync(140);
+      t.output(knownStartupPromptText.claudeFolderTrust);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(t.writes).toEqual([]);
+
+      // Answered: the CLI starts only now, so the wait for a settled screen begins again.
+      t.output('\x1b[?2004l\x1b[H\x1b[2J');
+      await vi.advanceTimersByTimeAsync(400);
+      expect(t.writes).toEqual([]);
+      t.output(ENABLE_PASTE + WELCOME);
+      await lands(t, 1_000);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await done;
+      expect(t.writes.at(-1)).toBe('\r');
+      t.dispose();
+    });
+
+    it('in a trusted folder gets its prompt within a second of being up', async () => {
+      const t = setup();
+      t.output(ENABLE_PASTE + WELCOME);
+      void t.manager.deliverText('w1', 'first prompt', { withReturn: true });
+      await lands(t, 1_000);
+      t.dispose();
+    });
+
+    it('that never turns bracketed paste on is released by its silence, not by the whole window', async () => {
+      const t = setup();
+      t.output('my-agent 1.0\r\n$ ');
+      void t.manager.deliverText('w1', 'first prompt', { withReturn: true });
+      await lands(t, 6_000);
+      t.dispose();
+    });
+
+    it('that never stops painting is released by the startup window', async () => {
+      const t = setup();
+      t.output(ENABLE_PASTE);
+      const spinner = setInterval(() => t.output('\r|'), 100);
+      void t.manager.deliverText('w1', 'first prompt', { withReturn: true });
+      await lands(t, 61_000);
+      clearInterval(spinner);
+      t.dispose();
+    });
+
+    it.each([
+      [undefined, true], ['cmd.exe', true], ['"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -NoLogo', true],
+      ['cmd /q /d', true], ['pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass', true], ['bash --login -i', true], ['wsl -d Ubuntu', true],
+      ['cmd /k mycli', false], ['powershell -File start.ps1', false], ['bash -lc "mycli"', false], ['bash start.sh', false], ['wsl mycli', false],
+      ['cmd /q && mycli', false], ['claude --session-id x', false], ['node "mock.mjs"', false], ['"C:\\Tools\\my-agent.exe"', false],
+    ])('%s is a plain shell: %s', (command, shell) => expect(launchesPlainShell(command)).toBe(shell));
+
+    it('is not held when it is a plain shell', async () => {
+      const t = setup({ launch: 'cmd.exe' });
+      await t.manager.deliverText('w1', 'dir');
+      expect(t.writes).toEqual(['dir']);
+      t.dispose();
+    });
   });
 
   it('lets go of a delivery whose CLI exits on the prompt, writing nothing', async () => {
@@ -229,13 +305,11 @@ describe('delivery behind a startup prompt', () => {
       }
     });
 
-  it('hooked Codex sends SessionStart only with its first turn: on its composer the first prompt goes out after 60 s', async () => {
+  it('hooked Codex sends SessionStart only with its first turn: on its composer the first prompt goes out at once', async () => {
     const t = setup({ hooked: true, cli: 'codex' });
     t.output(ENABLE_PASTE + codexIdleScreen);
     const done = t.manager.deliverText('w1', 'first prompt', { withReturn: true });
-    await vi.advanceTimersByTimeAsync(59_000);
-    expect(t.writes).toEqual([]);
-    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.advanceTimersByTimeAsync(1_000);
     await done;
     expect(t.writes.join('')).toContain('first prompt');
     expect(t.writes.at(-1)).toBe('\r');
@@ -323,7 +397,7 @@ describe('delivery behind a startup prompt', () => {
     });
 
     it.each([['before', 500], ['after', 4_000]])('keeps a message sent %s the held rename a message of its own', async (_when, sentAt) => {
-      const t = setup({ cli: 'codex', hooked: true });
+      const t = setup({ hooked: true });
       start(t);
       t.output(ENABLE_PASTE + codexIdleScreen);
       await vi.advanceTimersByTimeAsync(sentAt);

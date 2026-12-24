@@ -138,7 +138,7 @@ byte-for-byte what the CLI type says. Claude's `--mcp-config` is variadic, which
 Verified end to end: a sandbox Claude session called `session_info`, the **sandbox** answered as that session, and
 the real Helm's log recorded nothing. (Claude shows its folder-trust prompt in a new workspace, with the cursor on
 *No, exit* — send `{Down}{Enter}`. Helm holds the session's first prompt until that prompt is
-answered, so its Enter can no longer pick *No, exit*; a factory member answers it itself, see
+answered, so its Enter can no longer pick *No, exit*, and answers it when it shows the session's folder, see
 [software-factory.md](software-factory.md#folder-trust-for-new-worktrees).)
 
 Two things a sandbox cannot isolate: your CLI types' own commands run as configured (for example a
@@ -163,7 +163,7 @@ npm run sandbox:drive -- launch --mock-clis --name=my-test
 ```
 
 It needs a **new** sandbox: one that already has other CLI types is refused, and so is `--reseed`. A folder that is, or leads by a link into, a real CLI folder is refused too. Its CLI types are
-Mock Claude and Mock Codex (each also as *no hooks* and *unknown question*), Mock Copilot, and `cmd`.
+Mock Claude and Mock Codex (each also as *no hooks* and *unknown question*, Claude also as *no provider*), Mock Copilot, and `cmd`.
 `tools/mock-cli/` is development only; the installer does not contain it.
 
 - **What it does:** folder trust, input box with bracketed paste, turns, a permission prompt, hooks (sent to the
