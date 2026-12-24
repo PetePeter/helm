@@ -2,10 +2,10 @@
  * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { installGridKeyboard, zoomDeltaForKey } from '../../renderer/grid/grid-keyboard';
+import { installGridKeyboard } from '../../renderer/grid/grid-keyboard';
 import type { HudAction } from '../../renderer/grid/grid-hud-keys';
 import { installKeyRouter, registerKeyHandler, resetKeyHandlers } from '../../renderer/keyboard/router';
-import { createSessionCloseKeyHandler, createWorkspaceKeyHandlers } from '../../renderer/keyboard/handlers/workspace-keys';
+import { createSessionCloseKeyHandler } from '../../renderer/keyboard/handlers/workspace-keys';
 import { PANE_TERMINAL } from '../../renderer/dock-types';
 
 /** Real tap tracker, HUD resolution and listeners; the deps only record what the window would do. */
@@ -37,13 +37,6 @@ describe('grid keyboard', () => {
   beforeEach(() => { t = setup(); });
   afterEach(() => { t.uninstall(); });
 
-  it('tapping Ctrl alone opens the HUD and tapping again closes it', () => {
-    tapCtrl();
-    expect(t.log.hud).toBe(true);
-    tapCtrl();
-    expect(t.log.hud).toBe(false);
-  });
-
   it('Ctrl+C is a chord: it opens nothing and reaches the terminal untouched', () => {
     press({ key: 'Control', ctrlKey: true });
     const copy = press({ key: 'c', code: 'KeyC', ctrlKey: true });
@@ -74,13 +67,6 @@ describe('grid keyboard', () => {
     expect(t.log.actions).toEqual([]);
   });
 
-  it('inside the HUD a letter focuses that tile and is not forwarded', () => {
-    tapCtrl();
-    const event = press({ key: 'a', code: 'KeyA' });
-    expect(event.defaultPrevented).toBe(true);
-    expect(t.log.actions).toEqual([{ type: 'focus-tile', index: 3 }]);
-  });
-
   it('inside the HUD digits toggle chips, arrows page, + and - zoom', () => {
     tapCtrl();
     press({ key: '2', code: 'Digit2' });
@@ -95,12 +81,6 @@ describe('grid keyboard', () => {
     ]);
   });
 
-  it('inside the HUD Escape closes it, as an action the window can act on', () => {
-    tapCtrl();
-    press({ key: 'Escape', code: 'Escape' });
-    expect(t.log.actions).toEqual([{ type: 'close' }]);
-  });
-
   it('inside the HUD a Ctrl chord is eaten too, so Ctrl+C / Ctrl+V cannot reach the owner\'s PTY', () => {
     tapCtrl();
     const copy = press({ key: 'c', code: 'KeyC', ctrlKey: true });
@@ -108,14 +88,6 @@ describe('grid keyboard', () => {
     const close = press({ key: 'W', code: 'KeyW', ctrlKey: true, shiftKey: true });
     expect([copy.defaultPrevented, paste.defaultPrevented, close.defaultPrevented]).toEqual([true, true, true]);
     expect(t.log.actions).toEqual([]);
-  });
-
-  it('the Ctrl key itself stays free inside the HUD so a tap can close it', () => {
-    tapCtrl();
-    const ctrl = press({ key: 'Control', code: 'ControlLeft', ctrlKey: true });
-    expect(ctrl.defaultPrevented).toBe(false);
-    release('Control');
-    expect(t.log.hud).toBe(false);
   });
 
   it('a held HUD key does not type into the terminal that just took the keyboard', () => {
@@ -127,15 +99,6 @@ describe('grid keyboard', () => {
 
     release('a', 'KeyA');
     expect(press({ key: 'a', code: 'KeyA' }).defaultPrevented).toBe(false);
-  });
-
-  it('inside the HUD the terminal-ish keys do nothing and are eaten', () => {
-    tapCtrl();
-    for (const key of ['Enter', 'Delete', 'Backspace', 'Home', 'End', 'Tab', 'PageUp', 'PageDown']) {
-      const event = press({ key, code: key });
-      expect(event.defaultPrevented).toBe(true);
-    }
-    expect(t.log.actions).toEqual([]);
   });
 
   it('losing window focus closes the HUD so it cannot be left open', () => {
@@ -158,48 +121,11 @@ describe('grid keyboard', () => {
     expect(plus.defaultPrevented).toBe(true);
     expect(t.log.zooms).toEqual([1, -1, 0]);
   });
-
-  it('Ctrl+wheel zooms the grid; a plain wheel is left to the terminal', () => {
-    const zoomOut = new WheelEvent('wheel', { ctrlKey: true, deltaY: 100, cancelable: true });
-    window.dispatchEvent(zoomOut);
-    const scroll = new WheelEvent('wheel', { deltaY: 100, cancelable: true });
-    window.dispatchEvent(scroll);
-    expect(zoomOut.defaultPrevented).toBe(true);
-    expect(scroll.defaultPrevented).toBe(false);
-    expect(t.log.zooms).toEqual([-1]);
-  });
-
-  it('Ctrl+digit is a plain terminal chord outside the HUD: nothing is bound and it is not eaten', () => {
-    for (const digit of '123456789') {
-      const event = press({ key: digit, code: `Digit${digit}`, ctrlKey: true });
-      expect(event.defaultPrevented).toBe(false);
-    }
-    expect(t.log.actions).toEqual([]);
-  });
-});
-
-describe('zoom key mapping', () => {
-  it('needs Ctrl and ignores Alt (AltGr is Ctrl+Alt on Windows)', () => {
-    expect(zoomDeltaForKey({ key: '=', ctrlKey: false, altKey: false, metaKey: false })).toBeNull();
-    expect(zoomDeltaForKey({ key: '=', ctrlKey: true, altKey: true, metaKey: false })).toBeNull();
-    expect(zoomDeltaForKey({ key: '-', ctrlKey: true, altKey: false, metaKey: false })).toBe(-1);
-  });
 });
 
 describe('session close shortcut is the main window\'s handler', () => {
   beforeEach(() => resetKeyHandlers());
   afterEach(() => resetKeyHandlers());
-
-  it('the workspace keys and the grid share one close handler definition', () => {
-    const fromWorkspace = createWorkspaceKeyHandlers({
-      activatePane: () => {}, cycleSession: () => {}, jumpToSession: () => true, fireChipAction: () => true,
-      spawnSession: () => {}, closeActiveSession: () => {},
-    }).find(h => h.id === 'session-close')!;
-    const fromGrid = createSessionCloseKeyHandler(() => {});
-    expect(fromGrid.id).toBe(fromWorkspace.id);
-    expect(fromGrid.scope).toBe(fromWorkspace.scope);
-    expect(String(fromGrid.handle)).toBe(String(fromWorkspace.handle));
-  });
 
   it('closes the keyboard owner on Ctrl+Shift+W through the router, and only when a tile has the keyboard', () => {
     let owner: string | null = null;

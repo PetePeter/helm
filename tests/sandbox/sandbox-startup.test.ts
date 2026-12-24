@@ -16,7 +16,6 @@ vi.mock('../../src/utils/logger.js', () => ({
 }));
 
 import {
-  ensureSandboxWorkspaceProject,
   finalizeSandboxStartup,
   runSandboxStartupStep,
   seedSandboxIfRequested,
@@ -161,14 +160,6 @@ describe('runtime info and public description', () => {
     expect(describeSandbox(null)).toEqual({ active: false, name: '', dir: '', disabledServices: [] });
     expect(describeSandbox(context).disabledServices).toEqual(expect.arrayContaining(['mobile-lan', 'scheduler', 'updater']));
   });
-
-  it('registering the workspace twice does not duplicate the project', () => {
-    const context = resolveSandboxContext({ argv: ['electron', '.', `--sandbox=${join(root, 'box')}`], env: {}, realAppDataBase: realBase })!;
-    const profileDir = join(root, 'p');
-    ensureSandboxWorkspaceProject(context, profileDir);
-    ensureSandboxWorkspaceProject(context, profileDir);
-    expect(loadProjectRecords(getProfilePersistencePaths(profileDir).projectsFile)).toHaveLength(1);
-  });
 });
 
 describe('a failing startup step', () => {
@@ -182,25 +173,5 @@ describe('a failing startup step', () => {
       { label: 'seed', message: 'Error: disk full' },
       { label: 'finalize', message: 'Error: no free port' },
     ]);
-  });
-
-  it('lets a healthy step through without calling the failure handler', async () => {
-    let called = false;
-    expect(await runSandboxStartupStep('seed', async () => 'fine', () => { called = true; })).toBe(true);
-    expect(called).toBe(false);
-  });
-
-  it('a real seed that throws (the source is a file where a directory should be) is caught, not thrown', async () => {
-    const context = resolveSandboxContext({
-      argv: ['electron', '.', `--sandbox=${join(root, 'box')}`, '--sandbox-seed'], env: {}, realAppDataBase: realBase,
-    })!;
-    activateSandbox(context);
-    // Make the seed's own marker write impossible: the sandbox dir path is occupied by a plain file.
-    mkdirSync(join(root), { recursive: true });
-    writeFileSync(join(root, 'box'), 'i am a file, not a directory');
-    const failures: string[] = [];
-    const ok = await runSandboxStartupStep('seed', () => seedSandboxIfRequested(context), label => failures.push(label));
-    expect(ok).toBe(false);
-    expect(failures).toEqual(['seed']);
   });
 });

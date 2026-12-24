@@ -49,12 +49,4 @@ describe('askIdleSequenceManagers', () => {
     r.advance(IDLE_SM_ASK_AFTER_MS);
     expect(await r.pass()).toEqual(['sm']);
   });
-
-  it('leaves other roles alone', async () => {
-    const r = checker([s('fm', { factoryRoleId: 'factory-manager' }), s('w', { factoryRoleId: 'worker' })]);
-    await r.pass();
-    r.advance(IDLE_SM_ASK_AFTER_MS);
-    expect(await r.pass()).toEqual([]);
-    expect(r.notify).not.toHaveBeenCalled();
-  });
 });

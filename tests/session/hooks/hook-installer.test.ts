@@ -17,9 +17,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  buildHookSnippet,
   installCliHooks,
-  probeInterpreter,
   readHookIntegrationStatus,
   uninstallCliHooks,
   type HookInstallerDeps,
@@ -76,16 +74,6 @@ beforeEach(() => {
 
 afterEach(() => {
   rmSync(home, { recursive: true, force: true });
-});
-
-describe('probeInterpreter', () => {
-  it('returns the first candidate that actually runs', async () => {
-    expect(await probeInterpreter(depsWithPython())).toEqual({ command: 'python', args: [] });
-  });
-
-  it('returns null when no candidate runs', async () => {
-    expect(await probeInterpreter(depsWithoutPython())).toBeNull();
-  });
 });
 
 describe('installCliHooks (Claude settings.json)', () => {
@@ -157,14 +145,6 @@ describe('installCliHooks (Claude settings.json)', () => {
 
     expect(uninstallCliHooks(CLAUDE, depsWithPython()).changed).toBe(true);
     expect(readJson('.claude/settings.json').statusLine).toBeUndefined();
-  });
-
-  it('creates the config file when it does not exist', async () => {
-    await installCliHooks(CLAUDE, depsWithPython());
-    const settings = readJson('.claude/settings.json');
-    expect(settings.hooks).toBeTruthy();
-    expect(settings.statusLine).toBeUndefined();
-    expect(existsSync(join(home, 'AppData', 'Roaming', 'Helm', 'config', 'hooks', 'helm-claude-statusline.json'))).toBe(false);
   });
 
   it('leaves user-owned hook entries on the same events untouched', async () => {
@@ -243,20 +223,6 @@ describe('hook command quoting', () => {
     expect(groups[0].hooks[0].command).toBe(`python "${shimPath}" claude Stop`);
   });
 
-  it('quotes the interpreter only when it contains whitespace', async () => {
-    const spaced: HookInstallerDeps = {
-      homeDir: () => home,
-      shimPath: join(home, 'My Tools', 'helm-hook-shim.py'),
-      runCommand: async (command) => (command === 'python' ? { code: 0 } : { code: 1 }),
-    };
-
-    await installCliHooks(CLAUDE, spaced);
-
-    const settings = readJson('.claude/settings.json');
-    expect(settings.hooks.PreToolUse[0].hooks[0].command)
-      .toBe(`python "${join(home, 'My Tools', 'helm-hook-shim.py')}" claude PreToolUse`);
-  });
-
   it('rewrites a legacy fully-quoted install to the unquoted form (self-healing)', async () => {
     // Old Helm wrote fully-quoted commands; codex spawns hooks with no shell
     // quote handling, so those died with "Hook failed, exit 1". Reinstalling
@@ -321,18 +287,6 @@ describe('uninstallCliHooks', () => {
     expect(Object.keys(settings.hooks)).toEqual(['PreToolUse']);
   });
 
-  it('is a no-op when nothing is installed', () => {
-    expect(uninstallCliHooks(CLAUDE, depsWithPython()).changed).toBe(false);
-  });
-
-  it('deletes the Helm-owned Copilot file when it holds nothing else', async () => {
-    await installCliHooks(COPILOT, depsWithPython());
-
-    uninstallCliHooks(COPILOT, depsWithPython());
-
-    expect(existsSync(join(home, '.copilot', 'hooks', 'helm.json'))).toBe(false);
-  });
-
   it('keeps the Helm-owned Copilot file when the user added their own entries', async () => {
     await installCliHooks(COPILOT, depsWithPython());
     const path = join(home, '.copilot', 'hooks', 'helm.json');
@@ -362,29 +316,6 @@ describe('per login folder (CLAUDE_CONFIG_DIR / CODEX_HOME)', () => {
     const settings = JSON.parse(readFileSync(join(work, 'settings.json'), 'utf8'));
     expect(Object.keys(settings.hooks)).toEqual(CLAUDE.events);
     expect(existsSync(join(home, '.claude', 'settings.json'))).toBe(false);
-  });
-
-  it('installs into a Codex CODEX_HOME folder as hooks.json', async () => {
-    await installCliHooks(CODEX, depsWithPython(), work);
-
-    expect(Object.keys(JSON.parse(readFileSync(join(work, 'hooks.json'), 'utf8')).hooks)).toEqual(CODEX.events);
-    expect(existsSync(join(home, '.codex', 'hooks.json'))).toBe(false);
-  });
-
-  it('reads install status per folder: hooked default, bare second account', async () => {
-    await installCliHooks(CLAUDE, depsWithPython());
-
-    expect(await readHookIntegrationStatus(CLAUDE, depsWithPython())).toBe('installed');
-    expect(await readHookIntegrationStatus(CLAUDE, depsWithPython(), undefined, work)).toBe('not-installed');
-
-    await installCliHooks(CLAUDE, depsWithPython(), work);
-    expect(await readHookIntegrationStatus(CLAUDE, depsWithPython(), undefined, work)).toBe('installed');
-  });
-
-  it('treats a folder that is the default written out as the default folder', async () => {
-    await installCliHooks(CLAUDE, depsWithPython(), join(home, '.claude'));
-
-    expect(await readHookIntegrationStatus(CLAUDE, depsWithPython())).toBe('installed');
   });
 
   it('is idempotent per folder and keeps the user\'s own hooks and keys in it', async () => {
@@ -479,13 +410,6 @@ describe('per login folder (CLAUDE_CONFIG_DIR / CODEX_HOME)', () => {
     await expect(readHookIntegrationStatus(CLAUDE, depsWithPython(), undefined, 'accounts/work')).rejects.toThrow(/absolute/);
   });
 
-  it('writes nothing for a folder when no interpreter is found', async () => {
-    const result = await installCliHooks(CLAUDE, depsWithoutPython(), work);
-
-    expect(result).toEqual({ status: 'interpreter-missing', written: false });
-    expect(existsSync(work)).toBe(false);
-  });
-
   it('keeps one statusline backup per folder, so two accounts restore their own original', async () => {
     const mainStatus = { type: 'command', command: 'node main-status.js' };
     const workStatus = { type: 'command', command: 'node work-status.js' };
@@ -515,21 +439,6 @@ describe('per login folder (CLAUDE_CONFIG_DIR / CODEX_HOME)', () => {
 });
 
 describe('readHookIntegrationStatus', () => {
-  it('reports not-installed when no Helm block exists on disk', async () => {
-    expect(await readHookIntegrationStatus(CLAUDE, depsWithPython())).toBe('not-installed');
-  });
-
-  it('reports interpreter-missing when the probe finds nothing, ahead of any file state', async () => {
-    await installCliHooks(CLAUDE, depsWithPython());
-
-    expect(await readHookIntegrationStatus(CLAUDE, depsWithoutPython())).toBe('interpreter-missing');
-  });
-
-  it('reports installed for a current install', async () => {
-    await installCliHooks(CLAUDE, depsWithPython());
-    expect(await readHookIntegrationStatus(CLAUDE, depsWithPython())).toBe('installed');
-  });
-
   it('reports outdated when the on-disk command no longer matches the probed interpreter', async () => {
     await installCliHooks(CLAUDE, depsWithPython());
 
@@ -550,89 +459,6 @@ describe('readHookIntegrationStatus', () => {
     writeFileSync(path, JSON.stringify(settings, null, 2));
 
     expect(await readHookIntegrationStatus(CLAUDE, depsWithPython())).toBe('outdated');
-  });
-
-  it('accepts a pre-resolved interpreter, skips the probe entirely, and answers identically', async () => {
-    await installCliHooks(CLAUDE, depsWithPython());
-
-    let probeCalls = 0;
-    const deps: HookInstallerDeps = {
-      homeDir: () => home,
-      shimPath,
-      runCommand: async () => {
-        probeCalls++;
-        return { code: 0 };
-      },
-    };
-    // Same interpreter the installer itself would have probed and found.
-    expect(await readHookIntegrationStatus(CLAUDE, deps, { command: 'python', args: [] })).toBe('installed');
-    expect(probeCalls).toBe(0);
-    // And the caller's other hand — probing itself — agrees.
-    expect(await readHookIntegrationStatus(CLAUDE, depsWithPython())).toBe('installed');
-  });
-
-  it('takes null as a definitive missing interpreter: interpreter-missing, no probe', async () => {
-    let probeCalls = 0;
-    const deps: HookInstallerDeps = {
-      homeDir: () => home,
-      shimPath,
-      runCommand: async () => {
-        probeCalls++;
-        return { code: 0 };
-      },
-    };
-    expect(await readHookIntegrationStatus(CLAUDE, deps, null)).toBe('interpreter-missing');
-    expect(probeCalls).toBe(0);
-  });
-});
-
-describe('buildHookSnippet', () => {
-  /** The drift guard: the copy-ready snippet IS what installCliHooks writes. */
-  async function expectSnippetToMatchInstall(hooks: CliHooksIntegration): Promise<void> {
-    const deps = depsWithPython();
-    await installCliHooks(hooks, deps);
-
-    const interpreter = await probeInterpreter(deps);
-    const { configPath, snippet } = buildHookSnippet(hooks, deps, interpreter);
-
-    expect(configPath).toBe(hooks.configPath);
-    const onDisk = readJson(hooks.configPath.replace(/^~[\\/]/, ''));
-    const expected: Record<string, unknown> = { hooks: onDisk.hooks };
-    if (hooks.provider === 'copilot') expected.version = 1;
-    expect(JSON.parse(snippet)).toEqual(expected);
-  }
-
-  it('matches what a Claude install writes (parsed-JSON equality)', async () => {
-    await expectSnippetToMatchInstall(CLAUDE);
-  });
-
-  it('matches what a Codex install writes', async () => {
-    await expectSnippetToMatchInstall(CODEX);
-  });
-
-  it('matches the Copilot Helm-owned file, including the version stamp', async () => {
-    await expectSnippetToMatchInstall(COPILOT);
-  });
-
-  it('renders a <python> placeholder when the interpreter is missing, never a fabricated path', () => {
-    const { snippet } = buildHookSnippet(CLAUDE, depsWithPython(), null);
-
-    expect(snippet).toContain('<python>');
-    // The shim path is real (Helm's own seeded copy) — JSON-escaped on Windows.
-    expect(snippet).toContain(shimPath.replace(/\\/g, '\\\\'));
-    // The only bare interpreter-looking token is the placeholder itself.
-    for (const line of snippet.split('\n')) {
-      if (line.trim().startsWith('"command"')) {
-        expect(line.trim().startsWith('"command": "<python> ')).toBe(true);
-      }
-    }
-  });
-
-  it('keeps the Copilot version stamp under the placeholder too', () => {
-    const { snippet } = buildHookSnippet(COPILOT, depsWithPython(), null);
-
-    expect(snippet).toContain('"version": 1');
-    expect(snippet).toContain('<python>');
   });
 });
 

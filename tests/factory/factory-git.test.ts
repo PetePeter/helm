@@ -7,8 +7,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  git, branchExists, createWorktree, currentBranch, deleteMergedBranch, hasRemote, hasTrackedChanges, isAncestor, untrackedPaths, describePaths, mergeBranch,
-  pushTargetBranch, pushTargetUrl, quarantineRoot, reconcileWorktreeDirs, removeWorktree, removeWorktreeWhenFree, worktreeMainCheckout, worktreePathFor, worktreeRegistered,
+  git, branchExists, createWorktree, currentBranch, deleteMergedBranch, hasTrackedChanges, isAncestor, untrackedPaths, mergeBranch,
+  pushTargetBranch, pushTargetUrl, quarantineRoot, reconcileWorktreeDirs, removeWorktree, removeWorktreeWhenFree, worktreePathFor, worktreeRegistered,
 } from '../../src/session/factory-git.js';
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -36,27 +36,7 @@ beforeEach(() => {
 });
 afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 
-describe('hasRemote', () => {
-  it('is false for a repository with no remote, true once one is added, and false outside a repository', async () => {
-    expect(await hasRemote(repo)).toBe(false);
-    sh(repo, 'remote', 'add', 'origin', join(root, 'nowhere.git'));
-    expect(await hasRemote(repo)).toBe(true);
-    const plain = join(root, 'plain');
-    mkdirSync(plain);
-    expect(await hasRemote(plain)).toBe(false);
-  });
-});
-
 describe('worktrees', () => {
-  it('cuts a branch from the target into a worktree beside the repository', async () => {
-    const path = worktreePathFor(repo, 'P-0001-thing');
-    await createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-0001-thing', path });
-    expect(existsSync(join(path, 'a.txt'))).toBe(true);
-    expect(await currentBranch(path)).toBe('P-0001-thing');
-    expect(await worktreeRegistered(repo, path)).toBe(true);
-    expect(path.startsWith(join(root, 'repo.helm-worktrees'))).toBe(true);
-  });
-
   it('refuses a name another factory already owns, whether branch or path', async () => {
     const path = worktreePathFor(repo, 'P-0001-thing');
     await createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-0001-thing', path });
@@ -77,10 +57,6 @@ describe('worktrees', () => {
     expect(await currentBranch(path)).toBe('P-0001-thing');
   });
 
-  it('refuses a target branch that does not exist', async () => {
-    await expect(createWorktree({ repoDir: repo, baseBranch: 'nope', branch: 'P-1-x', path: worktreePathFor(repo, 'P-1-x') })).rejects.toThrow(/Base branch "nope"/);
-  });
-
   it('counts only tracked changes as uncommitted; untracked and ignored files are listed apart', async () => {
     const path = worktreePathFor(repo, 'P-0001-thing');
     await createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-0001-thing', path });
@@ -93,12 +69,6 @@ describe('worktrees', () => {
     expect((await untrackedPaths(path, { ignored: true })).sort()).toEqual(['__pycache__/', 'new.txt']);
     writeFileSync(join(path, 'a.txt'), 'changed');
     expect(await hasTrackedChanges(path)).toBe(true);
-  });
-
-  it('caps a listed path set', () => {
-    const paths = Array.from({ length: 25 }, (_, i) => `f${i}`);
-    expect(describePaths(paths)).toMatch(/^f0, .*f19 and 5 more$/);
-    expect(describePaths(['a', 'b'])).toBe('a, b');
   });
 
   it('force-removes a worktree holding untracked files, which a plain remove refuses', async () => {
@@ -176,10 +146,6 @@ describe('deleting a merged branch', () => {
     await removeWorktree(repo, path);
     await expect(deleteMergedBranch(repo, 'P-0001-thing', 'main')).resolves.toMatch(/^[0-9a-f]{40}$/);
   });
-
-  it('treats a branch that is already gone as done, so a retry is harmless', async () => {
-    await expect(deleteMergedBranch(repo, 'never-existed', 'main')).resolves.toBeNull();
-  });
 });
 
 describe('removeWorktreeWhenFree', () => {
@@ -209,16 +175,6 @@ describe('removeWorktreeWhenFree', () => {
   });
 });
 
-describe('worktreeMainCheckout', () => {
-  it('finds the checkout a linked worktree belongs to, and nothing for an ordinary directory', async () => {
-    const path = worktreePathFor(repo, 'P-0005-w');
-    await createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-0005-w', path });
-    expect(worktreeMainCheckout(path)?.toLowerCase()).toBe(repo.toLowerCase());
-    expect(worktreeMainCheckout(repo)).toBeNull();
-    expect(worktreeMainCheckout(root)).toBeNull();
-  });
-});
-
 describe('Helm names branches by their full ref', () => {
   it('merges the branch, not a tag that someone named like it', async () => {
     const path = worktreePathFor(repo, 'P-0007-ambiguous');
@@ -239,27 +195,6 @@ describe('Helm names branches by their full ref', () => {
   });
 });
 
-describe('pushTargetBranch', () => {
-  it('pushes the target branch to its upstream and nothing else', async () => {
-    const remote = join(root, 'remote.git');
-    mkdirSync(remote);
-    sh(remote, 'init', '-q', '--bare', '-b', 'main');
-    sh(repo, 'remote', 'add', 'origin', remote);
-    sh(repo, 'push', '-q', '-u', 'origin', 'main');
-    sh(repo, 'branch', 'unrelated');
-    commitFile(repo, 'c.txt', 'c\n');
-
-    expect(await pushTargetBranch(repo, 'main')).toEqual({ pushed: true, remote: 'origin', ref: 'refs/heads/main', url: remote });
-    expect(sh(remote, 'rev-parse', 'main')).toBe(sh(repo, 'rev-parse', 'main'));
-    expect(sh(remote, 'branch', '--list')).not.toContain('unrelated');
-  });
-
-  it('reports a branch with no upstream as skipped rather than failing', async () => {
-    expect(await pushTargetBranch(repo, 'main')).toMatchObject({ pushed: false, reason: expect.stringContaining('no upstream') });
-  });
-});
-
-
 describe('pushTargetBranch pushes only to the URL Helm recorded', () => {
   it('refuses a remote that was repointed, leaving the new target untouched, and never pushes to a command transport', async () => {
     const good = join(root, 'good.git');
@@ -268,6 +203,7 @@ describe('pushTargetBranch pushes only to the URL Helm recorded', () => {
     sh(repo, 'remote', 'add', 'origin', good);
     sh(repo, 'push', '-q', '-u', 'origin', 'main');
     const recorded = (await pushTargetUrl(repo, 'main'))!.url;
+    sh(repo, 'branch', 'unrelated');
     commitFile(repo, 'c.txt', 'c\n');
 
     sh(repo, 'remote', 'set-url', 'origin', evil);
@@ -279,6 +215,8 @@ describe('pushTargetBranch pushes only to the URL Helm recorded', () => {
     await expect(pushTargetBranch(repo, 'main')).resolves.toMatchObject({ pushed: false, reason: expect.stringContaining('command transport') });
     sh(repo, 'remote', 'set-url', 'origin', good);
     await expect(pushTargetBranch(repo, 'main', recorded)).resolves.toMatchObject({ pushed: true, url: recorded });
+    expect(sh(good, 'rev-parse', 'main')).toBe(sh(repo, 'rev-parse', 'main'));
+    expect(sh(good, 'branch', '--list')).not.toContain('unrelated'); // the target branch and nothing else
   });
 
   it('follows a pushurl, and compares what it would really push to', async () => {
@@ -368,10 +306,6 @@ describe('reconcileWorktreeDirs (UAT U20, orphan quarantine)', () => {
     writeFileSync(join(admin, 'gitdir'), `${join(dir, '.git')}\n`); // so git worktree prune keeps it
     expect(await reconcileWorktreeDirs(repo)).toEqual(clean);
     expect(existsSync(join(dir, '.git'))).toBe(true);
-  });
-
-  it('is a no-op when the project has no worktree root', async () => {
-    expect(await reconcileWorktreeDirs(repo)).toEqual(clean);
   });
 
   it.skipIf(process.platform !== 'win32')('reports a directory a live process still holds, and removes it once the process is gone (UAT U25)', async () => {

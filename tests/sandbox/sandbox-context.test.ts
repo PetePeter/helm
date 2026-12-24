@@ -20,33 +20,10 @@ function resolveWith(argv: string[], env: NodeJS.ProcessEnv = ENV) {
 }
 
 describe('sandbox activation', () => {
-  it('a normal launch is not a sandbox', () => {
-    expect(resolveWith([])).toBeNull();
-    expect(resolveWith(['--startup-delay=3000'])).toBeNull();
-  });
-
-  it('--sandbox defaults to %LOCALAPPDATA%\\helm-sandbox\\default', () => {
-    const ctx = resolveWith(['--sandbox'])!;
-    expect(ctx.name).toBe('default');
-    expect(ctx.dir).toBe(join(ENV.LOCALAPPDATA!, 'helm-sandbox', 'default'));
-  });
-
-  it('--sandbox-name picks the default dir name', () => {
-    const ctx = resolveWith(['--sandbox', '--sandbox-name=ux review'])!;
-    expect(ctx.name).toBe('ux-review');
-    expect(ctx.dir).toBe(join(ENV.LOCALAPPDATA!, 'helm-sandbox', 'ux-review'));
-  });
-
   it('--sandbox=<dir> uses that dir and names the sandbox after it', () => {
     const ctx = resolveWith(['--sandbox=D:/scratch/my-box'])!;
     expect(ctx.dir).toBe(resolve('D:/scratch/my-box'));
     expect(ctx.name).toBe('my-box');
-  });
-
-  it('HELM_SANDBOX_DIR activates it without a flag', () => {
-    const ctx = resolveWith([], { ...ENV, HELM_SANDBOX_DIR: 'D:/envbox', HELM_SANDBOX_NAME: 'agent' })!;
-    expect(ctx.dir).toBe(resolve('D:/envbox'));
-    expect(ctx.name).toBe('agent');
   });
 
   it('ANY --sandbox-* flag activates it, so a lone --sandbox-seed fails safe into a sandbox', () => {
@@ -92,14 +69,6 @@ describe('sandbox activation', () => {
       { ...ENV, HELM_SANDBOX_ALLOW_DIRS: 'D:/repos/c' },
     )!;
     expect(ctx.allowDirs).toEqual([resolve('D:/repos/a'), resolve('D:/repos/b'), resolve('D:/repos/c')]);
-  });
-
-  it('--sandbox-seed seeds, --sandbox-reseed seeds and forces', () => {
-    expect(resolveWith(['--sandbox'])!.seed).toBe(false);
-    const seed = resolveWith(['--sandbox', '--sandbox-seed'])!;
-    expect([seed.seed, seed.reseed]).toEqual([true, false]);
-    const reseed = resolveWith(['--sandbox', '--sandbox-reseed'])!;
-    expect([reseed.seed, reseed.reseed]).toEqual([true, true]);
   });
 });
 

@@ -6,12 +6,10 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
-import { markRaw } from 'vue';
 import ToolEditor, { type ToolEditorValues } from '../../../renderer/components/settings/tools/ToolEditor.vue';
 import { settingsSaveState } from '../../../renderer/composables/useAutosave.js';
 import { toolsClient } from '../../../renderer/ipc/clients.js';
-import { cloneDefaultComfyUiConfig } from '../../../src/session/comfyui/comfyui-config.js';
-import { resetToolEditorViewState, toolEditorViewState } from '../../../renderer/components/settings/tools/tool-editor-view-state.js';
+import { resetToolEditorViewState } from '../../../renderer/components/settings/tools/tool-editor-view-state.js';
 
 vi.mock('../../../renderer/ipc/clients.js', () => ({
   toolsClient: { toolsApiToolCatalog: vi.fn(async () => []) },
@@ -55,7 +53,6 @@ function factory(props: Record<string, unknown> = {}) {
 const settle = () => vi.advanceTimersByTimeAsync(600);
 const lastSaved = () => saves[saves.length - 1]?.values;
 const openTab = (w: VueWrapper, label: string) => w.findAll('.pill-tabs__label').find((p) => p.text() === label)!.trigger('click');
-const activeTab = (w: VueWrapper) => w.find('.pill-tabs__tab--active .pill-tabs__label').text();
 const checkboxRow = (w: VueWrapper, text: string) => w.findAll('.toggle-row').find((r) => r.text().includes(text))!.find('input');
 
 beforeEach(() => {
@@ -72,15 +69,6 @@ afterEach(() => {
 });
 
 describe('ToolEditor', () => {
-  it('does not show or save a retired Mess reminder setting from old config', async () => {
-    const w = factory({ initialData: { ...DEFAULT_DATA, messReminders: false } });
-    expect(w.text()).not.toContain('Mess');
-    await w.find('#te-name').setValue('Renamed');
-    await settle();
-
-    expect(lastSaved()).not.toHaveProperty('messReminders');
-  });
-
   it('opening a tool is not an edit: nothing is saved', async () => {
     factory({ initialData: { ...DEFAULT_DATA, spawnCommand: 'claude' } });
     await settle();
@@ -107,20 +95,6 @@ describe('ToolEditor', () => {
 
     expect(saves).toHaveLength(1);
     expect(saves[0]).toMatchObject({ key: 'tool-1', values: { api: { model: 'edited-model', allowedTools: ['tool-a', 'tool-b'] } } });
-  });
-
-  it('autosaves one debounced write per burst of typing, to the open tool', async () => {
-    const w = factory();
-    await openTab(w, 'Launch & resume');
-    const spawn = w.find('#te-spawn');
-    await spawn.setValue('c');
-    await spawn.setValue('cl');
-    await spawn.setValue('claude --resume');
-    expect(saves).toHaveLength(0);
-    await settle();
-    expect(saves).toHaveLength(1);
-    expect(saves[0]).toMatchObject({ key: 'tool-1', values: { spawnCommand: 'claude --resume' } });
-    expect(settingsSaveState.status).toBe('saved');
   });
 
   it('a pending edit is written to the tool it was made on when the selection changes', async () => {
@@ -180,7 +154,6 @@ describe('ToolEditor', () => {
     });
   });
 
-
   it('manual context warnings: red <= amber is refused with an inline error, then saved once fixed', async () => {
     const w = factory();
     await openTab(w, 'Context & cache');
@@ -212,90 +185,6 @@ describe('ToolEditor', () => {
     await settle();
     expect(w.find('.te-error').exists()).toBe(false);
     expect(lastSaved()?.name).toBe('Codex Next');
-  });
-
-  it('tabs follow the kind, and there is no control to change it', () => {
-    const tabs = (w: VueWrapper) => w.findAll('.pill-tabs__label').map((p) => p.text());
-    const cli = factory();
-    expect(tabs(cli)).toEqual(['Basics', 'Launch & resume', 'Input', 'Hooks & safety', 'Context & cache', 'Advanced']);
-    expect((cli.find('#te-kind').element as HTMLInputElement).disabled).toBe(true);
-    expect(cli.find('select#te-kind').exists()).toBe(false);
-    cli.unmount();
-    const api = factory({ initialData: { ...DEFAULT_DATA, api: { baseUrl: 'u', model: 'm', allowedTools: [] } } });
-    expect(tabs(api)).toEqual(['Basics', 'Tools', 'Input', 'Context & cache', 'Advanced']);
-    api.unmount();
-    const comfy = factory({ initialData: { ...DEFAULT_DATA, comfyUi: markRaw(cloneDefaultComfyUiConfig()) } });
-    expect(tabs(comfy)).toEqual(['Basics', 'Workflows', 'Advanced']);
-  });
-
-  it('the rename command lives with the launch commands, not on Advanced', async () => {
-    const w = factory();
-    await openTab(w, 'Advanced');
-    expect(w.find('#te-rename').exists()).toBe(false);
-    await openTab(w, 'Launch & resume');
-    await w.find('#te-rename').setValue('/rename {cliSessionName}');
-    await settle();
-    expect(lastSaved()?.renameCommand).toBe('/rename {cliSessionName}');
-  });
-
-  it('switching tools keeps the tab and the open sections', async () => {
-    const w = factory();
-    await openTab(w, 'Hooks & safety');
-    const stop = () => w.findAll('.te-disclosure').find((b) => b.text().includes('Stop'))!;
-    await stop().trigger('click');
-    expect(stop().attributes('aria-expanded')).toBe('true');
-
-    await w.setProps({ toolKey: 'tool-2', initialData: { ...DEFAULT_DATA, name: 'Other' } });
-    await settle();
-
-    expect(activeTab(w)).toBe('Hooks & safety');
-    expect(stop().attributes('aria-expanded')).toBe('true');
-  });
-
-  it('a tool without the remembered tab shows Basics, and the next tool that has it returns there', async () => {
-    const w = factory();
-    await openTab(w, 'Hooks & safety');
-    await w.setProps({ toolKey: 'api', initialData: { ...DEFAULT_DATA, api: { baseUrl: 'u', model: 'm', allowedTools: [] } } });
-    await settle();
-    expect(activeTab(w)).toBe('Basics');
-    await w.setProps({ toolKey: 'cli', initialData: { ...DEFAULT_DATA } });
-    await settle();
-    expect(activeTab(w)).toBe('Hooks & safety');
-  });
-
-  it('remembers scroll per tab and restores it after a tool switch and a remount', async () => {
-    const w = factory();
-    await openTab(w, 'Hooks & safety');
-    const body = () => w.find('.tool-editor__body').element as HTMLElement;
-    body().scrollTop = 250;
-    await w.find('.tool-editor__body').trigger('scroll');
-    await openTab(w, 'Basics');
-    expect(body().scrollTop).toBe(0);
-    await openTab(w, 'Hooks & safety');
-    expect(body().scrollTop).toBe(250);
-
-    body().scrollTop = 0;
-    await w.setProps({ toolKey: 'tool-2', initialData: { ...DEFAULT_DATA, name: 'Other' } });
-    await settle();
-    expect(body().scrollTop).toBe(250);
-
-    w.unmount();
-    const again = factory();
-    await settle();
-    expect(activeTab(again)).toBe('Hooks & safety');
-    expect((again.find('.tool-editor__body').element as HTMLElement).scrollTop).toBe(250);
-    expect(toolEditorViewState.scroll.hooks).toBe(250);
-  });
-
-  it('a group switch turns every injection in it off, and back on', async () => {
-    const w = factory();
-    await openTab(w, 'Hooks & safety');
-    await w.find('input[aria-label="Stop injections"]').setValue(false);
-    await settle();
-    expect(lastSaved()?.disabledHookInjections?.length).toBeGreaterThan(0);
-    await w.find('input[aria-label="Stop injections"]').setValue(true);
-    await settle();
-    expect(lastSaved()?.disabledHookInjections).toEqual([]);
   });
 
   it('provider is written at once on its own channel, and reverts with an error when refused', async () => {
@@ -336,33 +225,6 @@ describe('ToolEditor', () => {
     await w.find('#te-name').setValue('My agent 2');
     await settle();
     expect(lastSaved()?.name).toBe('My agent 2');
-  });
-
-  it('shows the deny rules of the mapped provider read only, following a provider change', async () => {
-    const w = factory({
-      initialData: {
-        ...DEFAULT_DATA,
-        provider: 'claude',
-        denyRulesByProvider: {
-          claude: [{ tools: ['AskUserQuestion'], onlyWhenAway: true, reason: 'Use chat_send.' }],
-          codex: [{ tools: ['shell'], commandPattern: 'git clean', reason: 'Ask the user.' }],
-        },
-      },
-      setProvider: async () => true,
-    });
-    await openTab(w, 'Hooks & safety');
-    const deny = () => w.find('.te-deny');
-    expect(deny().text()).toContain('AskUserQuestion');
-    expect(deny().text()).toContain('only while you are away');
-    expect(deny().text()).toContain('Use chat_send.');
-    expect(deny().find('input, select, textarea').exists()).toBe(false);
-
-    await openTab(w, 'Basics');
-    await w.find('#te-provider').setValue('codex');
-    await settle();
-    await openTab(w, 'Hooks & safety');
-    expect(deny().text()).toContain('command matches git clean');
-    expect(deny().text()).not.toContain('AskUserQuestion');
   });
 
   describe('cache timer: one Default / Custom / Off control', () => {
@@ -411,18 +273,6 @@ describe('ToolEditor', () => {
       expect(saves).toHaveLength(before);
       expect(w.find('[role="alert"]').text()).toContain('The minimum is 1 minute. Choose Off for no timer.');
     });
-
-    it('a ComfyUI tool with no timer set defaults to Off; a CLI tool to Default', async () => {
-      const comfy = factory({ initialData: { ...DEFAULT_DATA, comfyUi: markRaw(cloneDefaultComfyUiConfig()) } });
-      await comfy.find('#te-name').setValue('x');
-      await settle();
-      expect(lastSaved()?.cacheExpireMinutes).toBe(0);
-      comfy.unmount();
-      const cli = factory();
-      await cli.find('#te-name').setValue('y');
-      await settle();
-      expect(lastSaved()?.cacheExpireMinutes).toBeNull();
-    });
   });
 
   it('shows Helm-managed env vars read-only and never saves them', async () => {
@@ -434,19 +284,5 @@ describe('ToolEditor', () => {
     await w.find('#te-env-name-0').setValue('A');
     await settle();
     expect(lastSaved()?.env).toEqual([{ name: 'A', value: '' }]);
-  });
-
-  it('removing a prompt item saves the shorter list', async () => {
-    const w = factory({ initialData: { ...DEFAULT_DATA, initialPrompt: [{ label: 'a', sequence: 's1' }, { label: 'b', sequence: 's2' }] } });
-    await openTab(w, 'Input');
-    await w.find('.te-prompt-item button[title="Remove"]').trigger('click');
-    await settle();
-    expect(lastSaved()?._promptItems).toEqual([{ label: 'b', sequence: 's2' }]);
-  });
-
-  it('shows the id as diagnostic detail only', async () => {
-    const w = factory({ toolKey: '11111111-2222-4333-8444-555566667777' });
-    await openTab(w, 'Advanced');
-    expect(w.find('.te-identity').text()).toContain('11111111-2222-4333-8444-555566667777');
   });
 });

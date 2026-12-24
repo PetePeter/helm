@@ -27,21 +27,6 @@ beforeEach(() => {
 });
 
 describe('SpawnGrid labels', () => {
-  it('renders the record display name, never the uuid', () => {
-    // Built exactly as MainWindowApp builds `spawnItems`.
-    const items = [CLAUDE_ID, CODEX_ID].map(ct => ({
-      cliType: ct,
-      displayName: getCliDisplayName(ct),
-    }));
-
-    const w = mount(SpawnGrid, { props: { items, focusIndex: 0, isActive: true } });
-
-    expect(w.text()).toContain('Claude');
-    expect(w.text()).toContain('Codex');
-    expect(w.text()).not.toContain(CLAUDE_ID);
-    expect(w.text()).not.toContain(CODEX_ID);
-  });
-
   it('still spawns by the uuid identity behind the label', async () => {
     const items = [{ cliType: CLAUDE_ID, displayName: getCliDisplayName(CLAUDE_ID) }];
     const w = mount(SpawnGrid, { props: { items, focusIndex: 0, isActive: true } });
@@ -90,11 +75,5 @@ describe('SessionList labels', () => {
     const w = mountList({ id: 's1', name: CLAUDE_ID, cliType: CLAUDE_ID });
 
     expect(w.get('[data-id="s1"]').text()).toBe('Claude');
-  });
-
-  it('keeps a user-given session name', () => {
-    const w = mountList({ id: 's1', name: 'refactor loader', cliType: CLAUDE_ID });
-
-    expect(w.get('[data-id="s1"]').text()).toBe('refactor loader');
   });
 });

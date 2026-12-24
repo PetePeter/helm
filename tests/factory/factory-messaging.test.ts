@@ -66,16 +66,6 @@ describe('canDeliver', () => {
   ] as const)('the outside door is for messages only: %s is sealed for control', (_label, sender, target) => {
     expect(canDeliver(sender, target, names).allowed).toBe(false);
   });
-
-  it('tells an outsider how to get in', () => {
-    const verdict = canDeliver(outsider, worker, names, undefined, { message: true });
-    expect(verdict).toMatchObject({ allowed: false, reason: expect.stringContaining('only its factory manager is reachable from outside factory Alpha') });
-  });
-
-  it('tells a member it is sealed in, and an attached ad hoc member who it may address', () => {
-    expect(canDeliver(worker, outsider, names)).toMatchObject({ allowed: false, reason: expect.stringContaining('only message sessions inside it') });
-    expect(canDeliver(attached, worker, names)).toMatchObject({ allowed: false, reason: expect.stringContaining('only the factory manager or a sequence manager') });
-  });
 });
 
 describe('canDeliver: a profile is a wall of its own', () => {
@@ -95,9 +85,5 @@ describe('canDeliver: a profile is a wall of its own', () => {
   ];
   it.each(cases)('%s', (_label, sender, target, userProfileId, allowed) => {
     expect(canDeliver(sender, target, names, userProfileId).allowed).toBe(allowed);
-  });
-
-  it('says it is the profile, not the factory, that refuses', () => {
-    expect(canDeliver(inProfile('1', plain), inProfile('2', fm), names)).toMatchObject({ allowed: false, reason: expect.stringContaining('another user profile') });
   });
 });

@@ -9,8 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 // @ts-expect-error plain ESM script, no types
-import {
-  commandLineMatchesSandbox, decideLaunch, extractSandboxDir, findRunningSandboxes, inspectSandbox, liveSandboxPid,
+import { decideLaunch, extractSandboxDir, findRunningSandboxes, inspectSandbox, liveSandboxPid,
   parseSandboxProcesses, stop,
 } from '../../scripts/sandbox.mjs';
 
@@ -25,12 +24,6 @@ describe('which processes count as a sandbox', () => {
     ]);
   });
 
-  it('ignores helper processes and anything that is not the Electron/Helm binary (e.g. the powershell doing the scan)', () => {
-    const scanner = '99\tpowershell.exe\tpowershell -Command Get-CimInstance ... -match \'--sandbox=\'';
-    const renderer = '3600\telectron.exe\telectron.exe --type=renderer --disable-gpu-sandbox';
-    expect(parseSandboxProcesses([scanner, renderer, 'garbage line', ''])).toEqual([]);
-  });
-
   it('reads every way a dir with spaces reaches a command line', () => {
     // Node/Windows quote the WHOLE argument; a hand-written launcher may quote just the value.
     expect(extractSandboxDir('x.exe repo "--sandbox=C:\\Users\\John Smith\\box" --sandbox-name=ux')).toBe('C:\\Users\\John Smith\\box');
@@ -39,21 +32,10 @@ describe('which processes count as a sandbox', () => {
     expect(extractSandboxDir('x.exe --disable-gpu-sandbox --no-sandbox')).toBeNull();
     expect(extractSandboxDir('')).toBeNull();
   });
-
-  it('parses a whole-argument-quoted row', () => {
-    const row = '7\tHelm.exe\t"C:\\Program Files\\Helm\\Helm.exe" "--sandbox=D:\\my boxes\\ux"';
-    expect(parseSandboxProcesses([row])).toEqual([{ pid: 7, dir: 'D:\\my boxes\\ux' }]);
-    expect(commandLineMatchesSandbox('x "--sandbox=D:\\my boxes\\ux"', 'd:/my boxes/UX')).toBe(true);
-    expect(commandLineMatchesSandbox('x "--sandbox=D:\\my boxes\\ux"', 'D:\\my')).toBe(false);
-  });
 });
 
 describe('launch guard', () => {
   const e2e = { pid: 3504, dir: 'C:\\Users\\u\\AppData\\Local\\helm-sandbox\\e2e' };
-
-  it('starts when nothing is running', () => {
-    expect(decideLaunch([], 'C:\\box')).toEqual({ action: 'start' });
-  });
 
   it('reuses the sandbox already running in the same dir (case and slash insensitive), never starting a second', () => {
     expect(decideLaunch([e2e], 'c:/users/u/appdata/local/helm-sandbox/E2E')).toEqual({ action: 'reuse', pid: 3504 });

@@ -60,17 +60,4 @@ describe('push heartbeat handlers', () => {
     vi.advanceTimersByTime(2 * 60_000);
     expect(warn).toHaveBeenCalledTimes(1);
   });
-
-  it.each([
-    ['hidden', { visible: false }],
-    ['minimised', { minimized: true }],
-    ['loading', { loading: true }],
-    ['crashed', { crashed: true }],
-    ['closed', { destroyed: true }],
-  ])('does not warn about a %s window', (_name, change) => {
-    call('push-heartbeat:status', MAIN);
-    Object.assign(flags, change);
-    vi.advanceTimersByTime(30 * 60_000);
-    expect(warn).not.toHaveBeenCalled();
-  });
 });

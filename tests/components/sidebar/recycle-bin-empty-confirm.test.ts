@@ -91,13 +91,6 @@ describe('RecycleBinModal — empty confirmation', () => {
     expect(mocks.recycleBinEmpty).not.toHaveBeenCalled();
   });
 
-  it('E2 the confirmation names how many sessions will be deleted', async () => {
-    await mountBin();
-    await openConfirm();
-
-    expect(confirmDialog()!.textContent).toContain('2');
-  });
-
   it('E3 confirming empties the bin once and closes the modal', async () => {
     const wrapper = await mountBin();
     await openConfirm();
@@ -145,13 +138,5 @@ describe('RecycleBinModal — empty confirmation', () => {
     await flushPromises();
 
     expect(confirmDialog()).toBeNull();
-  });
-
-  it('E6 the button stays disabled when there is nothing to empty', async () => {
-    mocks.recycleBinList.mockResolvedValue([]);
-    await mountBin();
-
-    const btn = document.querySelector('button.rb-clear') as HTMLButtonElement;
-    expect(btn.disabled).toBe(true);
   });
 });

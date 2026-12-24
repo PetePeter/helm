@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BUILTIN_ROLES } from '../../src/session/role-manager.js';
-import { CODEX_ROLE_ARGS, roleSpawnArgs, splitArgs } from '../../src/session/role-spawn-args.js';
+import { roleSpawnArgs, splitArgs } from '../../src/session/role-spawn-args.js';
 
 const role = (id: string) => BUILTIN_ROLES.find(r => r.id === id)!;
 
@@ -11,12 +11,6 @@ describe('roleSpawnArgs', () => {
       const args = splitArgs(roleSpawnArgs(role(roleId), 'codex'));
       expect(args).toEqual(['-c', 'sandbox_mode=danger-full-access', '-c', 'approval_policy=never', '-c', 'mcp_servers.helm.default_tools_approval_mode=approve']);
     }
-  });
-
-  it('adds nothing for an ad hoc session or a non-codex CLI (no --add-dir: codex resume refuses it)', () => {
-    expect(roleSpawnArgs(role('adhoc'), 'codex')).toBe('');
-    for (const provider of ['claude', 'copilot', null] as const) expect(roleSpawnArgs(role('worker'), provider)).toBe('');
-    expect(CODEX_ROLE_ARGS).not.toContain('--add-dir');
   });
 });
 

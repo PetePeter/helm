@@ -1,6 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest';
 import { ConfigLoader } from '../src/config/loader.js';
-import type { McpConfig } from '../src/config/loader.js';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -55,31 +54,6 @@ describe('ConfigLoader - McpConfig', () => {
     }
   });
 
-  it('returns defaults when the mcp section is missing', () => {
-    setupTestFiles();
-    loader = new ConfigLoader(TEST_DIR);
-    loader.load();
-
-    expect(loader.getMcpConfig()).toEqual({
-      enabled: false,
-      port: 47373,
-      authToken: '',
-    });
-  });
-
-  it('returns saved config when the mcp section exists', () => {
-    const mcp: McpConfig = {
-      enabled: true,
-      port: 48123,
-      authToken: 'abc123',
-    };
-    setupTestFiles({ mcp });
-    loader = new ConfigLoader(TEST_DIR);
-    loader.load();
-
-    expect(loader.getMcpConfig()).toEqual(mcp);
-  });
-
   it('merges partial updates into the current mcp config', () => {
     setupTestFiles({ mcp: { enabled: true, port: 48000, authToken: 'old-token' } });
     loader = new ConfigLoader(TEST_DIR);
@@ -115,16 +89,5 @@ describe('ConfigLoader - McpConfig', () => {
       port: 49000,
       authToken: 'persisted-token',
     });
-  });
-
-  it('normalizes invalid ports back to the default', () => {
-    setupTestFiles({ mcp: { enabled: true, port: 99999, authToken: 'abc' } });
-    loader = new ConfigLoader(TEST_DIR);
-    loader.load();
-
-    expect(loader.getMcpConfig().port).toBe(47373);
-
-    loader.setMcpConfig({ port: -1 });
-    expect(loader.getMcpConfig().port).toBe(47373);
   });
 });

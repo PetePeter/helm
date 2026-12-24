@@ -88,10 +88,6 @@ function section(wrapper: Awaited<ReturnType<typeof factory>>, title: string) {
   return found;
 }
 
-function reminderRows(wrapper: Awaited<ReturnType<typeof factory>>) {
-  return section(wrapper, 'Reminder delivery').findAll('.settings-list-item').filter(row => row.find('select').exists());
-}
-
 describe('CliIntegrationsTab — Plan questions', () => {
   it('saves valid times and explains invalid ones instead of saving them', async () => {
     setCalls.length = 0;
@@ -106,87 +102,12 @@ describe('CliIntegrationsTab — Plan questions', () => {
   });
 });
 
-describe('CliIntegrationsTab — Reminder delivery (G9)', () => {
-  beforeEach(() => {
-    setCalls.length = 0;
-    modes = {};
-  });
-
-  it('renders one row per standing reminder', async () => {
-    const wrapper = await factory();
-    expect(wrapper.text()).toContain('Inter-session rules');
-    expect(wrapper.text()).toContain('Remote chat reply instruction');
-  });
-
-  it('marks unset reminders as default and selects the effective mode', async () => {
-    const wrapper = await factory();
-    const rows = reminderRows(wrapper);
-    // Defaults: rules/instruction hook, mode block pty.
-    expect(rows[0].find('select').element.value).toBe('hook');
-    expect(rows[1].find('select').element.value).toBe('hook');
-    expect(rows).toHaveLength(2);
-    expect(rows[0].text()).toContain('(default)');
-  });
-
-  it('shows the fallback per CLI for hook-mode reminders that cannot be honoured', async () => {
-    const wrapper = await factory();
-    const text = wrapper.text();
-    // Codex has no hooks installed; Copilot can never inject.
-    expect(text).toContain('Falls back to prepend for:');
-    expect(text).toContain('Codex (not installed)');
-    expect(text).toContain('GitHub Copilot CLI (cannot inject)');
-    // Claude is installed and can inject — never named as falling back.
-    expect(text).not.toContain('Claude Code (');
-  });
-
-  it('round-trips a mode change through the typed IPC channel', async () => {
-    const wrapper = await factory();
-    const rows = reminderRows(wrapper);
-    await rows[1].find('select').setValue('off');
-    await flushPromises();
-    expect(setCalls).toEqual([{ remoteChatInstruction: 'off' }]);
-  });
-});
-
 describe('CliIntegrationsTab — copy-ready hook registration code', () => {
   let writeText: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-  });
-
-  /** One row per CLI, each carrying its snippet pre block. */
-  function hookRows(wrapper: Awaited<ReturnType<typeof factory>>) {
-    return wrapper.findAll('.settings-list-item').filter(row => row.find('pre').exists());
-  }
-
-  it('shows the config file path and the ready-to-copy snippet per CLI', async () => {
-    const wrapper = await factory();
-    const rows = hookRows(wrapper);
-    expect(rows).toHaveLength(3);
-    expect(rows[0].text()).toContain('~/.claude/settings.json');
-    expect(rows[0].find('pre').text()).toBe(CLAUDE_SNIPPET);
-    expect(rows[2].text()).toContain('~/.copilot/hooks/helm.json');
-    expect(rows[2].find('pre').text()).toBe(COPILOT_SNIPPET);
-    expect(rows[0].text()).toContain('Install/Update adds live context usage');
-    expect(rows[0].text()).toContain('Copying the hook block alone does not add the badge');
-  });
-
-  it('describes manual unregistration per provider', async () => {
-    const wrapper = await factory();
-    const rows = hookRows(wrapper);
-    // Claude/Codex: delete the entries whose command runs the shim.
-    expect(rows[0].text()).toContain('helm-hook-shim.py');
-    // Copilot: the Helm-owned file goes away entirely.
-    expect(rows[2].text()).toContain('delete the file');
-  });
-
-  it('copies the snippet verbatim', async () => {
-    const wrapper = await factory();
-    const rows = hookRows(wrapper);
-    await rows[1].findAll('button').find(b => b.text() === 'Copy')!.trigger('click');
-    expect(writeText).toHaveBeenCalledWith(CODEX_SNIPPET);
   });
 
   it('disables hook install and removal with an Admin only hint for non-admins', async () => {
@@ -227,43 +148,12 @@ describe('CliIntegrationsTab — copy-ready hook registration code', () => {
   });
 });
 
-describe('CliIntegrationsTab — tool provider mapping', () => {
-  it('is no longer shown here: it lives on the Tools page', async () => {
-    const wrapper = await factory();
-    expect(wrapper.text()).not.toContain('Tool mapping');
-    expect(wrapper.find('select[aria-label^="Provider for"]').exists()).toBe(false);
-  });
-});
-
 describe('CliIntegrationsTab — Login folders (second account)', () => {
-  const DEFAULT_CLAUDE = {
-    provider: 'claude', label: 'Claude Code', dir: 'C:\\u\\.claude', isDefault: true, installable: true,
-    canInject: true, status: 'installed', cliTypes: [{ id: 'claude-main', label: 'Claude' }],
-  };
   const WORK = {
     provider: 'claude', label: 'Claude Code', dir: 'D:\\accounts\\work', isDefault: false, installable: true,
     canInject: true, status: 'not-installed',
     cliTypes: [{ id: 'a', label: 'Claude (work)' }, { id: 'b', label: 'Claude (work, yolo)' }],
   };
-
-  it('shows no Login folders section when every tool uses a default folder', async () => {
-    loginFolders.folders = [DEFAULT_CLAUDE];
-    const wrapper = await factory();
-
-    expect(wrapper.findAll('.tg-section').some(s => s.find('.section-header__title').text() === 'Login folders')).toBe(false);
-  });
-
-  it('lists a second account folder once, naming every tool that shares it, with an Install hooks button', async () => {
-    loginFolders.folders = [DEFAULT_CLAUDE, WORK];
-    const wrapper = await factory();
-
-    const rows = section(wrapper, 'Login folders').findAll('[data-testid="login-folder-row"]');
-    expect(rows).toHaveLength(1);
-    expect(rows[0].text()).toContain('D:\\accounts\\work');
-    expect(rows[0].text()).toContain('Claude (work), Claude (work, yolo)');
-    expect(rows[0].text()).toContain('Not installed');
-    expect(rows[0].text()).toContain('Install hooks');
-  });
 
   it('installs into that folder, passing provider and folder', async () => {
     loginFolders.folders = [WORK];

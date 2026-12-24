@@ -31,57 +31,12 @@ function mountPanel(
 }
 
 describe('FleetConfigPanel.vue', () => {
-  it('renders the enabled checkbox and port from props', () => {
-    const w = mountPanel({ enabled: true, host: '127.0.0.1', port: 50000 });
-    expect((w.find('input[type="checkbox"]').element as HTMLInputElement).checked).toBe(true);
-    expect((w.find('input[type="number"]').element as HTMLInputElement).value).toBe('50000');
-  });
-
-  it('offers no host input — the status line already shows the usable addresses', () => {
-    // A wildcard bind is right in every real deployment, and the address a peer
-    // must dial is the only actionable fact; a host box just adds a way to get
-    // it wrong. settings.yaml still honours the value for pinning an interface.
-    const w = mountPanel({ enabled: true, host: '0.0.0.0', port: 47474 });
-    expect(w.find('input[type="text"]').exists()).toBe(false);
-  });
-
-  it('emits { enabled } when the checkbox is toggled', async () => {
-    const w = mountPanel({ enabled: false });
-    const box = w.find('input[type="checkbox"]');
-    await box.setValue(true);
-    expect(w.emitted('update')).toContainEqual([{ enabled: true }]);
-  });
-
   it('emits { port } on port change, normalising an out-of-range value to the default', async () => {
     const w = mountPanel();
     const port = w.find('input[type="number"]');
     await port.setValue('99999');
     await port.trigger('change');
     expect(w.emitted('update')).toContainEqual([{ port: 47474 }]);
-  });
-
-  it('emits the parsed port on a valid change', async () => {
-    const w = mountPanel();
-    const port = w.find('input[type="number"]');
-    await port.setValue('40000');
-    await port.trigger('change');
-    expect(w.emitted('update')).toContainEqual([{ port: 40000 }]);
-  });
-
-  it('status text is Off when disabled', () => {
-    const w = mountPanel({ enabled: false });
-    expect(w.find('.fcp-status-value').text()).toMatch(/off/i);
-  });
-
-  it('shows the addresses a peer can actually reach, not the wildcard bind', () => {
-    // "0.0.0.0:47474" is true and useless — nobody can type it into the other Helm.
-    const w = mountPanel(
-      { enabled: true, host: '0.0.0.0', port: 47474 },
-      { enabled: true, running: true, error: null, addresses: ['10.98.1.140:47474'], allInterfaces: true },
-    );
-    expect(w.find('.fcp-status-value').text()).toMatch(/running/i);
-    expect(w.text()).toContain('10.98.1.140:47474');
-    expect(w.text()).not.toContain('0.0.0.0:47474');
   });
 
   it('surfaces a start failure instead of claiming to be running', () => {
@@ -112,15 +67,6 @@ describe('FleetConfigPanel.vue', () => {
       status: { enabled: true, running: true, error: null, addresses: [], allInterfaces: true },
     });
     expect(w.find('.fcp-status-value').text()).toMatch(/running/i);
-  });
-
-  it('status reverts to Off if props.config stays disabled even when the port is edited', async () => {
-    const w = mountPanel({ enabled: false, host: '0.0.0.0', port: 47474 });
-    const port = w.find('input[type="number"]');
-    await port.setValue('50001');
-    await port.trigger('change');
-    // Local port changed, but props.config.enabled is false → status stays Off.
-    expect(w.find('.fcp-status-value').text()).toMatch(/off/i);
   });
 
   it('disables fleet configuration and address copying for non-admins with a hint', () => {

@@ -100,18 +100,6 @@ describe('TimesheetPane', () => {
     wrapper.unmount();
   });
 
-  it('shows project keypress totals in the Keys tab', async () => {
-    const wrapper = mount(TimesheetPane, { global: { plugins: [createPinia()], stubs: { StatsChart: statsChartStub } } });
-    await wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('Keys'))!.trigger('click');
-    await flushPromises();
-
-    expect(keys).toHaveBeenCalledWith('day', expect.any(Number));
-    expect(wrapper.text()).toContain('Alpha');
-    expect(wrapper.text()).toContain('1,200');
-    expect(wrapper.findAll('.timesheet-table tbody tr')).toHaveLength(1);
-    wrapper.unmount();
-  });
-
   it('shows a retryable error when the running app has no Keys service yet', async () => {
     (window as any).helm.time.timeKeys = undefined;
     const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});

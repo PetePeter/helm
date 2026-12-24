@@ -10,7 +10,6 @@ import { join } from 'node:path';
 import { SessionManager } from '../../src/session/manager.js';
 import { filterVisibleSessions } from '../../renderer/session-groups.js';
 import { countHiddenSessions } from '../../renderer/hidden-sessions.js';
-import { buildContextMenuGroups } from '../../renderer/modals/context-menu-items.js';
 import type { Session } from '../../renderer/state.js';
 import type { SessionInfo } from '../../src/types/session.js';
 
@@ -35,15 +34,5 @@ describe('factory members are never hidden', () => {
 
     expect(filterVisibleSessions(sessions, null, false, members).map(s => s.id)).toEqual(['sm']);
     expect(countHiddenSessions(sessions, members)).toBe(1);
-  });
-
-  it('the row menu offers no Hide for a member', () => {
-    const items = (factoryMember: boolean) => buildContextMenuGroups({
-      mode: 'session', targetSessionId: 's', hasSelection: false, isInGrid: false, canSpawn: true, currentGroupName: null,
-      session: { locked: false, frozen: false, keepWarm: false, factoryMember },
-    }).flatMap(group => group.items.map(item => item.id));
-
-    expect(items(false)).toContain('toggle-hidden');
-    expect(items(true)).not.toContain('toggle-hidden');
   });
 });

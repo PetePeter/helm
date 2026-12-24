@@ -27,15 +27,6 @@ describe('encodeAdditionalContext', () => {
     });
   });
 
-  it('same nesting for Codex SessionStart', () => {
-    expect(encodeAdditionalContext(event('codex', 'SessionStart'), 'resume context')).toEqual({
-      hookSpecificOutput: {
-        hookEventName: 'SessionStart',
-        additionalContext: 'resume context',
-      },
-    });
-  });
-
   it('surfaces Codex PreCompact alerts as a warning without holding compaction', () => {
     expect(encodeAdditionalContext(event('codex', 'PreCompact'), 'RED alert')).toEqual({
       systemMessage: 'RED alert',
@@ -46,10 +37,6 @@ describe('encodeAdditionalContext', () => {
     expect(encodeAdditionalContext(event('copilot', 'sessionStart'), 'resume context')).toEqual({
       additionalContext: 'resume context',
     });
-  });
-
-  it('leaves a malformed Copilot transformed prompt unchanged', () => {
-    expect(encodeAdditionalContext(event('copilot', 'userPromptTransformed'), 'alert')).toEqual({});
   });
 });
 

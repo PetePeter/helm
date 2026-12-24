@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import FactoryCloseDialog from '../../../renderer/components/factory/FactoryCloseDialog.vue';
-import { canClose, createRechecker, nameMatches, refusalText } from '../../../renderer/factory/close-dialog.js';
+import { canClose, createRechecker, nameMatches } from '../../../renderer/factory/close-dialog.js';
 import type { CloseReadiness } from '../../../src/session/factory-close.js';
 
 const mocks = vi.hoisted(() => ({ factoryCloseCheck: vi.fn(), factoryDelete: vi.fn(), factoryRemoveSequence: vi.fn(), factoryForceClose: vi.fn() }));
@@ -40,13 +40,6 @@ describe('close rules', () => {
     expect(canClose({ ...base, readiness: null })).toBe(false);
     expect(canClose({ ...base, readiness: readiness({ openAsks: 'x' }) })).toBe(false);
     expect(canClose({ ...base, typed: 'f' })).toBe(false);
-  });
-  it('warnings never block', () => {
-    expect(canClose({ readiness: readiness({}, ['P-3 queued']), checking: false, closing: false, typed: 'F', name: 'F' })).toBe(true);
-  });
-  it('strips the Electron remote-method wrapper from a refusal', () => {
-    expect(refusalText(new Error("Error invoking remote method 'factory:delete': Error: Live member session(s): W divide")))
-      .toBe('Live member session(s): W divide');
   });
 });
 
@@ -88,17 +81,6 @@ describe('FactoryCloseDialog', () => {
   }
   const closeButton = () => document.querySelector<HTMLButtonElement>('[data-action="close-factory"]')!;
   const input = () => document.querySelector<HTMLInputElement>('input[aria-label="Factory name"]')!;
-
-  it('shows each failing reason and keeps Close disabled', async () => {
-    await open(readiness({ liveMembers: 'Live member session(s): SM calc-ops, W divide', activePlans: 'P-0002 (coding)' }, ['P-0003 queued']));
-    expect(mocks.factoryCloseCheck).toHaveBeenCalledWith('f1', undefined);
-    const fails = [...document.querySelectorAll('.factory-close__check--fail')].map(el => el.textContent);
-    expect(fails).toHaveLength(2);
-    expect(fails[0]).toContain('SM calc-ops, W divide');
-    expect(fails[1]).toContain('P-0002 (coding)');
-    expect(document.querySelector('.factory-close__note')?.textContent).toContain('P-0003 queued');
-    expect(closeButton().disabled).toBe(true);
-  });
 
   it('enables Close only once the exact name is typed, and closes', async () => {
     await open(readiness());

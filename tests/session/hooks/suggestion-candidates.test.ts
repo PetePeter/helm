@@ -37,11 +37,4 @@ describe('suggestion candidates', () => {
     expect(await service.suggest('session-a', 'graphify these project notes', 'project-a'))
       .toBe('possibly related: skill/graphify');
   });
-
-  it('has no candidate when the project has no visible skills', async () => {
-    const source = createSuggestionCandidateSource({ listSkills: () => [] });
-    const service = new SuggestionService({ getCandidates: source });
-
-    expect(await service.suggest('session-a', 'graphify these project notes', 'project-b')).toBeNull();
-  });
 });

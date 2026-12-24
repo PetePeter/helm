@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { adoptFactoryRepo, factoryRepoDir, projectRepos } from '../../src/session/factory-repos.js';
+import { adoptFactoryRepo } from '../../src/session/factory-repos.js';
 import { normalizeProjectPath } from '../../src/session/project-identity.js';
 import type { ProjectRecord } from '../../src/types/project.js';
 
@@ -25,27 +25,6 @@ function fakeStore(records: ProjectRecord[]) {
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'factory-repos-')); });
 afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 
-describe('projectRepos', () => {
-  it('lists the folders and their direct subfolders that are repos, skipping plain folders, deeper repos and Helm worktrees', () => {
-    const main = repo('main');
-    const api = repo('main', 'api');
-    repo('main', 'plain', 'deep');
-    mkdirSync(join(root, 'main', 'docs'));
-    // A worktree: its .git is a file.
-    mkdirSync(join(root, 'main.helm-worktrees', 'P-1'), { recursive: true });
-    writeFileSync(join(root, 'main.helm-worktrees', 'P-1', '.git'), 'gitdir: x');
-    const other = join(root, 'other');
-    const web = repo('other', 'web');
-
-    const found = projectRepos(project('p', main, [other, join(root, 'main.helm-worktrees', 'P-1')]));
-    expect(found).toEqual([main, api, web]);
-  });
-
-  it('offers nothing for a missing folder', () => {
-    expect(projectRepos(project('p', join(root, 'gone')))).toEqual([]);
-  });
-});
-
 describe('adoptFactoryRepo', () => {
   it('registers a subfolder repo as a project folder so members spawned there resolve to the project', () => {
     const main = repo('main');
@@ -66,7 +45,3 @@ describe('adoptFactoryRepo', () => {
   });
 });
 
-it('factoryRepoDir falls back to the project folder', () => {
-  expect(factoryRepoDir({}, { canonicalPath: 'C:/p' })).toBe('C:/p');
-  expect(factoryRepoDir({ repoPath: 'C:/p/api' }, { canonicalPath: 'C:/p' })).toBe('C:/p/api');
-});

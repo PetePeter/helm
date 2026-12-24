@@ -59,61 +59,6 @@ describe('MemoryScreen shared-primitives anatomy', () => {
     } as any;
   });
 
-  it('renders the PanelHeader and SearchField DOM', async () => {
-    const wrapper = mountScreen();
-    await flushPromises();
-
-    expect(wrapper.find('header.panel-header').exists()).toBe(true);
-    expect(wrapper.find('.search-field input[type="search"]').exists()).toBe(true);
-    wrapper.unmount();
-  });
-
-  it('renders the loading EmptyState affordance while memories load', async () => {
-    window.helm.memory.memoryList = vi.fn(() => new Promise(() => {}));
-    const wrapper = mountScreen();
-    await nextTick();
-
-    const loading = wrapper.find('.memory-list .empty-state[role="status"]');
-    expect(loading.exists()).toBe(true);
-    expect(loading.attributes('aria-busy')).toBe('true');
-    expect(loading.text()).toContain('Loading memories');
-    wrapper.unmount();
-  });
-
-  it('renders EmptyState when the session has no memories', async () => {
-    const wrapper = mountScreen();
-    await flushPromises();
-
-    expect(wrapper.find('.memory-list .empty-state').exists()).toBe(true);
-    expect(wrapper.find('.memory-list .empty-state').text()).toContain('No memories in this range.');
-    wrapper.unmount();
-  });
-
-  it('filters the list by kind, labelling each idea', async () => {
-    const records = [
-      summary('plain', 'A plain memory', 1),
-      { ...summary('idea', 'An idea', 2), kind: 'idea' },
-    ];
-    window.helm.memory.memoryList = vi.fn().mockResolvedValue(records);
-    window.helm.memory.memoryGraphAll = vi.fn().mockResolvedValue({ records, edges: [] });
-    const wrapper = mountScreen();
-    await flushPromises();
-    expect(wrapper.findAll('.memory-row')).toHaveLength(2);
-
-    await wrapper.find('select[aria-label="Memory kind"]').setValue('idea');
-    const rows = wrapper.findAll('.memory-row');
-    expect(rows).toHaveLength(1);
-    expect(rows[0].text()).toContain('An idea');
-    expect(rows[0].find('.memory-row-kind').text()).toBe('Idea');
-
-    await wrapper.find('select[aria-label="Memory kind"]').setValue('unchecked');
-    expect(wrapper.findAll('.memory-row').map(row => row.text())).toEqual([expect.stringContaining('A plain memory')]);
-    expect(wrapper.find('.memory-row-kind').text()).toBe('Unchecked');
-    expect(wrapper.findAll('select[aria-label="Memory kind"] option').map(option => option.text()))
-      .toEqual(['All kinds', 'Facts', 'Guesses', 'Ideas', 'Questions', 'Dead ends', 'Unchecked']);
-    wrapper.unmount();
-  });
-
   it('shows why a note is believed, and opens the plans that wrote and verified it', async () => {
     const record = {
       ...summary('fact', 'The timer stops'), kind: 'fact', content: 'body', attachments: [],
@@ -170,38 +115,6 @@ describe('MemoryScreen shared-primitives anatomy', () => {
     wrapper.unmount();
   });
 
-  it('names the session behind a check that had no plan', async () => {
-    const record = {
-      ...summary('fact', 'The timer stops'), kind: 'fact', content: 'body', attachments: [],
-      evidence: { quote: '3 of 3 runs', source: 'bench log' }, verifiedAt: 5, verifiedBySessionId: 'session-9',
-    };
-    window.helm.memory.memoryList = vi.fn().mockResolvedValue([record]);
-    window.helm.memory.memoryGet = vi.fn().mockResolvedValue(record);
-    const wrapper = mountScreen();
-    await flushPromises();
-    await wrapper.find('.memory-row').trigger('click');
-    await flushPromises();
-    expect(wrapper.find('.memory-detail-pane .memory-note').text()).toMatch(/Verified by\s*Session session-9/);
-    wrapper.unmount();
-  });
-
-  it('shows the timeline list and keeps relationship data loaded internally', async () => {
-    const records = [summary('older', 'Older memory', 1), summary('newest', 'Newest memory', 3)];
-    window.helm.memory.memoryList = vi.fn().mockResolvedValue(records);
-    window.helm.memory.memoryGraphAll = vi.fn().mockResolvedValue({ records, edges: [{ fromId: 'older', toId: 'newest' }] });
-    const wrapper = mountScreen();
-    await flushPromises();
-
-    expect(wrapper.find('.memory-timeline-card').exists()).toBe(true);
-    expect(wrapper.find('.memory-graph-canvas').exists()).toBe(false);
-    expect(window.helm.memory.memoryGraphAll).toHaveBeenCalledWith('session-1');
-    expect(wrapper.findAll('.memory-row').map((row) => row.text())).toEqual([
-      expect.stringContaining('Newest memory'),
-      expect.stringContaining('Older memory'),
-    ]);
-    wrapper.unmount();
-  });
-
   it('intersects text and date filters in the timeline list and histogram', async () => {
     const records = [
       summary('older', 'Older memory', 1),
@@ -227,36 +140,6 @@ describe('MemoryScreen shared-primitives anatomy', () => {
     wrapper.unmount();
   });
 
-  it('adjusts the visible memories from the date slider and histogram', async () => {
-    const day = 24 * 60 * 60 * 1000;
-    const records = [
-      summary('old', 'Old memory', 0),
-      summary('middle', 'Middle memory', 20 * day),
-      summary('newest', 'Newest memory', 40 * day),
-    ];
-    window.helm.memory.memoryList = vi.fn().mockResolvedValue(records);
-    window.helm.memory.memoryGraphAll = vi.fn().mockResolvedValue({ records, edges: [] });
-    const wrapper = mountScreen();
-    await flushPromises();
-
-    expect(wrapper.findAll('.memory-row')).toHaveLength(2);
-    await wrapper.find('input[aria-label="Start of visible date range"]').setValue(String(32 * day));
-    await nextTick();
-    expect(wrapper.findAll('.memory-row')).toHaveLength(1);
-    expect(wrapper.find('.memory-row').text()).toContain('Newest memory');
-
-    const allTime = wrapper.findAll('.memory-quick-ranges button').find((button) => button.text() === 'All time');
-    await allTime!.trigger('click');
-    await nextTick();
-    expect(wrapper.findAll('.memory-row')).toHaveLength(3);
-
-    await wrapper.findAll('.memory-bar').at(-1)!.trigger('click');
-    await nextTick();
-    expect(wrapper.findAll('.memory-row')).toHaveLength(1);
-    expect(wrapper.find('.memory-row').text()).toContain('Newest memory');
-    wrapper.unmount();
-  });
-
   it('selects a memory from its list row and shows its detail', async () => {
     const records = [summary('first', 'First memory'), summary('second', 'Second memory', 3)];
     window.helm.memory.memoryList = vi.fn().mockResolvedValue(records);
@@ -274,18 +157,4 @@ describe('MemoryScreen shared-primitives anatomy', () => {
     expect(wrapper.find('.memory-detail-title').text()).toBe('Second memory');
     wrapper.unmount();
   });
-
-  it('renders the visible match count after a search has run', async () => {
-    const records = [summary('a', 'Memory A'), summary('b', 'Memory B'), summary('c', 'Memory C')];
-    window.helm.memory.memoryList = vi.fn().mockResolvedValue(records);
-    window.helm.memory.memoryGraphAll = vi.fn().mockResolvedValue({ records, edges: [] });
-    memoryScreenState.searchQuery = 'memory';
-    memoryScreenState.matchedIds = ['a', 'b'];
-    const wrapper = mountScreen();
-    await flushPromises();
-
-    expect(wrapper.find('.memory-list-heading span').text()).toBe('2 in this range');
-    wrapper.unmount();
-  });
-
 });

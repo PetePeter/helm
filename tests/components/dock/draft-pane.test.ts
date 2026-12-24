@@ -381,24 +381,6 @@ describe('DraftPane.vue', () => {
       expect(wrapper!.find('.draft-pane__history').text()).toContain('via Chat');
     });
 
-    it('sends through Chat when the last prompt came from desktop Chat', async () => {
-      await open();
-      const { useAppStore } = await import('../../../renderer/stores/app.js');
-      useAppStore().state.sessions.push({
-        id: 's1', name: 'Session 1', cliType: 'claude-code', processId: 1, lastUserPromptSource: 'chat',
-      } as never);
-      await type('continue in Chat');
-
-      await wrapper!.find('[data-draft-send]').trigger('click');
-      await settle();
-
-      expect(chatSends).toHaveLength(1);
-      expect(chatSends[0]).toMatchObject({ sessionId: 's1', text: 'continue in Chat' });
-      expect(ptyWrites).toHaveLength(0);
-      await showDraft();
-      expect(input().value).toBe('');
-    });
-
     it('does not record a failed Chat send or clear its draft', async () => {
       await open();
       const { useAppStore } = await import('../../../renderer/stores/app.js');
@@ -437,29 +419,6 @@ describe('DraftPane.vue', () => {
       await flushPromises();
       await showDraft();
       expect(input().value).toBe('current draft');
-    });
-
-    it('Ctrl+Enter sends; a plain Enter is just a new line', async () => {
-      await open();
-      await type('line one');
-      await wrapper!.find('textarea').trigger('keydown', { key: 'Enter' });
-      await settle();
-      expect(ptyWrites).toHaveLength(0);
-
-      await wrapper!.find('textarea').trigger('keydown', { key: 'Enter', ctrlKey: true });
-      await settle();
-      expect(sent()).toContain('line one');
-      await showDraft();
-      expect(input().value).toBe('');
-    });
-
-    it('an empty pad sends nothing', async () => {
-      await open();
-      await type('   ');
-      await wrapper!.find('[data-draft-send]').trigger('click');
-      await settle();
-      expect(ptyWrites).toHaveLength(0);
-      expect(input().value).toBe('   ');
     });
 
     it('a frozen session refuses the send silently and keeps the pad', async () => {

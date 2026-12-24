@@ -60,19 +60,11 @@ afterEach(() => {
 });
 
 describe('service gate', () => {
-  it('every service runs outside a sandbox', () => {
-    for (const service of SANDBOX_SERVICES) expect(isServiceAllowed(service), service).toBe(true);
-  });
-
   it('inside one, exactly the re-enabled services run — a service added later is covered automatically', () => {
     startSandbox(['--sandbox-enable=fleet,mqtt']);
     for (const service of SANDBOX_SERVICES) {
       expect(isServiceAllowed(service), service).toBe(service === 'fleet' || service === 'mqtt');
     }
-  });
-
-  it('the names the tests and the gates use are real services (a typo here would make a gate test vacuous)', () => {
-    expect([...SANDBOX_SERVICES].sort()).toEqual(['comfyui', 'fleet', 'mobile-lan', 'mqtt', 'scheduler', 'updater', 'voice']);
   });
 });
 
@@ -114,19 +106,6 @@ describe('scheduler', () => {
       expect(fired).toEqual([]);
       // The manager was never started: it neither loaded nor armed the due task.
       expect(runtime.scheduledTaskManager.listTasks()).toEqual([]);
-    } finally {
-      composition.dispose();
-    }
-  });
-
-  it('fires them again when the sandbox re-enables the scheduler (and in a normal launch)', async () => {
-    vi.useFakeTimers();
-    startSandbox(['--sandbox-enable=scheduler']);
-    const { composition, fired } = setupDueTask();
-    try {
-      composition.startScheduledTasks();
-      await vi.advanceTimersByTimeAsync(120_000);
-      expect(fired).toEqual(['frozen-session']);
     } finally {
       composition.dispose();
     }

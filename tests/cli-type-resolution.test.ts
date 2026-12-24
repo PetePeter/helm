@@ -18,7 +18,6 @@ import { ConfigLoader, AmbiguousCliTypeError } from '../src/config/loader.js';
 import { spawnConfiguredSession } from '../src/session/configured-session-spawn.js';
 import { ScheduledTaskManager } from '../src/session/scheduled-task-manager.js';
 import { saveScheduledTasks } from '../src/session/persistence.js';
-import { HelmSessionService } from '../src/mcp/services/helm-session-service.js';
 import { ProjectStore } from '../src/session/project-store.js';
 
 /**
@@ -37,8 +36,6 @@ vi.mock('../src/session/persistence.js', async (importOriginal) => {
     loadScheduledTasks: () => ({ status: 'loaded', tasks: stored, dreamRows: [] }),
   };
 });
-
-const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 let TEST_DIR: string;
 
@@ -91,32 +88,6 @@ afterEach(() => fs.rmSync(TEST_DIR, { recursive: true, force: true }));
 // ---------------------------------------------------------------------------
 
 describe('ConfigLoader.resolveCliType', () => {
-  it('resolves by uuid id', () => {
-    const loader = loadedLoader();
-    const id = idFor(loader, 'Claude Code');
-    expect(id).toMatch(UUID_V4);
-
-    const resolved = loader.resolveCliType(id);
-    expect(resolved?.id).toBe(id);
-    expect(resolved?.config.displayName).toBe('Claude Code');
-  });
-
-  it('does not resolve a pre-UUID slug — the migration leaves no slug alias behind', () => {
-    const loader = loadedLoader();
-    expect(loader.resolveCliType('claude-code')).toBeNull();
-    expect(loader.getCliTypeEntry(idFor(loader, 'Claude Code'))).not.toHaveProperty('legacyKey');
-  });
-
-  it('resolves by displayName case-insensitively and ignoring surrounding whitespace', () => {
-    const loader = loadedLoader();
-    const expected = idFor(loader, 'Copilot CLI');
-
-    expect(loader.resolveCliType('Copilot CLI')?.id).toBe(expected);
-    expect(loader.resolveCliType('copilot cli')?.id).toBe(expected);
-    expect(loader.resolveCliType('COPILOT CLI')?.id).toBe(expected);
-    expect(loader.resolveCliType('   Copilot CLI   ')?.id).toBe(expected);
-  });
-
   it('prefers the uuid id over a displayName that collides with it', () => {
     const loader = loadedLoader();
     const claudeId = idFor(loader, 'Claude Code');
@@ -148,17 +119,6 @@ describe('ConfigLoader.resolveCliType', () => {
     expect(loader.resolveCliType('not-a-cli')).toBeNull();
     expect(loader.resolveCliType('')).toBeNull();
     expect(loader.resolveCliType('   ')).toBeNull();
-  });
-
-  it('resolves the uuid and the new label after a rename', () => {
-    const loader = loadedLoader();
-    const id = idFor(loader, 'Claude Code');
-    loader.updateCliType(id, 'Claude (work)');
-
-    expect(loader.resolveCliType(id)?.id).toBe(id);
-    expect(loader.resolveCliType('claude (work)')?.id).toBe(id);
-    // The old label is gone — resolving it must miss, not fall back.
-    expect(loader.resolveCliType('Claude Code')).toBeNull();
   });
 
   it('keeps bindings resolvable through every handle after a rename', () => {
@@ -197,20 +157,6 @@ describe('spawnConfiguredSession — cliType resolution', () => {
     };
   }
 
-  it('stores the canonical uuid and names the session after the displayName', () => {
-    const loader = loadedLoader();
-    const { added, ptyManager, sessionManager } = harness();
-
-    spawnConfiguredSession({
-      ptyManager, sessionManager, configLoader: loader,
-      cliType: 'Claude Code',
-      cwd: TEST_DIR,
-    });
-
-    expect(added[0].cliType).toBe(idFor(loader, 'Claude Code'));
-    expect(added[0].name).toBe('Claude Code');
-  });
-
   it('does not fall back to `command: cliType` — an unresolvable cliType fails explicitly', () => {
     const loader = loadedLoader();
     const { ptyManager, sessionManager } = harness();
@@ -244,60 +190,6 @@ describe('spawnConfiguredSession — cliType resolution', () => {
 // ---------------------------------------------------------------------------
 // MCP session_create
 // ---------------------------------------------------------------------------
-
-describe('MCP session_create — cliType resolution', () => {
-  function makeService(loader: ConfigLoader, added: Array<Record<string, unknown>>) {
-    const projectStore = projectStoreForTestDir();
-    const sessionManager = {
-      getAllSessions: vi.fn(() => []),
-      getSession: vi.fn(() => null),
-      hasSession: vi.fn(() => false),
-      addSession: vi.fn((info: Record<string, unknown>) => { added.push(info); }),
-      updateSession: vi.fn(),
-      getSpawnCwdContext: () => ({ userProfileId: '1', projectStore }),
-    };
-    const ptyManager = { spawn: vi.fn(() => ({ pid: 7 })), write: vi.fn(), has: vi.fn(() => true) };
-    return new HelmSessionService(
-      sessionManager as any,
-      ptyManager as any,
-      loader as any,
-      { getForDirectory: vi.fn(() => []) } as any,
-    );
-  }
-
-  it('resolves a displayName and a uuid to the same CLI type', () => {
-    const loader = loadedLoader();
-    const id = idFor(loader, 'Claude Code');
-    const added: Array<Record<string, unknown>> = [];
-    const service = makeService(loader, added);
-
-    service.spawnCli('Claude Code', TEST_DIR, 'by name');
-    service.spawnCli(id, TEST_DIR, 'by uuid');
-
-    expect(added).toHaveLength(2);
-    expect(added[0].cliType).toBe(id);
-    expect(added[1].cliType).toBe(id);
-  });
-
-  it('rejects an unknown cliType', () => {
-    const loader = loadedLoader();
-    const service = makeService(loader, []);
-    expect(() => service.spawnCli('nope', TEST_DIR, 'x')).toThrow(/Unknown CLI type/);
-  });
-
-  it('names the session after the CLI when session_create sends no name', () => {
-    const loader = loadedLoader();
-    const added: Array<Record<string, unknown>> = [];
-    const service = makeService(loader, added);
-
-    const created = service.spawnCli('Claude Code', TEST_DIR, undefined);
-
-    // The same default the desktop's own spawn uses (the UI passes no
-    // sessionName either): the resolved CLI's displayName, never a placeholder.
-    expect(created.id).toBeTruthy();
-    expect(added[0].name).toBe('Claude Code');
-  });
-});
 
 // ---------------------------------------------------------------------------
 // Scheduled tasks

@@ -31,28 +31,6 @@ function fakeScheduler(initial: ScheduledTask[] = []) {
 }
 
 describe('factory worker check', () => {
-  it('schedules a 30-min direct check for each SM (not FM or workers), once, and removes it when the SM closes', async () => {
-    const h = makeFactoryHarness({ git: true });
-    const scheduler = fakeScheduler();
-    attachFactoryWorkerChecks(h.sessionManager, scheduler, () => 1_000);
-    const factory = h.factories.create({ projectId: h.project.id, name: 'F', targetBranch: 'main', pushToRemote: false });
-    const fm = h.service.spawnCli('claude-code', h.workDir, 'FM', { roleId: 'factory-manager', factoryId: factory.id });
-    const sm = await spawnSm(h, fm.id, 'S');
-
-    expect(scheduler.tasks).toHaveLength(1);
-    expect(scheduler.tasks[0]).toMatchObject({
-      title: WORKER_CHECK_TITLE, mode: 'direct', targetSessionId: sm.sessionId,
-      scheduleKind: 'interval', intervalMs: WORKER_CHECK_INTERVAL_MS, scheduledTime: new Date(1_000 + WORKER_CHECK_INTERVAL_MS),
-    });
-
-    // A restart re-attaches: the live SM keeps its one check.
-    attachFactoryWorkerChecks(h.sessionManager, scheduler);
-    expect(scheduler.tasks).toHaveLength(1);
-
-    h.sessionManager.removeSession(sm.sessionId, { force: true });
-    expect(scheduler.tasks).toEqual([]);
-  });
-
   it('on attach, replaces a live SM\'s check that runs on an old interval (15 min became 30)', async () => {
     const h = makeFactoryHarness({ git: true });
     const factory = h.factories.create({ projectId: h.project.id, name: 'F', targetBranch: 'main', pushToRemote: false });

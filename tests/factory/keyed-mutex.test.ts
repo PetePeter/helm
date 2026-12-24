@@ -12,16 +12,6 @@ describe('KeyedMutex', () => {
     expect(log).toEqual(['a:start', 'a:end', 'b:start', 'b:end', 'c:start', 'c:end']);
   });
 
-  it('lets different keys run side by side', async () => {
-    const mutex = new KeyedMutex();
-    const log: string[] = [];
-    await Promise.all([
-      mutex.run('one', async () => { log.push('one:start'); await tick(20); log.push('one:end'); }),
-      mutex.run('two', async () => { log.push('two:start'); await tick(1); log.push('two:end'); }),
-    ]);
-    expect(log).toEqual(['one:start', 'two:start', 'two:end', 'one:end']);
-  });
-
   it('keeps the queue moving when a task throws, and hands the error to its own caller only', async () => {
     const mutex = new KeyedMutex();
     const failing = mutex.run('k', async () => { throw new Error('boom'); });

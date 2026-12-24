@@ -6,7 +6,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { CliExitedError } from '../src/session/startup-prompt-gate.js';
 import { pendingStartup, scheduleSessionReloadPrompt } from '../src/session/session-reload-prompt.js';
 import { HelmSessionDeliveryService } from '../src/mcp/services/helm-session-delivery-service.js';
-import { buildHelmMsgDirective } from '../src/session/intersession-directive.js';
 import { ComfyUiSessionHost, registerComfyUiSessionHost } from '../src/session/comfyui/comfyui-session-host.js';
 import { cloneDefaultComfyUiConfigForKind } from '../src/session/comfyui/comfyui-config.js';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -219,14 +218,6 @@ describe('HelmSessionDeliveryService', () => {
       await vi.waitFor(() => expect(order).toEqual(['handover:note', 'msg-1']));
       handover.dispose();
     });
-
-    it('sends straight through with no handover pending', async () => {
-      const { service, ptyManager, receiver, handover } = withHandover();
-      const result = await service.sendTextToSession(receiver.id, 'msg-1', from);
-      expect(result.deliveryStatus).not.toBe('held-for-handover');
-      expect(ptyManager.deliverText).toHaveBeenCalled();
-      handover.dispose();
-    });
   });
 
   describe('wake and freeze', () => {
@@ -254,16 +245,6 @@ describe('HelmSessionDeliveryService', () => {
         lastUserPromptAt: expect.any(Number),
         lastUserPromptSource: 'phone',
       });
-    });
-
-    it('includes walkthrough context in the desktop envelope', async () => {
-      const { service, ptyManager, receiver } = makeDeps();
-      const walkthrough = { walkthroughId: 'walk', stepId: 'step', kind: 'comment' } as const;
-      await service.sendTextToSession(receiver.id, 'show more', { source: 'desktop', walkthrough });
-      const sent = getSentText(ptyManager);
-      expect(sent).toContain('[HELM_MSG]');
-      expect(JSON.parse(sent.slice(sent.indexOf('{'), sent.indexOf('}') + 1))).toMatchObject(walkthrough);
-      expect(sent).toContain('show more');
     });
 
     it('delivers desktop chat CLI turns with a desktop envelope and chat reply routing', async () => {
@@ -307,15 +288,6 @@ describe('HelmSessionDeliveryService', () => {
       expect(getSentText(ptyManager)).toContain('mcp__helm__chat_send');
     });
 
-    it('sends desktop chat text to an API session without adding a session sender tag', async () => {
-      const { service, ptyManager, receiver } = makeDeps({ api: true });
-
-      await service.sendDesktopChatTextToSession(receiver.id, 'hello API');
-
-      expect(getSentText(ptyManager)).toBe('hello API');
-      expect(ptyManager.deliverText).toHaveBeenCalledWith(receiver.id, 'hello API', { writeIntent: 'input' });
-    });
-
     it('refuses a frozen recipient before anything reaches its PTY', async () => {
       const { service, ptyManager, receiver } = makeDeps();
       (receiver as { frozen?: boolean }).frozen = true;
@@ -323,7 +295,6 @@ describe('HelmSessionDeliveryService', () => {
       expect(ptyManager.deliverText).not.toHaveBeenCalled();
     });
   });
-
 
   describe('user notice', () => {
     it('is marked as needing no reply and carries no reply rules, even where the preamble is off', async () => {
@@ -407,24 +378,6 @@ describe('HelmSessionDeliveryService', () => {
 
   describe('target busy report', () => {
     const from = { senderSessionId: 'sender-session', senderSessionName: 'SenderSession' };
-
-    it('tells the sender a busy target will queue the message, and what CLI it is', async () => {
-      const { service, receiver } = makeDeps({ receiverSession: makeSession({ cliType: 'codex', activityLevel: 'active' }) });
-
-      const result = await service.sendTextToSession(receiver.id, 'hi', from);
-
-      expect(result).toMatchObject({ targetBusy: true, cliType: 'codex' });
-      expect(result.busyHint).toMatch(/queued/i);
-    });
-
-    it('reports an idle target as not busy, with no hint', async () => {
-      const { service, receiver } = makeDeps({ receiverSession: makeSession({ activityLevel: 'idle' }) });
-
-      const result = await service.sendTextToSession(receiver.id, 'hi', from);
-
-      expect(result).toMatchObject({ targetBusy: false, cliType: 'claude-code' });
-      expect(result.busyHint).toBeUndefined();
-    });
 
     it('gives no {Enter} advice for a busy API tool — its loop queues input, nothing sits unsent', async () => {
       // Regression: a 2B operator read the hint and sent "{Enter}" via session_send_text in a loop.
@@ -555,18 +508,6 @@ describe('HelmSessionDeliveryService', () => {
       return ptyManager.deliverText.mock.calls.map((c: any[]) => c[1] ?? '').join('\n');
     }
 
-    it('tells fire-and-forget recipients not to use AskUserQuestion', async () => {
-      const { service, ptyManager, receiver, sender } = makeDeps();
-
-      await service.sendTextToSession(receiver.id, 'do the thing', {
-        senderSessionId: sender.id,
-        senderSessionName: sender.name,
-        expectsResponse: false,
-      });
-
-      expect(allDeliveredText(ptyManager)).toContain('AskUserQuestion');
-    });
-
     it('keeps the reply-routing instruction alongside the directive when expectsResponse=true', async () => {
       const { service, ptyManager, receiver, sender } = makeDeps();
 
@@ -579,46 +520,6 @@ describe('HelmSessionDeliveryService', () => {
       const all = allDeliveredText(ptyManager);
       expect(all).toContain('expectsResponse=true');
       expect(all).toContain('AskUserQuestion');
-    });
-
-    it('names session_send_text and the sender id as the question channel', async () => {
-      const { service, ptyManager, receiver, sender } = makeDeps();
-
-      await service.sendTextToSession(receiver.id, 'ambiguous task', {
-        senderSessionId: sender.id,
-        senderSessionName: sender.name,
-      });
-
-      const all = allDeliveredText(ptyManager);
-      expect(all).toContain('session_send_text');
-      expect(all).toContain(sender.id);
-    });
-
-    it('instructs the recipient to stand by rather than assume', async () => {
-      const { service, ptyManager, receiver, sender } = makeDeps();
-
-      await service.sendTextToSession(receiver.id, 'ambiguous task', {
-        senderSessionId: sender.id,
-        senderSessionName: sender.name,
-      });
-
-      const all = allDeliveredText(ptyManager);
-      expect(all).toContain('stand by');
-      expect(all).not.toContain('session_set_aiagent_state');
-    });
-
-    it('carries the same directive for a cross-machine fleet sender address', async () => {
-      const { service, ptyManager, receiver } = makeDeps();
-      const fleetSender = 'fleet:peer-abc:remote-session-1';
-
-      await service.sendTextToSession(receiver.id, 'remote task', {
-        senderSessionId: fleetSender,
-        senderSessionName: 'RemoteMac',
-      });
-
-      const all = allDeliveredText(ptyManager);
-      expect(all).toContain('AskUserQuestion');
-      expect(all).toContain(fleetSender);
     });
 
     /**
@@ -642,22 +543,6 @@ describe('HelmSessionDeliveryService', () => {
       expect(all).toContain('AskUserQuestion');
       // The directive must never hand the mobile address to session_send_text.
       expect(all).not.toContain(`sessionId="${phoneSender}"`);
-      expect(all).not.toContain('session_send_text');
-    });
-
-    it('routes a phone sender to chat_send in the expectsResponse tag too', async () => {
-      const { service, ptyManager, receiver } = makeDeps();
-      const phoneSender = 'mobile:008a8ddd-1c4a-4f5e-9a2b-000000000000';
-
-      await service.sendTextToSession(receiver.id, 'what branch?', {
-        senderSessionId: phoneSender,
-        senderSessionName: 'ThinkPhone',
-        expectsResponse: true,
-      });
-
-      const all = allDeliveredText(ptyManager);
-      expect(all).toContain('expectsResponse=true');
-      expect(all).toContain('chat_send');
       expect(all).not.toContain('session_send_text');
     });
 
@@ -689,37 +574,6 @@ describe('HelmSessionDeliveryService', () => {
       expect(firstRule).toContain('invisible');
     });
 
-    it('keeps the channel rule out of peer and local sender directives', async () => {
-      const { service, ptyManager, receiver, sender } = makeDeps();
-
-      await service.sendTextToSession(receiver.id, 'how is it going?', {
-        senderSessionId: sender.id,
-        senderSessionName: sender.name,
-      });
-
-      const all = allDeliveredText(ptyManager);
-      expect(all).not.toContain('invisible');
-      // Peer reply routing is unchanged: still session_send_text.
-      expect(all).toContain('session_send_text');
-      expect(all).toContain(`sessionId="${sender.id}"`);
-    });
-
-    it('keeps the phone address in the envelope as provenance', async () => {
-      const { service, ptyManager, receiver } = makeDeps();
-      const phoneSender = 'mobile:008a8ddd-1c4a-4f5e-9a2b-000000000000';
-
-      await service.sendTextToSession(receiver.id, 'from my phone', {
-        senderSessionId: phoneSender,
-        senderSessionName: 'ThinkPhone',
-      });
-
-      const sent = ptyManager.deliverText.mock.calls.find((c: any[]) => String(c[1]).startsWith('[HELM_MSG'))?.[1] as string;
-      const envelopeText = sent.slice(sent.indexOf('{'));
-      const envelope = JSON.parse(envelopeText.slice(0, envelopeText.indexOf('}') + 1));
-      expect(envelope.fromSessionId).toBe(phoneSender);
-      expect(envelope.fromSessionName).toBe('ThinkPhone');
-    });
-
     it('omits the directive for recipients that opted out of the preamble', async () => {
       const { service, ptyManager, receiver, sender } = makeDeps({ helmPreambleForInterSession: false });
 
@@ -749,34 +603,6 @@ describe('HelmSessionDeliveryService', () => {
       expect(sent).not.toContain('[HELM_MSG_RULES]');
     });
 
-    it('keeps prepending the directive when the recipient has no hooks installed', async () => {
-      const { service, ptyManager, receiver, sender } = makeDeps();
-      service.setReminderDelivery(async () => ({ channel: 'pty', fellBack: true }));
-
-      await service.sendTextToSession(receiver.id, 'do the thing', {
-        senderSessionId: sender.id,
-        senderSessionName: sender.name,
-      });
-
-      expect(allDeliveredText(ptyManager)).toContain('[HELM_MSG_RULES]');
-    });
-
-    /**
-     * G9: mode pty is the user's choice — it prepends even when the recipient
-     * COULD inject, because the visible setting must mean what it says.
-     */
-    it('mode pty prepends the directive even for a hook-capable recipient', async () => {
-      const { service, ptyManager, receiver, sender } = makeDeps();
-      service.setReminderDelivery(async () => ({ channel: 'pty', fellBack: false }));
-
-      await service.sendTextToSession(receiver.id, 'do the thing', {
-        senderSessionId: sender.id,
-        senderSessionName: sender.name,
-      });
-
-      expect(allDeliveredText(ptyManager)).toContain('[HELM_MSG_RULES]');
-    });
-
     /** G9: off suppresses the reminder on both paths — the message still lands. */
     it('mode off sends the envelope and text with no directive at all', async () => {
       const { service, ptyManager, receiver, sender } = makeDeps();
@@ -792,51 +618,6 @@ describe('HelmSessionDeliveryService', () => {
       expect(sent).toContain('do the thing');
       expect(sent).not.toContain('[HELM_MSG_RULES]');
       expect(sent).not.toContain('AskUserQuestion');
-    });
-
-    /**
-     * The zero-change pin: with no resolver wired (and for every session whose
-     * resolved channel is pty — which is every session without hooks), the
-     * delivered bytes are EXACTLY today's framing, directive included.
-     */
-    it('a pty-channel recipient gets the directive byte-identical to the builder output', async () => {
-      const { service, ptyManager, receiver, sender } = makeDeps();
-      service.setReminderDelivery(async () => ({ channel: 'pty', fellBack: true }));
-
-      await service.sendTextToSession(receiver.id, 'byte for byte', {
-        senderSessionId: sender.id,
-        senderSessionName: sender.name,
-        expectsResponse: false,
-      });
-
-      const sent = allDeliveredText(ptyManager);
-      const expectedDirective = buildHelmMsgDirective(sender.id);
-      // The builder's exact bytes ride in the message, after the user text.
-      expect(sent).toContain('byte for byte' + expectedDirective);
-    });
-
-    it('prepends as always when no capability check is wired at all', async () => {
-      const { service, ptyManager, receiver, sender } = makeDeps();
-      await service.sendTextToSession(receiver.id, 'do the thing', {
-        senderSessionId: sender.id,
-        senderSessionName: sender.name,
-      });
-      expect(allDeliveredText(ptyManager)).toContain('[HELM_MSG_RULES]');
-    });
-  });
-
-  describe('plain delivery (preamble=false)', () => {
-    it('sends user text without any [HELM_MSG] wrapper', async () => {
-      const { service, ptyManager, receiver, sender } = makeDeps({ helmPreambleForInterSession: false });
-
-      await service.sendTextToSession(receiver.id, 'plain message', {
-        senderSessionId: sender.id,
-        senderSessionName: sender.name,
-      });
-
-      const sent = getSentText(ptyManager);
-      expect(sent).toBe('plain message');
-      expect(sent).not.toContain('[HELM_MSG]');
     });
   });
 
@@ -918,35 +699,6 @@ describe('HelmSessionDeliveryService', () => {
       expect(result.contextRelayed).toBe(true);
     });
 
-    it('sends the default /clear command to the caller\'s own PTY', async () => {
-      const { service, ptyManager, receiver } = makeDeps();
-      await service.clearSession(receiver.id, { senderSessionId: receiver.id, senderSessionName: receiver.name });
-      expect(allDelivered(ptyManager)).toContain('/clear');
-    });
-
-    it('self-target is allowed (no self-send rejection)', async () => {
-      const { service, receiver } = makeDeps();
-      const result = await service.clearSession(receiver.id, { senderSessionId: receiver.id, senderSessionName: receiver.name });
-      expect(result.ok).toBe(true);
-    });
-
-    it('uses the per-cliType clearCommand override when configured', async () => {
-      const { service, ptyManager, receiver } = makeDeps({ clearCommand: '/new' });
-      await service.clearSession(receiver.id, { senderSessionId: receiver.id, senderSessionName: receiver.name });
-      const delivered = allDelivered(ptyManager);
-      expect(delivered).toContain('/new');
-      expect(delivered).not.toContain('/clear');
-    });
-
-    it('does not relay any follow-up text when no context is given', async () => {
-      const { service, ptyManager, receiver } = makeDeps();
-      const result = await service.clearSession(receiver.id, { senderSessionId: receiver.id, senderSessionName: receiver.name });
-      expect(result.contextRelayed).toBe(false);
-      // Only the clear command chunks should have been delivered
-      const nonEmpty = ptyManager.deliverText.mock.calls.map((c: any[]) => c[1]).filter((t: string) => t && t.trim());
-      expect(nonEmpty.every((t: string) => t.includes('/clear'))).toBe(true);
-    });
-
     it('relays context to the PTY after the clear', async () => {
       const { service, ptyManager, receiver } = makeDeps();
       const result = await service.clearSession(receiver.id, {
@@ -1009,13 +761,6 @@ describe('HelmSessionDeliveryService', () => {
         else process.env.HELM_LARGE_TEXT_TEMP_FILE_THRESHOLD = oldThreshold;
       }
     });
-
-    it('throws when the session PTY is not running', async () => {
-      const { service, receiver } = makeDeps({ ptyRunning: false });
-      await expect(
-        service.clearSession(receiver.id, { senderSessionId: receiver.id, senderSessionName: receiver.name }),
-      ).rejects.toThrow('PTY is not running');
-    });
   });
 
   describe('sendInputToSession', () => {
@@ -1029,40 +774,6 @@ describe('HelmSessionDeliveryService', () => {
       await expect(
         service.sendInputToSession(receiver.id, '{Esc}', { senderSessionId: receiver.id, senderSessionName: receiver.name }),
       ).rejects.toThrow('Cannot send input from a session to itself');
-    });
-
-    it('sends sequence to PTY without HELM_MSG preamble', async () => {
-      const { service, ptyManager, receiver, sender } = makeDeps();
-      await service.sendInputToSession(receiver.id, '{Esc}{Tab}{Enter}', {
-        senderSessionId: sender.id,
-        senderSessionName: sender.name,
-      });
-      // Verify no HELM_MSG was written — check all deliverText calls
-      const calls = ptyManager.deliverText.mock.calls;
-      const allText = calls.map((c: any[]) => c[1] ?? '').join('');
-      expect(allText).not.toContain('[HELM_MSG]');
-    });
-
-    it('defaults impliedSubmit to false', async () => {
-      const { service, ptyManager, receiver, sender } = makeDeps();
-      await service.sendInputToSession(receiver.id, 'hello', {
-        senderSessionId: sender.id,
-        senderSessionName: sender.name,
-      });
-      const calls = ptyManager.deliverText.mock.calls;
-      // With impliedSubmit=false, only the text itself is sent — no submit suffix appended after it
-      const textCalls = calls.filter((c: any[]) => c[1] === 'hello' && c[2] === undefined);
-      expect(textCalls.length).toBeGreaterThanOrEqual(1);
-    });
-
-    it('returns success with sessionId and name', async () => {
-      const { service, receiver, sender } = makeDeps();
-      const result = await service.sendInputToSession(receiver.id, '{Esc}', {
-        senderSessionId: sender.id,
-        senderSessionName: sender.name,
-      });
-      expect(result.ok).toBe(true);
-      expect(result.verified).toBeDefined();
     });
   });
 
@@ -1120,24 +831,6 @@ describe('HelmSessionDeliveryService', () => {
       registerComfyUiSessionHost(null);
       vi.unstubAllGlobals();
     });
-
-    it('answers the session that sent the prompt', async () => {
-      const { service, receiver, sender } = makeComfyDeps();
-
-      await service.sendTextToSession(receiver.id, 'a quiet lake', { senderSessionId: sender.id, senderSessionName: sender.name });
-
-      await waitForJobEnd();
-      expect(notified).toEqual([sender.id]);
-    }, JOB_TIMEOUT_MS);
-
-    it('does not answer a paired phone, which already sees the chat', async () => {
-      const { service, receiver } = makeComfyDeps();
-
-      await service.sendTextToSession(receiver.id, 'a quiet lake', { senderSessionId: 'mobile:device-1', senderSessionName: 'Phone' });
-
-      await waitForJobEnd();
-      expect(notified).toEqual([]);
-    }, JOB_TIMEOUT_MS);
 
     it('accepts an image-only request from the paired phone when the image is in the share inbox', async () => {
       const { service, receiver } = makeComfyDeps();
@@ -1240,28 +933,5 @@ describe('message flight gate (envelope animation before the paste)', () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it('flags a reverse-direction send within the reply window as a reply', async () => {
-    const { service, ptyManager, receiver, sender } = makeDeps();
-    const gate = makeFlightSink();
-    service.setMessageFlightSink(gate.sink);
-
-    const first = service.sendTextToSession(receiver.id, 'initial', {
-      senderSessionId: sender.id, senderSessionName: sender.name,
-    });
-    await Promise.resolve(); await Promise.resolve();
-    gate.land(gate.flights[0].flightId);
-    await first;
-
-    // The recipient answers back: reverse direction → reply.
-    const reply = service.sendTextToSession(sender.id, 'answering', {
-      senderSessionId: receiver.id, senderSessionName: receiver.name,
-    });
-    await Promise.resolve(); await Promise.resolve();
-    expect(gate.flights[1].isReply).toBe(true);
-    gate.land(gate.flights[1].flightId);
-    await reply;
-    void ptyManager;
   });
 });

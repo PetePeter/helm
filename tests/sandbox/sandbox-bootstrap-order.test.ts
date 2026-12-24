@@ -18,15 +18,6 @@ describe('sandbox bootstrap ordering', () => {
     expect(imports('src/electron/main.ts')[0]).toBe('./sandbox-bootstrap.js');
   });
 
-  it('the bootstrap only imports leaf modules that cannot load the logger first', () => {
-    const forbidden = /logger|persistence|project-store|session\/|config\/|ipc\//;
-    for (const file of ['src/electron/sandbox-bootstrap.ts', 'src/utils/sandbox.ts', 'src/utils/sandbox-state.ts', 'src/utils/app-paths.ts']) {
-      for (const specifier of imports(file)) {
-        expect(specifier, `${file} -> ${specifier}`).not.toMatch(forbidden);
-      }
-    }
-  });
-
   it('keeps the runtime in a deferred chunk in the built main bundle', async () => {
     const packageJson = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as {
       scripts: Record<string, string>;

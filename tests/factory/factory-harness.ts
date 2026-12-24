@@ -4,10 +4,10 @@
  * temp dir, never the shared APPDATA), over an in-memory session table and a
  * recording PTY fake. `git: true` makes the project a real temp git repository.
  */
-import { afterAll, afterEach, vi } from 'vitest';
+import { afterEach, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { HelmControlService } from '../../src/mcp/helm-control-service.js';
@@ -24,10 +24,14 @@ import type { Factory, RoleDefinition } from '../../src/types/factory.js';
 
 const tempRoots: string[] = [];
 const services: HelmControlService[] = [];
-let gitSeed: { root: string; repo: string } | undefined;
+/**
+ * The repository every git harness starts as a copy of. One per test run, not per file: making it takes eight git
+ * processes. Nothing writes to it, and the run's temp folder goes at the end of the run (tests/global-setup.ts).
+ */
+const gitSeed = join(tmpdir(), 'helm-factory-git-seed');
 
 function prepareGitSeed(): string {
-  if (gitSeed) return gitSeed.repo;
+  if (existsSync(gitSeed)) return gitSeed;
   const root = mkdtempSync(join(tmpdir(), 'helm-factory-seed-'));
   const repo = join(root, 'repo');
   try {
@@ -41,18 +45,16 @@ function prepareGitSeed(): string {
     writeFileSync(join(repo, 'a.txt'), 'one\n');
     sh(repo, 'add', '-A');
     sh(repo, 'commit', '-q', '-m', 'init');
-    gitSeed = { root, repo };
-    return repo;
-  } catch (error) {
+    try {
+      renameSync(repo, gitSeed); // in one step, so another worker never copies half a repository
+    } catch (error) {
+      if (!existsSync(gitSeed)) throw error; // else another worker was first: use its copy
+    }
+    return gitSeed;
+  } finally {
     rmSync(root, { recursive: true, force: true });
-    throw error;
   }
 }
-
-afterAll(() => {
-  if (gitSeed) rmSync(gitSeed.root, { recursive: true, force: true });
-  gitSeed = undefined;
-});
 
 afterEach(async () => {
   // A member closing starts a background worktree sweep: let it finish before its repository goes.
@@ -121,7 +123,9 @@ export function makeFactoryHarness(options: { git?: boolean } = {}) {
   const ptyManager = {
     has: () => true,
     nudgeResize: () => Promise.resolve(),
-    getTerminalTail: () => ({ raw: [], stripped: [], lastOutputAt: 0 }),
+    // Like a CLI that answers: its output keeps coming once text reached it. A silent one costs every delivery about
+    // 13 s of real waiting, because Helm looks for output and sends the Enter again.
+    getTerminalTail: (sessionId: string) => ({ raw: [], stripped: [], lastOutputAt: delivered.some(d => d.sessionId === sessionId) ? Date.now() : 0 }),
     spawn: vi.fn(() => ({ pid: 1234 })),
     kill: vi.fn(),
     write: vi.fn(),

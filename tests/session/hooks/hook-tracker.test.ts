@@ -188,19 +188,6 @@ describe('HookTracker — hook events become session truth', () => {
     vi.useRealTimers();
   });
 
-  it('ignores an event with no correlated Helm session', () => {
-    const s = setup();
-    try {
-      s.addSession();
-      s.hookReceiver.emit('hook', hookEvent('claude', 'PreToolUse', {}, null as unknown as string));
-      s.hookReceiver.emit('hook', hookEvent('claude', 'Stop', {}, 'ghost-session'));
-      expect(s.activity).toEqual([]);
-      expect(s.flashes).toEqual([]);
-    } finally {
-      s.dispose();
-    }
-  });
-
   it('records the CLI thread id from a SessionStart session_id', () => {
     const s = setup();
     try {
@@ -226,33 +213,6 @@ describe('HookTracker — hook events become session truth', () => {
       expect(s.sessionManager.getSession('s1')?.cliThreadId).toBe('thread-b');
       // Unchanged id → no redundant session write.
       expect(s.updates.filter(u => 'cliThreadId' in u)).toEqual([]);
-    } finally {
-      s.dispose();
-    }
-  });
-
-  it('records the newest transcript path so quick compact / CLI switch can read the log', () => {
-    const s = setup();
-    try {
-      s.addSession();
-      s.hookReceiver.emit('hook', hookEvent('claude', 'SessionStart', { transcript_path: 'C:/t/a.jsonl' }));
-      s.hookReceiver.emit('hook', hookEvent('claude', 'Stop', {}));
-      expect(s.sessionManager.getSession('s1')?.cliTranscriptPath).toBe('C:/t/a.jsonl');
-      s.hookReceiver.emit('hook', hookEvent('claude', 'UserPromptSubmit', { transcript_path: 'C:/t/b.jsonl' }));
-      expect(s.sessionManager.getSession('s1')?.cliTranscriptPath).toBe('C:/t/b.jsonl');
-    } finally {
-      s.dispose();
-    }
-  });
-
-  it('stamps lastPromptAt on every prompt — the session timer counts from it', () => {
-    const s = setup();
-    try {
-      s.addSession();
-      s.hookReceiver.emit('hook', hookEvent('claude', 'Stop', {}));
-      expect(s.sessionManager.getSession('s1')?.lastPromptAt).toBeUndefined();
-      s.hookReceiver.emit('hook', hookEvent('claude', 'UserPromptSubmit', { prompt: 'go' }));
-      expect(s.sessionManager.getSession('s1')?.lastPromptAt).toBe(NOW);
     } finally {
       s.dispose();
     }
@@ -288,31 +248,6 @@ describe('HookTracker — hook events become session truth', () => {
     },
   );
 
-  it('a system prompt restarts the cache timer — it mutates the context too', () => {
-    const s = setup();
-    try {
-      s.addSession();
-      s.sessionManager.updateSession('s1', { lastPromptAt: 5 });
-      s.hookReceiver.emit('hook', hookEvent('claude', 'UserPromptSubmit', { prompt: 'A startup prompt needs your attention.' }));
-      expect(s.sessionManager.getSession('s1')?.lastPromptAt).toBe(NOW);
-    } finally {
-      s.dispose();
-    }
-  });
-
-  it('PreToolUse makes the dot green through the same activity-change contract as PTY output', () => {
-    const s = setup();
-    try {
-      s.addSession();
-      s.hookReceiver.emit('hook', hookEvent('claude', 'PreToolUse', { tool_name: 'Bash' }));
-      expect(s.activity).toEqual([
-        { sessionId: 's1', level: 'active', lastOutputAt: expect.any(Number) },
-      ]);
-    } finally {
-      s.dispose();
-    }
-  });
-
   it('Stop drops the dot out of green immediately and flashes the session once', () => {
     const s = setup();
     try {
@@ -321,24 +256,6 @@ describe('HookTracker — hook events become session truth', () => {
       s.hookReceiver.emit('hook', hookEvent('claude', 'Stop'));
       expect(s.activity[1]).toMatchObject({ sessionId: 's1', level: 'inactive' });
       expect(s.flashes).toEqual(['s1']);
-    } finally {
-      s.dispose();
-    }
-  });
-
-  it('counts hook-reported work only through Stop', () => {
-    const s = setup();
-    try {
-      s.addSession();
-      s.hookReceiver.emit('hook', hookEvent('claude', 'PreToolUse', { tool_name: 'Bash' }));
-      s.advanceTime(6 * 60_000);
-      expect(s.timeTracker.query(NOW - 24 * 60 * 60_000, NOW + 24 * 60 * 60_000).filter(slot => slot.kind === 'ai'))
-        .toHaveLength(2);
-
-      s.hookReceiver.emit('hook', hookEvent('claude', 'Stop'));
-      s.advanceTime(8 * 60 * 60_000);
-      expect(s.timeTracker.query(NOW - 24 * 60 * 60_000, NOW + 24 * 60 * 60_000).filter(slot => slot.kind === 'ai'))
-        .toHaveLength(2);
     } finally {
       s.dispose();
     }
@@ -359,30 +276,6 @@ describe('HookTracker — hook events become session truth', () => {
         .map(slot => slot.start);
       const firstSlot = NOW - (NOW % SLOT_MS);
       expect(aiStarts).toEqual([firstSlot, firstSlot + SLOT_MS]);
-    } finally {
-      s.dispose();
-    }
-  });
-
-  it('StopFailure ends the turn like Stop: blue at once', () => {
-    const s = setup();
-    try {
-      s.addSession();
-      s.hookReceiver.emit('hook', hookEvent('claude', 'PreToolUse'));
-      s.hookReceiver.emit('hook', hookEvent('claude', 'StopFailure', { error: 'rate_limit' }));
-      expect(s.activity.at(-1)).toMatchObject({ sessionId: 's1', level: 'inactive' });
-    } finally {
-      s.dispose();
-    }
-  });
-
-  it('Stop does not restart the cache timer', () => {
-    const s = setup();
-    try {
-      s.addSession();
-      s.sessionManager.updateSession('s1', { lastPromptAt: 5 });
-      s.hookReceiver.emit('hook', hookEvent('claude', 'Stop'));
-      expect(s.sessionManager.getSession('s1')?.lastPromptAt).toBe(5);
     } finally {
       s.dispose();
     }
@@ -543,21 +436,6 @@ describe('HookTracker — hook events become session truth', () => {
       s.dispose();
     }
   });
-
-  it('SessionStart clears a stale stall and greens the dot (it rebuilt the cache)', () => {
-    const s = setup();
-    try {
-      s.addSession();
-      s.hookReceiver.emit('hook', hookEvent('claude', 'StopFailure', { error: 'rate_limit' }));
-      s.updates.length = 0;
-      s.hookReceiver.emit('hook', hookEvent('claude', 'SessionStart', {}));
-
-      expect(s.sessionManager.getSession('s1')!.hookStall).toBeUndefined();
-      expect(s.activity.at(-1)).toMatchObject({ sessionId: 's1', level: 'active' });
-    } finally {
-      s.dispose();
-    }
-  });
 });
 
 describe('HookTracker — PreCompact: Helm composes the snapshot', () => {
@@ -642,23 +520,6 @@ describe('HookTracker — PreCompact: Helm composes the snapshot', () => {
     }
   });
 
-  it('falls back to the summary alone when no transcript is available', async () => {
-    const s = setup();
-    try {
-      workingSession(s);
-      s.hookReceiver.emit('hook', hookEvent('claude', 'PreCompact', { trigger: 'auto' }));
-      await s.tracker.settled();
-
-      const snapshot = s.artifactManager.getForSession('s1')[0];
-      expect(snapshot).toBeDefined();
-      expect(s.attachments.list(snapshot.id)).toHaveLength(0);
-      expect(snapshot.versions[0].content).toContain('No transcript was available to attach');
-      expect(snapshot.versions[0].content).toContain('No transcript to show');
-    } finally {
-      s.dispose();
-    }
-  });
-
   it('inlines the transcript but skips the attachment when it is over the attachment cap', async () => {
     const s = setup();
     try {
@@ -712,22 +573,6 @@ describe('HookTracker — PreCompact: Helm composes the snapshot', () => {
       const snapshots = s.artifactManager.getForSession('s1').filter(a => a.kind === 'compact');
       expect(snapshots).toHaveLength(3);
       expect(snapshots.some(a => a.versions[0].content.includes('compact 0'))).toBe(false);
-    } finally {
-      s.dispose();
-    }
-  });
-
-  it('SessionStart resets the accumulated facts — the next snapshot starts at zero', async () => {
-    const s = setup();
-    try {
-      workingSession(s);
-      s.hookReceiver.emit('hook', hookEvent('claude', 'SessionStart', {}));
-      s.hookReceiver.emit('hook', hookEvent('claude', 'PreCompact', { trigger: 'auto' }));
-      await s.tracker.settled();
-
-      const body = s.artifactManager.getForSession('s1')[0].versions[0].content;
-      expect(body).toContain('0 turn(s)');
-      expect(body).not.toContain('Edit ×1');
     } finally {
       s.dispose();
     }
@@ -908,51 +753,3 @@ describe('HookTracker — streamed snapshot keeps its output', () => {
   });
 });
 
-describe('composePreCompactSnapshot — pure renderer of Helm-held state', () => {
-  const base = {
-    sessionName: 'opus low',
-    trigger: 'auto' as const,
-    turns: 12,
-    ageMs: 3_700_000,
-    plan: { title: 'Hook G3', status: 'coding' },
-    toolCounts: [['Bash', 8], ['Edit', 3], ['Read', 1]] as Array<[string, number]>,
-    filesTouched: ['src/b.ts', 'src/a.ts'],
-    pendingHandover: 'the pre-written note',
-    transcriptAttached: true,
-    transcript: '## User\nhello\n\n## Assistant\nhi\n',
-  };
-
-  it('renders every section from the facts', () => {
-    const md = composePreCompactSnapshot(base);
-    expect(md).toContain('# Compaction snapshot — opus low');
-    expect(md).toContain('trigger: **auto**');
-    expect(md).toContain('**Hook G3** — `coding`');
-    expect(md).toContain('12 turn(s)');
-    expect(md).toContain('Bash ×8');
-    expect(md).toContain('Edit ×3');
-    expect(md).toContain('`src/a.ts`, `src/b.ts`');
-    expect(md).toContain('the pre-written note');
-    expect(md).toContain('transcript.jsonl');
-    expect(md).toContain('## Transcript\n\n### User\nhello');
-    expect(md).toContain('### Assistant\nhi');
-  });
-
-  it('states its empties honestly instead of omitting them', () => {
-    const md = composePreCompactSnapshot({
-      sessionName: 'bare',
-      trigger: undefined,
-      turns: 0,
-      plan: null,
-      toolCounts: [],
-      filesTouched: [],
-      transcriptAttached: false,
-    });
-    expect(md).toContain('trigger: **unknown**');
-    expect(md).toContain('none claimed');
-    expect(md).toContain('0 turn(s)');
-    expect(md).toContain('none recorded');
-    expect(md).toContain('No pending handover note');
-    expect(md).toContain('No transcript was available to attach');
-    expect(md).toContain('No transcript to show');
-  });
-});

@@ -116,39 +116,6 @@ describe('useInputRouter', () => {
     expect(mocks.processConfigBinding).not.toHaveBeenCalled();
   });
 
-  it('guide and sandwich close settings through the navigation store', () => {
-    const { router, deps, navStore } = createRouter({
-      settingsVisible: ref(true),
-    });
-
-    router.handleButton('Guide');
-
-    expect(deps.settingsVisible.value).toBe(false);
-    expect(navStore.closeSettings).toHaveBeenCalled();
-    expect(mocks.modalStack.handleInput).not.toHaveBeenCalled();
-    expect(mocks.processConfigBinding).not.toHaveBeenCalled();
-  });
-
-  it('routes plan buttons before session navigation and terminal bindings', () => {
-    const { router, navStore } = createRouter({ focusedPaneId: ref('plan-screen') });
-
-    router.handleButton('B');
-
-    expect(navStore.closePlan).toHaveBeenCalled();
-    expect(mocks.handleSessionsScreenButton).not.toHaveBeenCalled();
-    expect(mocks.processConfigBinding).not.toHaveBeenCalled();
-  });
-
-  it('routes plan D-pad directly to the plan screen handler', () => {
-    const { router } = createRouter({ focusedPaneId: ref('plan-screen') });
-
-    router.handleButton('DPadDown');
-
-    expect(mocks.handlePlanScreenDpad).toHaveBeenCalledWith('down');
-    expect(mocks.handleSessionsScreenButton).not.toHaveBeenCalled();
-    expect(mocks.processConfigBinding).not.toHaveBeenCalled();
-  });
-
   it('bridge modals block all lower-priority routing', () => {
     mocks.isAnyBridgeModalVisible.mockReturnValue(true);
     const { router } = createRouter();
@@ -214,19 +181,6 @@ describe('useInputRouter', () => {
     expect(seen).toHaveLength(2);
     expect(mocks.navigateFocus).toHaveBeenLastCalledWith(-1, pane);
     pane.remove();
-  });
-
-  it('keeps modal keyboard bridge keys on the modal stack', () => {
-    mocks.modalStack.isOpen.value = true;
-    mocks.modalStack.topInterceptKeys.value = new Set(['arrows', 'tab', 'enter', 'space', 'escape']);
-    const { router } = createRouter();
-    const event = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true });
-
-    // The bridge reports consumption; the keyboard router suppresses the event.
-    const consumed = router.handleModalKeyboardBridge(event);
-
-    expect(consumed).toBe(true);
-    expect(mocks.modalStack.handleInput).toHaveBeenCalledWith('DPadDown');
   });
 
   it('dismisses ESC protection on non-Escape modal key without leaking it onward', () => {

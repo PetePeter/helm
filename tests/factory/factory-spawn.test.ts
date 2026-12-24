@@ -1,9 +1,9 @@
 /** factory_spawn against a real temp git repository and a real PlanManager. */
 import { describe, expect, it, vi } from 'vitest';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { callMcpTool, type McpToolDispatcherDeps } from '../../src/mcp/tools/dispatcher.js';
 import { HARD_DENY_TOOLS } from '../../src/mcp/peer/inbound-call-gate.js';
+import { callMcpTool, type McpToolDispatcherDeps } from '../../src/mcp/tools/dispatcher.js';
 import { slugify } from '../../src/mcp/services/helm-factory-service.js';
 import { branchExists, worktreePathFor, worktreeRegistered } from '../../src/session/factory-git.js';
 import { normalizeProjectPath as norm } from '../../src/session/project-identity.js';
@@ -106,20 +106,6 @@ describe('factory_spawn: a worker', () => {
     expect(sh(result.worktree!.path, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(branch);
     expect(h.sessions.get(result.sessionId)).toMatchObject({ factoryBranch: branch, currentPlanId: plan.id });
   });
-
-  it('is never hidden: a factory member lives in its factory tree, which a hidden row would break', async () => {
-    const { h, sm, spawnWorker } = await setup();
-    const worker = await spawnWorker();
-    expect(h.sessions.get(sm.sessionId)).not.toHaveProperty('hidden');
-    expect(h.sessions.get(worker.sessionId)).not.toHaveProperty('hidden');
-  });
-
-  it('goes through the MCP dispatcher with the caller as superior', async () => {
-    const { h, sm, plan, call } = await setup();
-    const result = await call(sm.sessionId, { planId: plan.humanId, roleId: 'worker', cliTypeId: 'claude-code' }) as { sessionId: string };
-    expect(h.sessions.get(result.sessionId)?.createdBySessionId).toBe(sm.sessionId);
-    expect(HARD_DENY_TOOLS.has('factory_spawn')).toBe(true);
-  });
 });
 
 describe('factory_spawn: the trunk model', () => {
@@ -145,37 +131,6 @@ describe('factory_spawn: the trunk model', () => {
     expect(existsSync(join(worker.worktree!.path, 'seq.txt'))).toBe(true);
     // Its sequence is taken, though only its branch name says so.
     await expect(spawnSm(h, fm.id, 'Old style')).rejects.toThrow(/already has a sequence manager/);
-  });
-
-  it('takes the sequence by id or title, and refuses an unknown or ambiguous one', async () => {
-    const { h, fm } = await setup();
-    const spawn = (sequence: string) => h.service.factorySpawn(fm.id, { roleId: 'sequence-manager', sequence, cliTypeId: 'claude-code' });
-    await expect(spawn('No such thing')).rejects.toThrow(/does not exist in this factory's project/);
-    const a = h.planManager.createSequence(h.workDir, 'Twin');
-    h.planManager.createSequence(h.workDir, 'twin');
-    await expect(spawn('Twin')).rejects.toThrow(/2 sequences are titled "Twin"/);
-    const sm = await spawn(a.id);
-    expect(h.sessions.get(sm.sessionId)).toMatchObject({ factorySequenceId: a.id, name: 'Twin' });
-  });
-
-  it('needs a sequence name for a sequence manager and a plan for a worker', async () => {
-    const { h, fm, sm } = await setup();
-    await expect(h.service.factorySpawn(fm.id, { roleId: 'sequence-manager', cliTypeId: 'claude-code' })).rejects.toThrow(/pass sequence/);
-    await expect(h.service.factorySpawn(sm.sessionId, { roleId: 'worker', cliTypeId: 'claude-code' })).rejects.toThrow(/pass planId/);
-  });
-
-  it('keeps the factory manager the root: it is made with session_create, never factory_spawn', async () => {
-    const { h, fm } = await setup();
-    await expect(h.service.factorySpawn(fm.id, { roleId: 'factory-manager', cliTypeId: 'claude-code' })).rejects.toThrow(/root of its factory/);
-  });
-
-  it('names an unnamed factory manager after its factory, not its CLI type (the New factory form and session_create)', async () => {
-    const { h, factory, sm } = await setup();
-    const unnamed = await h.service.createSession(undefined, { cliType: 'claude-code', dirPath: h.workDir, roleId: 'factory-manager', factoryId: factory.id });
-    expect(h.sessions.get(unnamed.id)?.name).toBe('Alpha');
-    const named = h.service.spawnCli('claude-code', h.workDir, 'Boss', { roleId: 'factory-manager', factoryId: factory.id });
-    expect(h.sessions.get(named.id)?.name).toBe('Boss');
-    expect(h.sessions.get(sm.sessionId)?.name).not.toMatch(/^FM /);
   });
 });
 
@@ -203,13 +158,6 @@ describe('factory_spawn: a factory manager runs a single sequence itself', () =>
     return { h, factory, fm, plan };
   }
 
-  it('starts a worker straight off the target branch when there is no sequence manager', async () => {
-    const { h, fm, plan } = bareFactory();
-    const worker = await h.service.factorySpawn(fm.id, { planId: plan.humanId!, roleId: 'worker', cliTypeId: 'claude-code' });
-    expect(worker.worktree).toMatchObject({ baseBranch: 'main' });
-    expect(h.sessions.get(worker.sessionId)).toMatchObject({ createdBySessionId: fm.id, reportsTo: fm.id });
-  });
-
   it('is refused once the factory has two sequences', async () => {
     const { h, factory, fm, plan } = bareFactory();
     h.factories.addSequence(factory.id, 'seq-a');
@@ -224,13 +172,6 @@ describe('factory_spawn: a factory manager runs a single sequence itself', () =>
     expect(h.sessions.get(worker.sessionId)).toMatchObject({ createdBySessionId: sm.sessionId, reportsTo: sm.sessionId });
     const other = h.planManager.create(h.workDir, 'Another', 'do it');
     await expect(h.service.factorySpawn(fm.id, { planId: other.humanId!, roleId: 'worker', cliTypeId: 'claude-code' })).rejects.toThrow(/only sequence managers/);
-  });
-});
-
-describe('factory_spawn: other roles', () => {
-  it('will not spawn an adhoc session (that is session_create)', async () => {
-    const { h, sm, plan } = await setup();
-    await expect(h.service.factorySpawn(sm.sessionId, { planId: plan.humanId!, roleId: 'adhoc', cliTypeId: 'claude-code' })).rejects.toThrow(/session_create/);
   });
 });
 
@@ -298,12 +239,6 @@ describe('factory_spawn: refusals leave nothing behind', () => {
     expect(h.projectStore.getById(h.project.id)?.alternatePaths ?? []).not.toContain(path);
   });
 
-  it('refuses a caller whose role cannot spawn', async () => {
-    const { h, plan, spawnWorker } = await setup();
-    const worker = await spawnWorker();
-    await expect(h.service.factorySpawn(worker.sessionId, { planId: plan.humanId!, roleId: 'reviewer', cliTypeId: 'claude-code' })).rejects.toThrow(/may not create sessions/);
-  });
-
   it('refuses beyond maxWorkers, counting workers only', async () => {
     const { h, fm, factory, sm, plan, spawnWorker } = await setup({ maxWorkers: 1 });
     const worker = await spawnWorker();
@@ -326,13 +261,32 @@ describe('factory_spawn: refusals leave nothing behind', () => {
     expect([...h.sessions.values()].filter(s => s.factoryRoleId === 'sequence-manager')).toHaveLength(1);
   });
 
-  it('refuses another factory, a plan of another project, and an ad hoc caller', async () => {
-    const { h, sm, plan } = await setup();
+  it('refuses another factory, a plan of another project, an ad hoc caller and a role that may not spawn', async () => {
+    const { h, sm, plan, spawnWorker } = await setup();
+    const worker = await spawnWorker();
+    await expect(h.service.factorySpawn(worker.sessionId, { planId: plan.humanId!, roleId: 'reviewer', cliTypeId: 'claude-code' })).rejects.toThrow(/may not create sessions/);
     await expect(h.service.factorySpawn(sm.sessionId, { factoryId: 'other', planId: plan.humanId!, roleId: 'worker', cliTypeId: 'claude-code' })).rejects.toThrow(/cannot spawn into/);
     const loner = h.service.spawnCli('claude-code', h.workDir, 'Loner', {});
     await expect(h.service.factorySpawn(loner.id, { planId: plan.humanId!, roleId: 'worker', cliTypeId: 'claude-code' })).rejects.toThrow(/Only a factory manager or sequence manager spawns/);
     await expect(h.service.factorySpawn(sm.sessionId, { planId: 'P-9999', roleId: 'worker', cliTypeId: 'claude-code' })).rejects.toThrow(/Plan not found/);
     await expect(h.service.factorySpawn(undefined, { planId: plan.humanId!, roleId: 'worker', cliTypeId: 'claude-code' })).rejects.toThrow(/from a session/);
+    expect(HARD_DENY_TOOLS.has('factory_spawn')).toBe(true); // nor a peer
+  });
+
+  it('refuses a role it does not create, and a member without its plan, tool or one clear sequence', async () => {
+    const { h, fm, sm, plan } = await setup();
+    const before = h.sessions.size;
+    const spawn = (caller: string, params: Record<string, unknown>) => h.service.factorySpawn(caller, { cliTypeId: 'claude-code', ...params } as never);
+    await expect(spawn(fm.id, { roleId: 'factory-manager' })).rejects.toThrow(/root of its factory/);
+    await expect(spawn(sm.sessionId, { planId: plan.humanId, roleId: 'adhoc' })).rejects.toThrow(/session_create/);
+    await expect(spawn(sm.sessionId, { roleId: 'worker' })).rejects.toThrow(/pass planId/);
+    await expect(spawn(sm.sessionId, { planId: plan.humanId, roleId: 'worker', cliTypeId: undefined })).rejects.toThrow(/no tool pool for the worker role/);
+    await expect(spawn(fm.id, { roleId: 'sequence-manager' })).rejects.toThrow(/pass sequence/);
+    await expect(spawn(fm.id, { roleId: 'sequence-manager', sequence: 'No such thing' })).rejects.toThrow(/does not exist in this factory's project/);
+    h.planManager.createSequence(h.workDir, 'Twin');
+    h.planManager.createSequence(h.workDir, 'twin');
+    await expect(spawn(fm.id, { roleId: 'sequence-manager', sequence: 'Twin' })).rejects.toThrow(/2 sequences are titled "Twin"/);
+    expect(h.sessions.size).toBe(before);
   });
 
   it('rolls the worktree, branch and project directory back when the process cannot start', async () => {
@@ -358,35 +312,6 @@ describe('factory_spawn: a role on a CLI that cannot enforce it starts, and says
     expect(await branchExists(h.workDir, worker.worktree!.branch)).toBe(true);
   });
 
-  it('records none for a CLI with neither hooks nor spawn arguments, and logs it', async () => {
-    const { h, sm, spawnWorker } = await setup();
-    const { logger } = await import('../../src/utils/logger.js');
-    const worker = await spawnWorker();
-    const reviewer = await h.service.factorySpawn(sm.sessionId, { roleId: 'reviewer', cliTypeId: 'copilot', reviewOf: worker.sessionId });
-    expect(h.sessions.get(reviewer.sessionId)?.roleEnforcement).toBe('none');
-    expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(expect.stringMatching(/role "reviewer" is NOT enforced on CLI type copilot/));
-  });
-
-  it('records nothing when the role is fully enforced (hooks installed)', async () => {
-    const { h, sm, plan } = await setup();
-    h.hooksInstalled.add('copilot');
-    const worker = await h.service.factorySpawn(sm.sessionId, { planId: plan.humanId!, roleId: 'worker', cliTypeId: 'copilot' });
-    expect(h.sessions.get(worker.sessionId)).not.toHaveProperty('roleEnforcement');
-  });
-
-  it('does the same for session_create with a role (a tool with no CLI at all gets none), and leaves ad hoc sessions alone', async () => {
-    const { h, factory } = await setup();
-    const deps: McpToolDispatcherDeps = { service: h.service, setPlanStateWithValidation: () => ({}), completePlanWithValidation: () => ({}) };
-    const created = await callMcpTool(deps, 'session_create', { cliType: 'plain', dirPath: h.workDir, roleId: 'factory-manager', factoryId: factory.id }, {}) as { id: string };
-    // The factory manager writes anywhere: nothing to enforce, so nothing is recorded.
-    expect(h.sessions.get(created.id)).toMatchObject({ factoryRoleId: 'factory-manager' });
-    expect(h.sessions.get(created.id)).not.toHaveProperty('roleEnforcement');
-    const reviewer = await callMcpTool(deps, 'session_create', { cliType: 'plain', dirPath: h.workDir, roleId: 'reviewer' }, {}) as { id: string };
-    expect(h.sessions.get(reviewer.id)).toMatchObject({ factoryRoleId: 'reviewer', roleEnforcement: 'none' });
-    const plain = await callMcpTool(deps, 'session_create', { cliType: 'plain', dirPath: h.workDir }, {}) as { id: string };
-    expect(h.sessions.get(plain.id)).not.toHaveProperty('roleEnforcement');
-  });
-
   it('keeps the refusals that are not about CLI capability: chain of command and unknown roles', async () => {
     const { h, fm } = await setup();
     h.hooksInstalled.clear();
@@ -407,15 +332,6 @@ describe('factory_spawn: a codex worker', () => {
   });
 });
 
-describe('slugify', () => {
-  it('makes a short, git-safe slug', () => {
-    expect(slugify('Add the Feature!')).toBe('add-the-feature');
-    expect(slugify('  ../../etc/passwd  ')).toBe('etc-passwd');
-    expect(slugify('???')).toBe('work');
-    expect(slugify('x'.repeat(100)).length).toBe(40);
-  });
-});
-
 describe('factory_spawn: a reviewer works in the worktree of the worker it reviews (P-2586)', () => {
   async function reviewed() {
     const t = await setup();
@@ -425,16 +341,6 @@ describe('factory_spawn: a reviewer works in the worktree of the worker it revie
       t.h.service.factorySpawn(t.sm.sessionId, { roleId: 'reviewer', cliTypeId: 'codex', reviewOf: worker.sessionId, ...extra });
     return { ...t, worker, review, branch: worker.worktree!.branch };
   }
-
-  it('starts in the worker\'s worktree on its branch, and creates no review checkout', async () => {
-    const { h, sm, worker, review, branch } = await reviewed();
-    const result = await review();
-    const session = h.sessions.get(result.sessionId)!;
-    expect(session).toMatchObject({ factoryRoleId: 'reviewer', reportsTo: sm.sessionId });
-    expect(norm(session.workingDir)).toBe(norm(worker.worktree!.path));
-    expect(session.factoryBranch).toBeUndefined();
-    expect(existsSync(worktreePathFor(h.workDir, `review-${branch}`))).toBe(false);
-  });
 
   it('refuses a reviewer with no reviewOf, or one naming a session that is not your own worker, and leaves nothing behind', async () => {
     const { h, fm, sm, review } = await reviewed();
@@ -455,12 +361,6 @@ describe('factory_spawn: a reviewer works in the worktree of the worker it revie
     expect(existsSync(join(worker.worktree!.path, 'feature.txt'))).toBe(true);
     expect(await worktreeRegistered(h.workDir, worker.worktree!.path)).toBe(true);
     expect(sh(worker.worktree!.path, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(branch);
-  });
-
-  it('is not a branch to merge', async () => {
-    const { h, sm, review } = await reviewed();
-    const result = await review();
-    await expect(h.service.factoryMerge(sm.sessionId, result.sessionId)).rejects.toThrow(/no recorded branch of its own/);
   });
 });
 

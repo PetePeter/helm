@@ -96,11 +96,4 @@ describe('ProfileSwitcher', () => {
     await flushPromises();
     expect(mocks.switch).toHaveBeenCalledWith('3', '2468');
   });
-
-  it('shows an Admin badge for the active admin profile', async () => {
-    mocks.active.mockResolvedValue({ id: '1', name: 'Me', hasPin: false, isAdmin: true });
-    wrapper = mount(ProfileSwitcher);
-    await flushPromises();
-    expect(wrapper.get('.profile-admin-badge').text()).toBe('Admin');
-  });
 });

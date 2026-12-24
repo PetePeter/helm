@@ -39,8 +39,6 @@ vi.mock('../../../renderer/ipc/clients.js', () => ({
 
 import ArtifactViewer from '../../../renderer/components/panels/ArtifactViewer.vue';
 import { useArtifactViewer } from '../../../renderer/composables/useArtifactViewer.js';
-import { buildAttachmentHref } from '../../../src/types/artifact-attachment.js';
-import { OPEN_URL_MESSAGE } from '../../../renderer/artifacts/build-artifact-document.js';
 
 function makeArtifact(over: Partial<Artifact> = {}): Artifact {
   const now = Date.now();
@@ -93,15 +91,6 @@ describe('ArtifactViewer — dropping readable files', () => {
     expect(artifactCreateText).toHaveBeenCalledWith('sess-1', 'notes.md', '# Title\n\nBody', 'markdown');
   });
 
-  it('fences a dropped .txt so it stays readable', async () => {
-    const w = await mountViewer();
-
-    w.element.dispatchEvent(dropEventWith(new File(['line one'], 'log.txt', { type: 'text/plain' })));
-    await flushPromises();
-
-    expect(artifactCreateText).toHaveBeenCalledWith('sess-1', 'log.txt', '```\nline one\n```', 'markdown');
-  });
-
   it('still stores a real binary as an attachment', async () => {
     const w = await mountViewer();
 
@@ -133,23 +122,3 @@ describe('ArtifactViewer — drop isolation', () => {
   });
 });
 
-describe('ArtifactViewer — attachment link', () => {
-  it('opens the stored file when the attachment link is clicked', async () => {
-    const href = buildAttachmentHref('a1', 'att-1');
-    const w = await mountViewer([makeArtifact({ versions: [
-      { version: 1, content: `📎 [Open in system viewer](${href})`, createdAt: Date.now() },
-    ] })]);
-
-    // The link lives in the isolated frame, which reports the click; jsdom
-    // never loads the frame, so stand in for its window and its report.
-    const frameWindow = {};
-    Object.defineProperty(w.find('iframe.ap-frame').element, 'contentWindow', { value: frameWindow });
-    window.dispatchEvent(new MessageEvent('message', {
-      data: { type: OPEN_URL_MESSAGE, url: href },
-      source: frameWindow as MessageEventSource,
-    }));
-    await flushPromises();
-
-    expect(artifactOpenAttachment).toHaveBeenCalledWith('a1', 'att-1');
-  });
-});

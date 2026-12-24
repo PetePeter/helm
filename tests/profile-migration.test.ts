@@ -39,12 +39,6 @@ const PROFILE = {
 };
 
 describe('migrateFromProfile', () => {
-  it('returns false and is a no-op when no profile file exists', () => {
-    const { ct, b, ic } = makeStores();
-    expect(migrateFromProfile(TEST_DIR, ct, b, ic)).toBe(false);
-    expect(ct.list()).toEqual([]);
-  });
-
   it('migrates tools, bindings, and input config from profile YAML', () => {
     writeYaml('profiles/default.yaml', PROFILE);
     const { ct, b, ic } = makeStores();

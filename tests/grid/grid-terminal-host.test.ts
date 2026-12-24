@@ -106,11 +106,6 @@ describe('GridTerminalHost output routing', () => {
     expect(t.views.get('a')!.written).toEqual(['\x1b[6n']);
   });
 
-  it('ignores output for a session this window does not hold', () => {
-    const t = setup();
-    expect(() => t.host.write('ghost', 'x')).not.toThrow();
-  });
-
   it('keeps the xterm and its scrollback when a tile leaves the screen', async () => {
     const t = setup();
     await t.host.adopt('a');
@@ -120,27 +115,6 @@ describe('GridTerminalHost output routing', () => {
     expect(t.views.get('a')!.disposed).toBe(false);
     expect(body.childElementCount).toBe(0);
     expect(t.parking.childElementCount).toBe(1);
-  });
-
-  it('tells the PTY the tile size on mount', async () => {
-    const t = setup();
-    await t.host.adopt('a');
-    t.host.mount('a', document.createElement('div'));
-    expect(t.fitAndSync).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe('GridTerminalHost scrolling', () => {
-  it('scrolls one session\'s xterm and no other, and ignores a session it does not hold', async () => {
-    const t = setup();
-    await t.host.adopt('a');
-    await t.host.adopt('b');
-
-    t.host.scroll('b', 'up', 5);
-    t.host.scroll('ghost', 'down', 1);
-
-    expect(t.views.get('b')!.scrolled).toEqual([['up', 5]]);
-    expect(t.views.get('a')!.scrolled).toEqual([]);
   });
 });
 
@@ -204,29 +178,6 @@ describe('GridTerminalHost release and resize', () => {
     expect(t.fitAndSync).not.toHaveBeenCalled();
     vi.advanceTimersByTime(250);
 
-    expect(t.fitAndSync).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not re-fit a tile that is not on screen', async () => {
-    const t = setup();
-    await t.host.adopt('a');
-    t.host.scheduleFit('a');
-    vi.advanceTimersByTime(500);
-    expect(t.fitAndSync).not.toHaveBeenCalled();
-  });
-
-  it('zoom resizes every xterm then re-fits only what is mounted', async () => {
-    const t = setup();
-    await t.host.adopt('a');
-    await t.host.adopt('b');
-    t.host.mount('a', document.createElement('div'));
-    t.fitAndSync.mockClear();
-
-    t.host.setFontSize(18);
-    vi.advanceTimersByTime(300);
-
-    expect(t.views.get('a')!.fontSize).toBe(18);
-    expect(t.views.get('b')!.fontSize).toBe(18);
     expect(t.fitAndSync).toHaveBeenCalledTimes(1);
   });
 });

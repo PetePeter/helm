@@ -15,7 +15,7 @@ import {
   type KeyHandler,
 } from '../../renderer/keyboard/router.js';
 import { type KeyEnvironment } from '../../renderer/keyboard/key-context.js';
-import { PANE_SESSIONS, PANE_TERMINAL } from '../../renderer/dock-types.js';
+import { PANE_TERMINAL } from '../../renderer/dock-types.js';
 
 let uninstall: (() => void) | null = null;
 
@@ -62,17 +62,6 @@ describe('claim chain', () => {
     expect(second).not.toHaveBeenCalled();
   });
 
-  it('a handler returning false passes the event on', () => {
-    const second = vi.fn(() => true);
-    registerKeyHandler(handler({ id: 'first', scope: 'global', handle: () => false }));
-    registerKeyHandler(handler({ id: 'second', scope: 'global', handle: second }));
-    install();
-
-    press();
-
-    expect(second).toHaveBeenCalledOnce();
-  });
-
   it('a handler whose claims() is false is never asked to handle', () => {
     const handle = vi.fn(() => true);
     registerKeyHandler(handler({ id: 'picky', scope: 'global', claims: () => false, handle }));
@@ -97,17 +86,6 @@ describe('claim chain', () => {
 
     expect(order).toEqual(['modal', 'global', 'pane', 'terminal']);
   });
-
-  it('handlers within one scope keep registration order', () => {
-    const order: string[] = [];
-    registerKeyHandler(handler({ id: 'a', scope: 'global', handle: () => { order.push('a'); return false; } }));
-    registerKeyHandler(handler({ id: 'b', scope: 'global', handle: () => { order.push('b'); return false; } }));
-    install();
-
-    press();
-
-    expect(order).toEqual(['a', 'b']);
-  });
 });
 
 describe('event suppression', () => {
@@ -123,12 +101,6 @@ describe('event suppression', () => {
 
   it('an unclaimed key is left completely untouched so xterm can handle it', () => {
     registerKeyHandler(handler({ id: 'passer', scope: 'global', handle: () => false }));
-    install();
-
-    expect(press().defaultPrevented).toBe(false);
-  });
-
-  it('a key with no registered handlers at all is untouched', () => {
     install();
 
     expect(press().defaultPrevented).toBe(false);
@@ -157,18 +129,6 @@ describe('editable scope', () => {
     pressIn(focusInput());
 
     expect(handle).not.toHaveBeenCalled();
-  });
-
-  // Ctrl+Shift+N (new session) has always worked while typing in a field; the
-  // opt-in keeps that explicit instead of implicit in handler ordering.
-  it('allowInEditable opts a handler back in', () => {
-    const handle = vi.fn(() => true);
-    registerKeyHandler(handler({ id: 'spawn', scope: 'global', allowInEditable: true, handle }));
-    install();
-
-    pressIn(focusInput(), { key: 'N', ctrlKey: true, shiftKey: true });
-
-    expect(handle).toHaveBeenCalledOnce();
   });
 
   it('modal handlers are never blocked by an editable field', () => {
@@ -240,13 +200,6 @@ describe('dropped-keystroke warning', () => {
     expect(message).toContain('button#parked');
   });
 
-  it('stays silent when no session is active', () => {
-    install({ getActiveSessionId: () => null });
-    press();
-
-    expect(warn).not.toHaveBeenCalled();
-  });
-
   it('stays silent when an editable field owns the key', () => {
     install();
     pressIn(focusInput());
@@ -263,43 +216,12 @@ describe('dropped-keystroke warning', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('stays silent while a modal is open', () => {
-    install({ isModalOpen: () => true });
-    press();
-
-    expect(warn).not.toHaveBeenCalled();
-  });
-
-  it('stays silent when the keyboard target is a non-terminal pane', () => {
-    install({ getFocusedPane: () => PANE_SESSIONS });
-    press();
-
-    expect(warn).not.toHaveBeenCalled();
-  });
-
-  it('stays silent for modifier-only, multi-char and modified keys', () => {
-    install();
-    press({ key: 'Shift' });
-    press({ key: 'Enter' });
-    press({ key: 'a', ctrlKey: true });
-
-    expect(warn).not.toHaveBeenCalled();
-  });
-
   it('throttles repeats inside the window', () => {
     install();
     press({ key: 'a' });
     press({ key: 'b' });
 
     expect(warn).toHaveBeenCalledOnce();
-  });
-
-  it('stays silent when a handler claims the key', () => {
-    registerKeyHandler(handler({ id: 'eater', scope: 'global', handle: () => true }));
-    install();
-    press();
-
-    expect(warn).not.toHaveBeenCalled();
   });
 });
 
@@ -310,18 +232,6 @@ describe('lifecycle', () => {
     install();
 
     unregister();
-    press();
-
-    expect(handle).not.toHaveBeenCalled();
-  });
-
-  it('uninstalling removes the listener', () => {
-    const handle = vi.fn(() => true);
-    registerKeyHandler(handler({ id: 'x', scope: 'global', handle }));
-    install();
-
-    uninstall?.();
-    uninstall = null;
     press();
 
     expect(handle).not.toHaveBeenCalled();

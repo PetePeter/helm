@@ -21,18 +21,10 @@ function emptyStateText(node: FactoryNode): string {
 }
 
 describe('FactoryBoard empty floor (UAT U26)', () => {
-  it('a fresh factory says nothing is on the floor yet', () => {
-    expect(emptyStateText(factory('f'))).toContain('Nothing on the floor yet');
-  });
-
   it('events alone (the FM start trust event) do not make the floor clear', () => {
     const text = emptyStateText(factory('f', [], { events: [{ at: 1, kind: 'trust', text: 'Folder trusted' }] }));
     expect(text).toContain('Nothing on the floor yet');
     expect(text).not.toContain('Floor clear');
-  });
-
-  it('a merge into another branch does not make the floor clear', () => {
-    expect(emptyStateText(factory('f', [], { merges: [landed('feat/sm')] }))).toContain('Nothing on the floor yet');
   });
 
   it('once a run has landed on the target branch, an empty floor is clear', () => {

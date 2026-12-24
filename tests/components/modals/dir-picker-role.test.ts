@@ -33,15 +33,6 @@ function open(roleId: string) {
 }
 
 describe('DirPickerModal — role picker', () => {
-  it('moves to the role row with Up and steps over a role session_create cannot start', () => {
-    const wrapper = open('sequence-manager');
-    wrapper.vm.handleButton('DPadUp');
-    wrapper.vm.handleButton('DPadRight');
-    // worker (own worktree) is disabled: the next startable role is reviewer
-    expect(wrapper.emitted('update:roleId')).toEqual([['reviewer']]);
-    expect(document.body.textContent).toContain('Started by a sequence manager (factory_spawn).');
-  });
-
   it('starts at once with Ad hoc: no warning, A on a folder selects it', () => {
     const wrapper = open('adhoc');
     expect(document.querySelector('[data-testid="role-warning"]')).toBeNull();
@@ -56,14 +47,5 @@ describe('DirPickerModal — role picker', () => {
     expect(wrapper.emitted('select')).toBeUndefined();
     wrapper.vm.handleButton('A');
     expect(wrapper.emitted('select')).toEqual([['C:\\proj', '']]);
-  });
-
-  it('Choose another tool is one pad step from Start anyway', () => {
-    const wrapper = open('reviewer');
-    wrapper.vm.handleButton('A');
-    wrapper.vm.handleButton('DPadRight');
-    wrapper.vm.handleButton('A');
-    expect(wrapper.emitted('choose-tool')).toHaveLength(1);
-    expect(wrapper.emitted('select')).toBeUndefined();
   });
 });

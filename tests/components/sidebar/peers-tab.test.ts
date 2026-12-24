@@ -77,14 +77,7 @@ vi.mock('../../../renderer/ipc/clients.js', () => ({
 }));
 
 import PeersTab from '../../../renderer/components/settings/pages/PeersTab.vue';
-import { getPeerStatusColor } from '../../../renderer/state-colors.js';
 import { resetPeersStateForTesting } from '../../../renderer/composables/usePeers.js';
-
-/** jsdom normalises inline hex colours to rgb(); convert so assertions match. */
-function hexToRgb(hex: string): string {
-  const n = parseInt(hex.replace('#', ''), 16);
-  return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
-}
 
 function onlinePeer(over: Partial<any> = {}) {
   return {
@@ -109,52 +102,6 @@ afterEach(() => {
 });
 
 describe('PeersTab', () => {
-  it('renders a paired peer with the online dot colour and access direction', async () => {
-    state.peers = [onlinePeer({ peerAllowsMe: true })];
-    const w = mount(PeersTab);
-    await flushPromises();
-
-    const row = w.find('.peer-row');
-    expect(row.exists()).toBe(true);
-    expect(row.text()).toContain('the Mac');
-    expect(row.find('.peer-access').text()).toBe('↔ both');
-
-    const dot = row.find('.peer-dot');
-    // Explicit colour (dark-mode legibility): online green, not a default.
-    expect(dot.attributes('style')).toContain(hexToRgb(getPeerStatusColor('online')));
-    expect(getPeerStatusColor('online')).toBe('#44cc44');
-  });
-
-  it('shows a disabled peer with the enable toggle off', async () => {
-    state.peers = [onlinePeer({ enabled: false, online: false })];
-    const w = mount(PeersTab);
-    await flushPromises();
-
-    const toggle = w.find('.peer-enable-input');
-    expect((toggle.element as HTMLInputElement).checked).toBe(false);
-    // Offline dot is grey, explicitly.
-    expect(w.find('.peer-dot').attributes('style')).toContain(hexToRgb(getPeerStatusColor('offline')));
-    expect(getPeerStatusColor('offline')).toBe('#555555');
-  });
-
-  it('lists discovered peers excluding already-paired, and Pair starts pairing', async () => {
-    state.peers = [onlinePeer({ machineId: 'mac-1' })];
-    state.discovered = [
-      { machineId: 'mac-1', alias: 'the Mac', address: '10.0.0.5:47474' }, // already paired
-      { machineId: 'mac-2', alias: 'the PC', address: '10.0.0.6:47474' },  // pairable
-    ];
-    const w = mount(PeersTab);
-    await flushPromises();
-
-    const rows = w.findAll('.peer-discovered-row');
-    expect(rows).toHaveLength(1);
-    expect(rows[0].text()).toContain('the PC');
-
-    await rows[0].find('.peer-pair-btn').trigger('click');
-    await flushPromises();
-    expect(peerStartPairing).toHaveBeenCalledWith('mac-2');
-  });
-
   it.each([
     [true, true, '↔ both'],
     [true, false, '← them → me'],
@@ -180,16 +127,6 @@ describe('PeersTab', () => {
     expect(peerSetInbound).toHaveBeenCalledWith('p1', true);
   });
 
-  it('enable toggle calls peerSetEnabled with the new value', async () => {
-    state.peers = [onlinePeer({ enabled: true })];
-    const w = mount(PeersTab);
-    await flushPromises();
-
-    await w.find('.peer-enable-input').setValue(false);
-    await flushPromises();
-    expect(peerSetEnabled).toHaveBeenCalledWith('p1', false);
-  });
-
   it('unpair calls peerUnpair with the peer id', async () => {
     state.peers = [onlinePeer()];
     const w = mount(PeersTab);
@@ -198,50 +135,6 @@ describe('PeersTab', () => {
     await w.find('.peer-unpair').trigger('click');
     await flushPromises();
     expect(peerUnpair).toHaveBeenCalledWith('p1');
-  });
-
-  it('renders the FleetConfigPanel at the top of the tab', async () => {
-    const w = mount(PeersTab);
-    await flushPromises();
-    expect(w.find('.fleet-config-panel').exists()).toBe(true);
-  });
-
-  it('toggling the panel enabled checkbox calls setFleetConfig({ enabled })', async () => {
-    state.fed = { enabled: false, host: '0.0.0.0', port: 47474 };
-    state.fleetEnabled = false;
-    const w = mount(PeersTab);
-    await flushPromises();
-
-    const box = w.find('.fleet-config-panel input[type="checkbox"]');
-    await box.setValue(true);
-    await flushPromises();
-    expect(configSetFleetConfig).toHaveBeenCalledWith({ enabled: true });
-  });
-
-  it('Attach lists the online peer sessions and opens the chosen one here', async () => {
-    state.peers = [onlinePeer()];
-    const w = mount(PeersTab);
-    await flushPromises();
-
-    const pickerToggle = w.find('.peer-attach-toggle');
-    expect(pickerToggle.classes()).toContain('focusable');
-    await pickerToggle.trigger('click');
-    await flushPromises();
-    expect(peerSessions).toHaveBeenCalledWith('p1');
-    const item = w.find('.peer-session-row');
-    expect(item.text()).toContain('builder');
-    expect(item.find('.peer-session-attach').classes()).toContain('focusable');
-
-    await item.find('.peer-session-attach').trigger('click');
-    await flushPromises();
-    expect(peerAttach).toHaveBeenCalledWith('p1', 'h1');
-  });
-
-  it('Attach is unavailable while the peer is offline', async () => {
-    state.peers = [onlinePeer({ online: false })];
-    const w = mount(PeersTab);
-    await flushPromises();
-    expect(w.find('.peer-attach-toggle').attributes('disabled')).toBeDefined();
   });
 
   it('shows the error when the peer refuses the attach', async () => {

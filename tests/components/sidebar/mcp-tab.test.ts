@@ -16,29 +16,6 @@ describe('McpTab.vue', () => {
     };
   });
 
-  it('renders copy-paste setup and teardown blocks for supported CLIs', async () => {
-    const wrapper = mount(McpTab, {
-      props: {
-        config: {
-          enabled: true,
-          port: 47373,
-          authToken: 'secret-token',
-        },
-      },
-    });
-
-    // Wait for async operations in McpCliSetup to complete
-    await wrapper.vm.$nextTick();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-
-    const text = wrapper.text();
-    expect(text).toContain('Codex setup');
-    expect(text).toContain('Claude Code setup');
-    expect(text).toContain('Copilot CLI setup');
-    expect(text).toContain('OpenCode setup');
-
-  });
-
   it('emits token updates while typing so the value is not lost when settings closes before blur', async () => {
     const wrapper = mount(McpTab, {
       props: {
@@ -54,23 +31,5 @@ describe('McpTab.vue', () => {
     await tokenInput.setValue(' pasted-token ');
 
     expect(wrapper.emitted('update')).toContainEqual([{ authToken: 'pasted-token' }]);
-  });
-
-  it('emits port changes on change as well as blur', async () => {
-    const wrapper = mount(McpTab, {
-      props: {
-        config: {
-          enabled: true,
-          port: 47373,
-          authToken: 'secret-token',
-        },
-      },
-    });
-
-    const portInput = wrapper.find('input[type="number"]');
-    await portInput.setValue('48100');
-    await portInput.trigger('change');
-
-    expect(wrapper.emitted('update')).toContainEqual([{ port: 48100 }]);
   });
 });

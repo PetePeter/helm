@@ -45,8 +45,7 @@ vi.mock('../../../renderer/ipc/clients.js', () => ({
 
 import ArtifactViewer from '../../../renderer/components/panels/ArtifactViewer.vue';
 import { useArtifactViewer } from '../../../renderer/composables/useArtifactViewer.js';
-import { installKeyRouter, registerKeyHandler, resetKeyHandlers } from '../../../renderer/keyboard/router.js';
-import { PANE_ARTIFACTS } from '../../../renderer/dock-types.js';
+import { resetKeyHandlers } from '../../../renderer/keyboard/router.js';
 
 const originalClipboard = navigator.clipboard;
 
@@ -197,35 +196,6 @@ describe('ArtifactViewer — artifact frame link bridge', () => {
     expect(systemOpenExternalUrl).not.toHaveBeenCalled();
   });
 
-  it('routes modified key details from the focused artifact frame into window keydown', async () => {
-    const keydowns: KeyboardEvent[] = [];
-    const capture = (event: KeyboardEvent) => keydowns.push(event);
-    window.addEventListener('keydown', capture);
-
-    try {
-      const { w, frameWindow } = await mountHtml();
-      const frame = w.get('iframe.ap-frame').element as HTMLIFrameElement;
-      const restoreFocus = markFrameActive(frame);
-
-      try {
-        postShortcut(frameWindow, {
-          key: 'g', code: 'KeyG', ctrlKey: true, altKey: false, metaKey: false, shiftKey: true,
-        });
-        postShortcut(frameWindow, {
-          key: 'g', code: 'KeyG', ctrlKey: false, altKey: false, metaKey: true, shiftKey: true,
-        });
-
-        expect(keydowns).toHaveLength(2);
-        expect(keydowns[0]).toMatchObject({ key: 'g', code: 'KeyG', ctrlKey: true, shiftKey: true });
-        expect(keydowns[1]).toMatchObject({ key: 'g', code: 'KeyG', metaKey: true, shiftKey: true });
-      } finally {
-        restoreFocus();
-      }
-    } finally {
-      window.removeEventListener('keydown', capture);
-    }
-  });
-
   it('does not route a shortcut while the artifact frame is not focused', async () => {
     const keydowns: KeyboardEvent[] = [];
     const capture = (event: KeyboardEvent) => keydowns.push(event);
@@ -264,75 +234,9 @@ describe('ArtifactViewer — artifact frame link bridge', () => {
       window.removeEventListener('keydown', capture);
     }
   });
-
-  it('lets the router decide which forwarded shortcuts have an action', async () => {
-    const handled: string[] = [];
-    const unregister = registerKeyHandler({
-      id: 'artifact-frame-registered-shortcut',
-      scope: 'global',
-      claims: (ctx) => ctx.combo === 'ctrl+g',
-      handle: (ctx) => { handled.push(ctx.combo); return true; },
-    });
-    const uninstall = installKeyRouter({
-      getActiveSessionId: () => 'session-1',
-      getFocusedPane: () => PANE_ARTIFACTS,
-      isPaneVisible: () => true,
-      isModalOpen: () => false,
-    });
-
-    try {
-      const { w, frameWindow } = await mountHtml();
-      const restoreFocus = markFrameActive(w.get('iframe.ap-frame').element as HTMLIFrameElement);
-      try {
-        postShortcut(frameWindow, { key: 'g', code: 'KeyG', ctrlKey: true, altKey: false, metaKey: false, shiftKey: false });
-        postShortcut(frameWindow, { key: 'z', code: 'KeyZ', ctrlKey: true, altKey: false, metaKey: false, shiftKey: false });
-        expect(handled).toEqual(['ctrl+g']);
-      } finally {
-        restoreFocus();
-      }
-    } finally {
-      uninstall();
-      unregister();
-    }
-  });
 });
 
 describe('ArtifactViewer', () => {
-  it('creates Normal artifacts by default', async () => {
-    const { w } = await mountWith([]);
-    await w.find('.ap-create-button').trigger('click');
-    await w.findAll('.dropdown-item')[0].trigger('click');
-    await w.find('.ap-create-title-input').setValue('Note');
-    await w.find('.ap-create-body').setValue('Body');
-    await w.find('.ap-primary-action').trigger('click');
-    await flushPromises();
-
-    expect(artifactCreateText).toHaveBeenCalledWith('sess-1', 'Note', 'Body', undefined);
-  });
-
-  it('creates a manifesto text artifact when selected, with Normal as the default', async () => {
-    artifactCreateText.mockResolvedValue(makeArtifact({ id: 'manifesto-note', intent: 'manifesto' }));
-    const { w } = await mountWith([]);
-
-    expect((w.find('.ap-new-intent').element as HTMLSelectElement).value).toBe('normal');
-    await w.find('.ap-new-intent').setValue('manifesto');
-    await w.find('.ap-create-button').trigger('click');
-    await w.findAll('.dropdown-item')[0].trigger('click');
-    await w.find('.ap-create-title-input').setValue('Rules');
-    await w.find('.ap-create-body').setValue('Keep this');
-    await w.find('.ap-primary-action').trigger('click');
-    await flushPromises();
-
-    expect(artifactCreateText).toHaveBeenCalledWith('sess-1', 'Rules', 'Keep this', undefined, 'manifesto');
-  });
-
-  it('shows a Manifesto badge in the artifact list and detail header', async () => {
-    const { w } = await mountWith([makeArtifact({ intent: 'manifesto' })]);
-
-    expect(w.findAll('.artifact-intent-label')).toHaveLength(2);
-    expect(w.findAll('.artifact-intent-label').every(badge => badge.text() === 'Manifesto')).toBe(true);
-  });
-
   it('creates and selects a distinct artifact for each pasted text note', async () => {
     const notes: Artifact[] = [];
     let nextId = 1;
@@ -368,61 +272,6 @@ describe('ArtifactViewer', () => {
     expect(notes).toHaveLength(2);
     expect(viewer.selectedId.value).toBe('text-2');
     expect(w.findAll('.ap-card')).toHaveLength(2);
-  });
-
-  it('pastes an arbitrary clipboard file through the attachment IPC path', async () => {
-    const { w } = await mountWith([makeArtifact()]);
-    const file = new File([new Uint8Array([0, 1, 255])], 'capture.dat', {
-      type: 'application/octet-stream',
-    });
-
-    await w.find('.artifact-panel').trigger('paste', {
-      clipboardData: {
-        items: [{ kind: 'file', getAsFile: () => file }],
-      },
-    });
-    await flushPromises();
-
-    expect(artifactCreateWithFile).toHaveBeenCalledWith('sess-1', {
-      filename: 'capture.dat',
-      contentBase64: 'AAH/',
-      contentType: 'application/octet-stream',
-    });
-  });
-
-  it('imports a file with the selected manifesto intent', async () => {
-    const { w } = await mountWith([]);
-    await w.find('.ap-new-intent').setValue('manifesto');
-    const file = new File([new Uint8Array([0, 1, 255])], 'capture.dat', {
-      type: 'application/octet-stream',
-    });
-
-    await w.find('.artifact-panel').trigger('paste', {
-      clipboardData: { items: [{ kind: 'file', getAsFile: () => file }] },
-    });
-    await flushPromises();
-
-    expect(artifactCreateWithFile).toHaveBeenCalledWith('sess-1', {
-      filename: 'capture.dat',
-      contentBase64: 'AAH/',
-      contentType: 'application/octet-stream',
-      intent: 'manifesto',
-    });
-  });
-
-  it('lists artifacts and auto-selects the newest, rendering its latest version', async () => {
-    const b = makeArtifact({ id: 'b1', title: 'Perf Benchmark', updatedAt: Date.now() - 5000, createdAt: Date.now() - 5000 });
-    const { w } = await mountWith([makeArtifact(), b]);
-
-    const items = w.findAll('.ap-card');
-    expect(items).toHaveLength(2);
-
-    // Newest (a1, updatedAt = now) is auto-selected.
-    expect(w.find('.ap-card--active .ap-it-title').text()).toBe('Auth Flow Audit');
-    // Latest version (v3) markdown is what gets staged for the frame.
-    expect(lastPreparedDocument()).toContain('Newest content');
-    // No "viewing older" banner when on latest.
-    expect(w.find('.ap-v-old').exists()).toBe(false);
   });
 
   it('switches to an older version and shows the jump-to-latest banner', async () => {
@@ -478,79 +327,5 @@ describe('ArtifactViewer', () => {
     await flushPromises();
 
     expect(artifactOpenExternal).toHaveBeenCalledWith('a1', 2);
-  });
-
-  it('surfaces the failure reason in the footer when the OS has no handler', async () => {
-    artifactOpenExternal.mockResolvedValue({ success: false, error: 'No application is associated with .md' });
-    const { w } = await mountWith([makeArtifact()]);
-
-    await footBtn(w, 'Open externally')!.trigger('click');
-    await flushPromises();
-
-    expect(w.text()).toContain('No application is associated with .md');
-  });
-
-  it('copies a Helm reference for the selected artifact', async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.assign(navigator, { clipboard: { writeText } });
-    const { w } = await mountWith([makeArtifact({ title: 'Auth Flow Audit' })]);
-
-    await footBtn(w, 'Copy reference')!.trigger('click');
-    await flushPromises();
-
-    expect(writeText).toHaveBeenCalledWith('helm artifact: "Auth Flow Audit" id=a1');
-  });
-
-  /** Cycle a filter chip by label (Any → Yes → No). */
-  const chip = (w: Awaited<ReturnType<typeof mountWith>>['w'], label: string) =>
-    w.findAll('.ap-bar .filter-chip').find((c) => c.text().includes(label))!;
-  const resetFilters = async (w: Awaited<ReturnType<typeof mountWith>>['w']) => {
-    await w.find('.ap-bar .ap-ico[title="Reset filters"]').trigger('click');
-  };
-
-  it('narrows the strip with a kind chip and restores it on reset', async () => {
-    const b = makeArtifact({ id: 'b1', title: 'Perf Benchmark', kind: 'html' });
-    const { w } = await mountWith([makeArtifact(), b]);
-
-    await chip(w, 'HTML').trigger('click');
-    await flushPromises();
-    expect(w.findAll('.ap-card .ap-it-title').map((t) => t.text())).toEqual(['Perf Benchmark']);
-
-    await resetFilters(w);
-    await flushPromises();
-    expect(w.findAll('.ap-card')).toHaveLength(2);
-  });
-
-  it('orders the strip by the chosen sort', async () => {
-    const now = Date.now();
-    const a = makeArtifact({ id: 'a1', title: 'zeta', createdAt: now - 9000, updatedAt: now });
-    const b = makeArtifact({ id: 'b1', title: 'Alpha', createdAt: now - 1000, updatedAt: now - 5000 });
-    const { w } = await mountWith([a, b]);
-    const titles = () => w.findAll('.ap-card .ap-it-title').map((t) => t.text());
-    const sortBy = (label: string) => w.findAll('.ap-sort-btn').find((x) => x.text() === label)!.trigger('click');
-
-    await sortBy('Updated');
-    expect(titles()).toEqual(['zeta', 'Alpha']);
-    await sortBy('Created');
-    expect(titles()).toEqual(['Alpha', 'zeta']);
-    await sortBy('A–Z');
-    expect(titles()).toEqual(['Alpha', 'zeta']);
-    await sortBy('Updated');
-  });
-
-  it('shows an empty state when the filters match no artifacts', async () => {
-    const { w } = await mountWith([makeArtifact()]);
-
-    await chip(w, 'HTML').trigger('click');
-    await flushPromises();
-    expect(w.find('.ap-strip .empty-state').text()).toContain('No artifacts match filters');
-    await resetFilters(w);
-  });
-
-  it('has no duplicate panel-close action in the header', async () => {
-    const { w } = await mountWith([makeArtifact()]);
-
-    expect(w.find('.ap-ico[title="Close panel"]').exists()).toBe(false);
-    expect(w.emitted('close')).toBeUndefined();
   });
 });

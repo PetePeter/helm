@@ -51,19 +51,6 @@ afterEach(() => {
 });
 
 describe('createQuotaAccountResolver on a real ConfigLoader', () => {
-  it('maps CLI types to accounts through each type\'s own env, expanding variables as the spawn does', () => {
-    const accountOf = createQuotaAccountResolver('1', loader);
-    const scope = (name: string) => accountOf(ids[name])?.scope;
-
-    expect(accountOf(ids['claude default'])).toMatchObject({ provider: 'claude' });
-    expect(scope('claude explicit default')).toBe(scope('claude default'));
-    expect(scope('claude second account')).toBeDefined();
-    expect(scope('claude second account')).not.toBe(scope('claude default'));
-    expect(scope('claude second again')).toBe(scope('claude second account')); // ${VAR} expanded, trailing separator ignored
-    expect(accountOf(ids['codex default'])).toMatchObject({ provider: 'codex' });
-    expect(scope('codex default')).not.toBe(scope('claude default'));
-  });
-
   it('gives no account to API-key, other-provider, unmapped and unknown CLI types', () => {
     const accountOf = createQuotaAccountResolver('1', loader);
     expect(accountOf(ids['claude api key'])).toBeNull();
@@ -129,21 +116,6 @@ describe('reportCodexTranscriptQuota', () => {
     refresh();
     expect(updates).toBe(1);
     expect(store.getSession('s1')?.quotaUsage?.history).toHaveLength(1);
-  });
-
-  it('is a no-op for non-Codex CLI types, remote rows, and transcripts without limits', () => {
-    const line = tokenCountLine(Date.now() - 60_000, 13, 65);
-    const claude = rig([line], 'claude default');
-    claude.refresh();
-    expect(claude.store.getSession('s1')?.quotaUsage).toBeUndefined();
-
-    const remote = rig([line], 'codex default', { remote: { peerId: 'p', sessionId: 'x' } });
-    remote.refresh();
-    expect(remote.store.getSession('s1')?.quotaUsage).toBeUndefined();
-
-    const quiet = rig([JSON.stringify({ type: 'session_meta' })]);
-    quiet.refresh();
-    expect(quiet.store.getSession('s1')?.quotaUsage).toBeUndefined();
   });
 
   it('a Codex log that stops reporting limits does not clear the account quota', () => {

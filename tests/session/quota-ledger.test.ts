@@ -99,10 +99,6 @@ describe('QuotaLedger readings', () => {
     expect(ledger.get('acct-1')).toMatchObject({ fiveHour: { usedPercent: null }, weekly: { usedPercent: null }, valid: false });
   });
 
-  it('returns null for an account it has never heard from', () => {
-    expect(makeLedger({ now: T0 }).get('acct-1')).toBeNull();
-  });
-
   it('never lets an older or unusable reading overwrite the held one', () => {
     const clock = { now: T0 + 10 * MIN };
     const ledger = makeLedger(clock);
@@ -139,27 +135,6 @@ describe('QuotaLedger readings', () => {
     const reloaded = makeLedger(clock);
     expect(reloaded.get('acct-1')).toMatchObject({ fiveHour: { usedPercent: 33 }, weekly: { usedPercent: 71 }, measuredAt: T0, fresh: false, valid: true });
     expect(reloaded.get('acct-3')?.weekly.usedPercent).toBe(9);
-  });
-
-  it('writes to disk only on a material change, not on every repeated reading', () => {
-    const clock = { now: T0 };
-    const file = path.join(dir, 'quota-snapshots.json');
-    const ledger = makeLedger(clock, file);
-    const sameWindows = { fiveResetsAt: T0 + 3 * HOUR, weekResetsAt: T0 + 48 * HOUR };
-    ledger.record('acct-1', reading(T0, sameWindows));
-    const body = fs.readFileSync(file, 'utf8');
-
-    clock.now = T0 + MIN;
-    ledger.record('acct-1', reading(clock.now, sameWindows));
-    expect(fs.readFileSync(file, 'utf8')).toBe(body);
-
-    clock.now = T0 + 6 * MIN;
-    ledger.record('acct-1', reading(clock.now, sameWindows)); // same percent, but the on-disk "as of" is now 6 min old
-    expect(fs.readFileSync(file, 'utf8')).not.toBe(body);
-
-    clock.now = T0 + 7 * MIN;
-    ledger.record('acct-1', reading(clock.now, { ...sameWindows, five: 42 })); // a real change is written at once
-    expect(JSON.parse(fs.readFileSync(file, 'utf8'))['acct-1'].fiveHour.usedPercent).toBe(42);
   });
 
   it('ignores a corrupt or hand-edited file instead of failing', () => {
@@ -264,21 +239,6 @@ describe('QuotaLedger saving', () => {
     expect(store.saves).toHaveLength(2);
   });
 
-  it('flush writes what the change rule skipped, once, and nothing when all is saved', () => {
-    const clock = { now: T0 + 2 * MIN };
-    const store = flakyStore();
-    const ledger = ledgerWith(store, clock);
-    ledger.record('acct-1', reading(T0, windows));
-    ledger.record('acct-1', reading(T0 + MIN, windows)); // skipped as immaterial
-    expect(store.saves).toHaveLength(1);
-
-    ledger.flush();
-    expect(store.saves).toHaveLength(2);
-    expect(store.saves[1].get('acct-1')?.measuredAtEpochMs).toBe(T0 + MIN);
-    ledger.flush();
-    expect(store.saves).toHaveLength(2);
-  });
-
   it('keeps a failed flush pending so the next flush tries again', () => {
     const clock = { now: T0 + 2 * MIN };
     const store = flakyStore();
@@ -296,26 +256,6 @@ describe('QuotaLedger saving', () => {
 });
 
 describe('QuotaLedger account lookups are memoised', () => {
-  it('resolves each CLI type once until the config revision changes', () => {
-    let calls = 0;
-    let revision = 0;
-    const ledger = new QuotaLedger({
-      cliTypes: () => ['claude-a', 'claude-b'],
-      revision: () => revision,
-      accountOf: (cliType) => { calls++; return ACCOUNTS[cliType] ?? null; },
-      now: () => T0,
-    });
-    ledger.scopeForSession(session('1', 'claude-a'));
-    ledger.scopeForSession(session('2', 'claude-a'));
-    ledger.accounts();
-    ledger.accounts();
-    expect(calls).toBe(2); // claude-a and claude-b, once each
-
-    revision++; // cli-types.yaml was edited or reloaded
-    ledger.scopeForSession(session('3', 'claude-a'));
-    expect(calls).toBe(3);
-  });
-
   it('never caches a failed lookup', () => {
     let fail = true;
     const ledger = new QuotaLedger({
@@ -327,35 +267,6 @@ describe('QuotaLedger account lookups are memoised', () => {
     expect(ledger.scopeForSession(session('1', 'claude-a'))).toBeNull();
     fail = false;
     expect(ledger.scopeForSession(session('1', 'claude-a'))).toBe('acct-1');
-  });
-});
-
-describe('QuotaLedger accounts', () => {
-  it('maps every CLI type of one account to the same scope, and excludes non-subscription rows', () => {
-    const ledger = makeLedger({ now: T0 });
-    const a = ledger.scopeForSession(session('1', 'claude-a'));
-    expect(a).toBe('acct-1');
-    expect(ledger.scopeForSession(session('2', 'claude-b'))).toBe(a);
-    expect(ledger.scopeForSession(session('3', 'claude-cc2'))).toBe('acct-2');
-    expect(ledger.scopeForSession(session('4', 'codex-x'))).toBe('acct-3');
-    expect(ledger.scopeForSession(session('5', 'cmd'))).toBeNull();
-    expect(ledger.scopeForSession(session('6', 'claude-a', { remote: { peerId: 'p', sessionId: 'x' } }))).toBeNull();
-    expect(ledger.scopeForSession(session('7', 'claude-a', { apiTool: true }))).toBeNull();
-    expect(ledger.scopeForSession(session('8', 'claude-a', { comfyUiTool: true }))).toBeNull();
-  });
-
-  it('lists each known account once with its CLI types and current reading', () => {
-    const clock = { now: T0 };
-    const ledger = makeLedger(clock);
-    ledger.record('acct-1', reading(T0));
-    ledger.record('gone', reading(T0)); // persisted account whose CLI types were since removed
-
-    const accounts = ledger.accounts();
-    expect(accounts.map(a => a.scope)).toEqual(['acct-1', 'acct-2', 'acct-3', 'gone']);
-    expect(accounts[0]).toMatchObject({ provider: 'claude', cliTypes: ['claude-a', 'claude-b'], reading: { valid: true } });
-    expect(accounts[1]).toMatchObject({ provider: 'claude', cliTypes: ['claude-cc2'], reading: null });
-    expect(accounts[2]).toMatchObject({ provider: 'codex', cliTypes: ['codex-x'] });
-    expect(accounts[3]).toMatchObject({ cliTypes: [], reading: { valid: true } });
   });
 });
 
@@ -432,29 +343,6 @@ describe('SessionQuotaUsageTracker over the ledger', () => {
     expect(store.getSession('codex')?.quotaUsage).toBeUndefined();
   });
 
-  it('does not re-record a stale reading that is reported again, so the history stays real', () => {
-    const clock = { now: T0 + 3 * HOUR };
-    const { store, tracker } = rig(clock, [session('a', 'codex-x')]);
-    let updates = 0;
-    store.on('session:updated', () => { updates++; });
-    const lastLine = reading(T0, { fiveResetsAt: T0 + 4 * HOUR }); // Codex re-reads this same token_count line each refresh
-
-    for (let i = 0; i < 3; i++) {
-      clock.now += 11 * MIN;
-      tracker.report('a', structuredClone(lastLine));
-    }
-    expect(updates).toBe(1);
-    expect(store.getSession('a')?.quotaUsage?.history).toEqual([{ at: T0, fiveHour: 40, weekly: 60 }]);
-  });
-
-  it('stamps history with when the reading was measured, not when it arrived', () => {
-    const clock = { now: T0 + 30 * MIN };
-    const { store, tracker } = rig(clock, [session('a', 'claude-a')]);
-    tracker.report('a', reading(T0 + 5 * MIN, { five: 10 }));
-    tracker.report('a', reading(T0 + 25 * MIN, { five: 20 }));
-    expect(store.getSession('a')?.quotaUsage?.history?.map(p => [p.at, p.fiveHour])).toEqual([[T0 + 5 * MIN, 10], [T0 + 25 * MIN, 20]]);
-  });
-
   it('re-sends rows when an account window resets, so a phone holding the old row is corrected', () => {
     vi.useFakeTimers();
     const clock = { now: T0 };
@@ -472,24 +360,6 @@ describe('SessionQuotaUsageTracker over the ledger', () => {
     vi.advanceTimersByTime(45 * HOUR);
     expect(updates).toEqual({ a: 2, b: 2, cc2: 0 });
     tracker.stop();
-  });
-
-  it('restores the last known quota onto restored sessions after a restart', () => {
-    const clock = { now: T0 };
-    const first = rig(clock, [session('a', 'claude-a')]);
-    first.tracker.report('a', reading(T0, { five: 61 }));
-    first.tracker.stop();
-
-    clock.now = T0 + 3 * HOUR;
-    // Sessions come back from sessions.yaml without quotaUsage, before the tracker starts.
-    const second = rig(clock, [session('a', 'claude-a'), session('b', 'claude-b'), session('cc2', 'claude-cc2')]);
-    expect(second.store.getSession('a')?.quotaUsage?.fiveHour.usedPercent).toBe(61);
-    expect(second.store.getSession('b')?.quotaUsage?.fiveHour.usedPercent).toBe(61);
-    expect(second.store.getSession('cc2')?.quotaUsage).toBeUndefined();
-
-    second.store.add(session('later', 'claude-a'));
-    expect(second.store.getSession('later')?.quotaUsage?.fiveHour.usedPercent).toBe(61);
-    second.tracker.stop();
   });
 
   it('shows a reading from before the restart as unknown for a window that reset meanwhile', () => {

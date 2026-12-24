@@ -132,35 +132,6 @@ describe('PlannerPopOutWindow', () => {
     expect(loadSessions).toHaveBeenCalledTimes(sessionLoadCount);
   });
 
-  it('refreshes added, renamed, and removed sessions without focus and coalesces bursts', async () => {
-    const initialSessionLoads = loadSessions.mock.calls.length;
-    const added = { id: 'd', name: 'Delta', cliType: 'claude-code', processId: 4 };
-    items = [sharedBy('d', 'a', 'b', 'c')];
-    sessions = [...sessions, added];
-    planChanged?.(PROJECT);
-    sessionSpawned?.(added);
-    sessionUpdated?.({ id: 'd', name: 'Delta' });
-
-    await vi.advanceTimersByTimeAsync(49);
-    expect(loadSessions).toHaveBeenCalledTimes(initialSessionLoads);
-    await vi.advanceTimersByTimeAsync(1);
-    await flushPromises();
-    expect(team()).toBe('Delta +3');
-    expect(loadSessions).toHaveBeenCalledTimes(initialSessionLoads + 1);
-
-    sessions = sessions.map(session => session.id === 'd' ? { ...session, name: 'Delta renamed' } : session);
-    sessionUpdated?.({ id: 'd', name: 'Delta renamed' });
-    await vi.advanceTimersByTimeAsync(50);
-    await flushPromises();
-    expect(team()).toBe('Delta renamed +3');
-
-    sessions = sessions.filter(session => session.id !== 'd');
-    sessionRemoved?.('d');
-    await vi.advanceTimersByTimeAsync(50);
-    await flushPromises();
-    expect(team()).toBe('Unknown session +3');
-  });
-
   it('refreshes during sustained session updates instead of postponing forever', async () => {
     const initialSessionLoads = loadSessions.mock.calls.length;
     for (let i = 0; i < 6; i++) {

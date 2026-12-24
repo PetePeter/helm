@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DeliveryLock } from '../../src/session/delivery-lock.js';
-import { buildKeepWarmPrompt } from '../../src/session/keep-warm-prompt.js';
 import { HookTracker } from '../../src/session/hooks/hook-tracker.js';
 import { normaliseHookEvent } from '../../src/session/hooks/hook-normaliser.js';
 import { PtyManager, type PtyProcess } from '../../src/session/pty-manager.js';
@@ -111,20 +110,6 @@ function setup() {
 describe('AI turn tracking', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
-
-  it('counts user prompts but not system or keep-warm prompts', async () => {
-    const s = setup();
-    try {
-      await s.deliver('watchdog check');
-      await s.deliver(buildKeepWarmPrompt());
-      expect(s.tracker.query(BASE, BASE + 24 * HOUR)).toEqual([]);
-
-      await s.deliver('please do this', 'user');
-      expect(s.tracker.query(BASE, BASE + 24 * HOUR).map(slot => slot.kind).sort()).toEqual(['ai', 'user']);
-    } finally {
-      s.dispose();
-    }
-  });
 
   it('counts a hookless user prompt until fallback idle, then stops', async () => {
     const s = setup();

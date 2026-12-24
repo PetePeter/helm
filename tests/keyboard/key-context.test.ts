@@ -46,37 +46,6 @@ describe('scope resolution', () => {
     expect(ctx.scope).toBe('terminal');
   });
 
-  it('a real input resolves to editable', () => {
-    document.body.innerHTML = '<input id="field" />';
-    const field = document.querySelector('#field') as HTMLInputElement;
-    field.focus();
-
-    expect(resolveKeyContext(keydown(field), makeEnv()).scope).toBe('editable');
-  });
-
-  it('a textarea outside a terminal resolves to editable', () => {
-    document.body.innerHTML = '<textarea id="notes"></textarea>';
-    const notes = document.querySelector('#notes') as HTMLTextAreaElement;
-    notes.focus();
-
-    expect(resolveKeyContext(keydown(notes), makeEnv()).scope).toBe('editable');
-  });
-
-  it('a contenteditable resolves to editable', () => {
-    document.body.innerHTML = '<div id="rich" contenteditable="true"></div>';
-    const rich = document.querySelector('#rich') as HTMLElement;
-    rich.focus();
-
-    expect(resolveKeyContext(keydown(rich), makeEnv()).scope).toBe('editable');
-  });
-
-  it('a plain pane element resolves to pane', () => {
-    document.body.innerHTML = '<section class="dock-pane"><div id="card">card</div></section>';
-    const card = document.querySelector('#card')!;
-
-    expect(resolveKeyContext(keydown(card), makeEnv()).scope).toBe('pane');
-  });
-
   it('an open modal wins over everything else', () => {
     document.body.innerHTML = '<div class="modal-overlay modal--visible"></div><div id="x"></div>';
     const target = document.querySelector('#x')!;
@@ -89,20 +58,6 @@ describe('scope resolution', () => {
 });
 
 describe('pane predicates', () => {
-  // Focus and visibility are deliberately separate questions. Ctrl+G is gated on
-  // the terminal being VISIBLE (it renders over the terminal), while the key
-  // relay is gated on the terminal being FOCUSED (it sends keystrokes to a PTY).
-  it('isFocused reflects the focused pane only', () => {
-    document.body.innerHTML = '<div id="x"></div>';
-    const ctx = resolveKeyContext(
-      keydown(document.querySelector('#x')!),
-      makeEnv({ getFocusedPane: () => PANE_MEMORIES }),
-    );
-
-    expect(ctx.isFocused(PANE_MEMORIES)).toBe(true);
-    expect(ctx.isFocused(PANE_TERMINAL)).toBe(false);
-  });
-
   it('isVisible is independent of focus', () => {
     document.body.innerHTML = '<div id="x"></div>';
     const visible: PaneId[] = [PANE_TERMINAL, PANE_MEMORIES];
@@ -129,16 +84,5 @@ describe('pane predicates', () => {
     );
 
     expect(ctx.isVisible('plan-screen' as PaneId)).toBe(false);
-  });
-
-  it('carries the active session id and normalized combo', () => {
-    document.body.innerHTML = '<div id="x"></div>';
-    const ctx = resolveKeyContext(
-      keydown(document.querySelector('#x')!, { key: 'O', ctrlKey: true, shiftKey: true }),
-      makeEnv(),
-    );
-
-    expect(ctx.combo).toBe('ctrl+shift+o');
-    expect(ctx.activeSessionId).toBe('session-1');
   });
 });

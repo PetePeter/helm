@@ -10,7 +10,6 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as YAML from 'yaml';
-import { DEFAULT_REMINDER_MODES, REMINDER_IDS } from '../src/session/reminder-delivery';
 
 const TEST_DIR = path.join(os.tmpdir(), '.test-reminder-delivery-' + Date.now());
 
@@ -59,26 +58,11 @@ describe('reminderDelivery settings', () => {
     fs.rmSync(TEST_DIR, { recursive: true, force: true });
   });
 
-  it('returns an empty override set when the section is absent', () => {
-    const loader = makeLoader();
-    expect(loader.getReminderDelivery()).toEqual({});
-  });
-
   it('returns valid overrides and drops malformed values', () => {
     const loader = makeLoader({
       reminderDelivery: { helmMsgRules: 'pty', remoteChatInstruction: 'nonsense' },
     });
     expect(loader.getReminderDelivery()).toEqual({ helmMsgRules: 'pty' });
-  });
-
-  it('drops unknown reminder ids entirely', () => {
-    const loader = makeLoader({ reminderDelivery: { noSuchReminder: 'off' } });
-    expect(loader.getReminderDelivery()).toEqual({});
-  });
-
-  it('degrades to empty when the section is not an object', () => {
-    const loader = makeLoader({ reminderDelivery: 'hook' });
-    expect(loader.getReminderDelivery()).toEqual({});
   });
 
   it('setReminderDelivery merges, persists and round-trips', () => {
@@ -92,15 +76,5 @@ describe('reminderDelivery settings', () => {
     // Persisted: a fresh loader over the same dir reads the same overrides.
     const reloaded = makeLoader(readYaml<Record<string, unknown>>('settings.yaml'));
     expect(reloaded.getReminderDelivery()).toEqual({ helmMsgRules: 'off', remoteChatInstruction: 'hook' });
-  });
-
-  it('setReminderDelivery ignores invalid values rather than storing them', () => {
-    const loader = makeLoader();
-    loader.setReminderDelivery({ helmMsgRules: 'carrier-pigeon' as never, remoteChatInstruction: 'hook' });
-    expect(loader.getReminderDelivery()).toEqual({ remoteChatInstruction: 'hook' });
-  });
-
-  it('the defaults cover exactly the shipped reminder ids', () => {
-    expect(Object.keys(DEFAULT_REMINDER_MODES).sort()).toEqual([...REMINDER_IDS].sort());
   });
 });

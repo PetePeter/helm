@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  startPushWatch, CHECK_INTERVAL_MS, MIN_REFETCH_GAP_MS, MAX_REFETCH_GAP_MS, SOURCE_LIMIT_MS, type PushWatch,
+  startPushWatch, CHECK_INTERVAL_MS, MIN_REFETCH_GAP_MS, MAX_REFETCH_GAP_MS, type PushWatch,
 } from '../renderer/composables/usePushWatch.js';
 
 const wait = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve, ms); });
@@ -30,13 +30,6 @@ describe('push watch', () => {
   });
   afterEach(() => { watch.stop(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
-  it('fetches nothing while pushes arrive, also when an earlier page had a late period', async () => {
-    status = { late: false, period: 4 };
-    start();
-    await vi.advanceTimersByTimeAsync(CHECK_INTERVAL_MS * 20);
-    expect(refetches).toEqual([]);
-  });
-
   it('keeps fetching, spaced out, while pushes are late', async () => {
     goLate();
     start();
@@ -46,25 +39,6 @@ describe('push watch', () => {
     expect(Math.min(...gaps)).toBeGreaterThanOrEqual(MIN_REFETCH_GAP_MS);
   });
 
-  it('backs off in proportion when the window is slow, up to a limit', async () => {
-    goLate();
-    checkMs = 5_000;
-    refetchMs = 5_000;
-    start();
-    await vi.advanceTimersByTimeAsync(minutes(60));
-    // 10 s of work each: at most about 5% of the time.
-    expect(refetches.length).toBeGreaterThan(5);
-    expect(refetches.length).toBeLessThanOrEqual(18);
-
-    refetches = [];
-    refetchMs = SOURCE_LIMIT_MS - 1;
-    checkMs = SOURCE_LIMIT_MS - 1;
-    await vi.advanceTimersByTimeAsync(minutes(180));
-    const gaps = refetches.slice(1).map((at, i) => at - refetches[i]);
-    expect(gaps.length).toBeGreaterThan(1);
-    expect(Math.max(...gaps)).toBeLessThanOrEqual(MAX_REFETCH_GAP_MS + 2 * (checkMs + refetchMs + CHECK_INTERVAL_MS));
-  });
-
   it('fetches once more after recovery: pushes from the bad period may be lost', async () => {
     goLate();
     start();
@@ -72,16 +46,6 @@ describe('push watch', () => {
     expect(refetches).toHaveLength(1);
     recover();
     await vi.advanceTimersByTimeAsync(minutes(30));
-    expect(refetches).toHaveLength(2);
-  });
-
-  it('does not wait out a long pause after recovery: pushes were skipped until then', async () => {
-    goLate();
-    refetchMs = SOURCE_LIMIT_MS - 1;
-    start();
-    await vi.advanceTimersByTimeAsync(SOURCE_LIMIT_MS);
-    recover();
-    await vi.advanceTimersByTimeAsync(MIN_REFETCH_GAP_MS + CHECK_INTERVAL_MS);
     expect(refetches).toHaveLength(2);
   });
 

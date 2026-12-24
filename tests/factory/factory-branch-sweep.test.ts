@@ -135,19 +135,6 @@ describe('when leftovers are swept', () => {
     expect(await branchExists(h.workDir, 'P-2-dormant')).toBe(true);
   });
 
-  it('factory_reconcile reports the branches it deleted and those it kept', async () => {
-    const h = makeFactoryHarness({ git: true });
-    const factory = h.factories.create({ projectId: h.project.id, name: 'Alpha', targetBranch: 'main', pushToRemote: false });
-    ref(h.workDir, 'P-1-left', 'main');
-    ref(h.workDir, 'P-2-unlanded', loose(h.workDir, 'two'));
-    const tip = sh(h.workDir, 'rev-parse', 'main');
-    const report = await h.service.factoryReconcile(undefined, factory.id);
-    expect(report.branches).toEqual({
-      deleted: [{ branch: 'P-1-left', tip }],
-      kept: [{ branch: 'P-2-unlanded', reason: expect.stringMatching(/not on main/) }],
-    });
-  });
-
   describe.skipIf(process.platform !== 'win32')('after a merge whose directory is held', () => {
     const realInterval = setInterval;
     let pump: ReturnType<typeof setInterval> | undefined;

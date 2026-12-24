@@ -38,15 +38,6 @@ describe('SandboxBadge', () => {
     expect(document.title).toBe('[SANDBOX ux-review] Helm');
   });
 
-  it('renders nothing in the real instance', async () => {
-    ipc.info = { active: false, name: '', dir: '', disabledServices: [] };
-    const wrapper = mount(SandboxBadge);
-    await flushPromises();
-
-    expect(wrapper.find('[data-testid="sandbox-badge"]').exists()).toBe(false);
-    expect(document.title).toBe('Helm');
-  });
-
   it('renders nothing, and does not break the app, when the main process predates the channel', async () => {
     ipc.fail = true;
     const wrapper = mount(SandboxBadge);

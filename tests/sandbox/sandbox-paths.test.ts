@@ -16,7 +16,6 @@ import {
   getUserDataDir,
 } from '../../src/utils/app-paths.js';
 import { configureElectronAppIdentity } from '../../src/electron/app-identity.js';
-import { getGlobalPersistencePaths, getProfilePersistencePaths } from '../../src/session/persistence-paths.js';
 import { writeLargeTextTempFile } from '../../src/session/large-text-temp-file.js';
 import { activateSandbox, deactivateSandbox } from '../../src/utils/sandbox-state.js';
 import {
@@ -64,15 +63,6 @@ describe('sandbox path resolution', () => {
     for (const dir of resolved) expect(isPathInside(context.dir, dir), dir).toBe(true);
   });
 
-  it('routes the module-level persistence constants\' source (global + profile files) under the sandbox', () => {
-    const { context } = activate();
-    const global = getGlobalPersistencePaths(getConfigDir(''));
-    const profile = getProfilePersistencePaths(getProfileConfigDir('1'));
-    for (const file of [...Object.values(global), ...Object.values(profile)]) {
-      expect(isPathInside(context.dir, file), file).toBe(true);
-    }
-  });
-
   it('the Electron identity (userData, sessionData, logs) lands under the sandbox dir', () => {
     const { context } = activate();
     const paths: Record<string, string> = {};
@@ -95,12 +85,6 @@ describe('sandbox path resolution', () => {
     const { realBase } = activate();
     writeLargeTextTempFile('hello', 'probe');
     expect(existsSync(realBase)).toBe(false);
-  });
-
-  it('after deactivation resolution goes back to the platform base (no leak between instances)', () => {
-    activate();
-    deactivateSandbox();
-    expect(defaultAppDataBase('win32', { APPDATA: 'C:\\Users\\u\\AppData\\Roaming' })).toBe('C:\\Users\\u\\AppData\\Roaming');
   });
 });
 

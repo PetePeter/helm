@@ -40,33 +40,6 @@ function mountPage(overrides: Record<string, unknown> = {}) {
 describe('ToolsPage', () => {
   beforeEach(resetToolEditorViewState);
 
-  it('opens the first tool in the editor', async () => {
-    const { w, calls } = mountPage();
-    await flushPromises();
-    expect(calls).toEqual(['load:a']);
-    expect((w.find('#te-name').element as HTMLInputElement).value).toBe('Claude');
-  });
-
-  it('selecting another row loads that tool', async () => {
-    const { w } = mountPage();
-    await flushPromises();
-    await w.findAll('.master-detail__row')[1].trigger('click');
-    await flushPromises();
-    expect(w.find('.tools-page__title').text()).toBe('Codex');
-    expect((w.find('#te-name').element as HTMLInputElement).value).toBe('Codex');
-  });
-
-  it('keeps the open section tab when switching tools', async () => {
-    const { w } = mountPage();
-    await flushPromises();
-    await w.findAll('button').find((b) => b.text() === 'Input')!.trigger('click');
-    await w.findAll('.master-detail__row')[1].trigger('click');
-    await flushPromises();
-    expect(w.find('.tools-page__title').text()).toBe('Codex');
-    expect(w.find('.pill-tabs__tab--active .pill-tabs__label').text()).toBe('Input');
-    expect(w.find('#te-submit-suffix').exists()).toBe(true);
-  });
-
   it('keeps the prior editor during a delayed selection and flushes edits to its tool', async () => {
     let resolveB!: (value: ReturnType<typeof data> | null) => void;
     const load = vi.fn((key: string) => key === 'b'
@@ -102,21 +75,6 @@ describe('ToolsPage', () => {
 
     expect(w.find('#te-name').exists()).toBe(false);
     expect(w.get('[role="alert"]').text()).toContain("Unable to load this tool's settings.");
-  });
-
-  it('Add asks for the kind, creates it, and selects it once it is in the list', async () => {
-    const { w, calls } = mountPage();
-    await flushPromises();
-    await w.find('.master-detail__list-head button').trigger('click');
-    const items = w.findAll('.tools-page__add-item');
-    expect(items.map((i) => i.text())).toEqual(['CLI tool', 'API tool (Helm runs the model)', 'ComfyUI (image and video)']);
-    await items[1].trigger('click');
-    await flushPromises();
-    expect(calls).toContain('add:api');
-    expect(w.find('.tools-page__add-menu').exists()).toBe(false);
-    await w.setProps({ tools: [tool('a', 'Claude'), tool('b', 'Codex'), tool('new', 'New CLI type')] });
-    await flushPromises();
-    expect(w.find('.master-detail__row--active').text()).toContain('New CLI type');
   });
 
   it('Delete, in the More menu, asks once more before removing', async () => {

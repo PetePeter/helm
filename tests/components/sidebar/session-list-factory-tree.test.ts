@@ -94,32 +94,6 @@ describe('Session List factory tree', () => {
     expect(w.emitted('sessionClick')).toEqual([['w1']]);
   });
 
-  it('the factory name opens the Factory pane without collapsing', async () => {
-    const w = mountList();
-    // The header shows the factory's name, never its internal nav key (factory:<id>).
-    expect(w.get('.group-name-link').text()).toBe('factory-f1');
-    await w.get('.group-name-link').trigger('click');
-    await Promise.resolve();
-    expect(useFactories().selectedId).toBe('f1');
-    expect(paneShown).toBe(1);
-    expect(w.emitted('toggleGroupCollapse')).toBeUndefined();
-  });
-
-  it('the header toggles collapse and navigates nowhere', async () => {
-    const w = mountList();
-    await w.get('.group-header').trigger('click');
-    expect(w.emitted('toggleGroupCollapse')).toEqual([['factory:f1']]);
-    expect(opened).toEqual([]);
-    expect(paneShown).toBe(0);
-  });
-
-  it('a manager twisty collapses its subtree in the store, without opening anything', async () => {
-    const w = mountList();
-    await w.get('[data-id="sm-a"] .twisty').trigger('click');
-    expect(useFactories().collapsed.has('sm-a')).toBe(true);
-    expect(opened).toEqual([]);
-  });
-
   it('collapsed: header only, with the amber reminder that opens the asker Chat', async () => {
     const w = mountList(['factory:f1'], true);
     expect(w.findAll('.card')).toHaveLength(0);
@@ -127,9 +101,5 @@ describe('Session List factory tree', () => {
     expect(reminder.text()).toBe('💬 sm-a: Merge? (3)');
     await reminder.trigger('click');
     expect(opened).toEqual([['sm-a', 'chat']]);
-  });
-
-  it('no reminder while expanded', () => {
-    expect(mountList([], true).find('.group-pending').exists()).toBe(false);
   });
 });

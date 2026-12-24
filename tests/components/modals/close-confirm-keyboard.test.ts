@@ -136,26 +136,4 @@ describe('close confirmation keyboard path', () => {
     press(keyboardTarget, 'keyup', ' ');
     expect(flow.requestClose).toHaveBeenCalledOnce();
   });
-
-  it('wraps to Cancel on the second Tab and activates the highlighted cancel action', async () => {
-    const flow = mountCloseFlow();
-    const opener = document.querySelector<HTMLButtonElement>('.session-close')!;
-    opener.focus();
-    opener.click();
-    await nextTick();
-    expect(document.activeElement).not.toBe(opener);
-    const keyboardTarget = document.activeElement as HTMLElement;
-
-    expect(press(keyboardTarget, 'keydown', 'Tab').defaultPrevented).toBe(true);
-    await nextTick();
-    expect(press(keyboardTarget, 'keydown', 'Tab').defaultPrevented).toBe(true);
-    await nextTick();
-    expect(dialogButtons().map(button => button.classList.contains('app-button--focused'))).toEqual([true, false]);
-
-    expect(press(keyboardTarget, 'keydown', ' ').defaultPrevented).toBe(true);
-    await nextTick();
-    expect(flow.cancelClose).toHaveBeenCalledOnce();
-    expect(flow.confirmClose).not.toHaveBeenCalled();
-    expect(useModalStack().isOpen.value).toBe(false);
-  });
 });

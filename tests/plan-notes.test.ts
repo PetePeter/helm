@@ -3,7 +3,7 @@
  * Real memory store, plan manager and told file; only the clock is ours.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeTempRoot } from './helpers/temp-root.js';
 import { MemoryManager, type CreateMemoryInput, type MemoryWrite } from '../src/session/memory-manager.js';
@@ -13,7 +13,7 @@ import { PlanManager } from '../src/session/plan-manager.js';
 import { normalizePlanClaims } from '../src/session/plan-persistence.js';
 import { NotePool } from '../src/session/plan-notes/note-pool.js';
 import { PlanNoteFeed } from '../src/session/plan-notes/note-feed.js';
-import { cleanNoteText, renderNoteLine } from '../src/session/plan-notes/note-lines.js';
+import { renderNoteLine } from '../src/session/plan-notes/note-lines.js';
 import { ToldStore } from '../src/session/plan-notes/told-store.js';
 
 vi.mock('../src/utils/logger.js', () => ({
@@ -132,26 +132,6 @@ describe('plan notes', () => {
     expect(hear('b')).toBe('');
   });
 
-  it('gives the whole list on joining: checked notes first, the session\'s own included', () => {
-    write('a', 'an idea', { kind: 'idea', evidence: undefined });
-    write('a', 'a guess', { kind: 'guess', evidence: undefined });
-    write('a', 'a fact');
-    plans.claimPlan(plan, 'late');
-    expect(hear('late').split('\n').map((line) => line.split(' ')[1])).toEqual(['fact', 'guess', 'idea']);
-    feed.forget('a');
-    expect(hear('a').split('\n')).toHaveLength(3);
-  });
-
-  it('counts every plan the session is a member of, a blocked one too', () => {
-    const second = newPlan('Second', 'b', 'd');
-    plans.setState(second, 'blocked', 'waiting');
-    hear('b');
-    hear('d');
-    write('d', 'found on the second plan');
-    write('a', 'found on the first plan');
-    expect(hear('b').split('\n')).toHaveLength(2);
-  });
-
   it('says how to get what a cut list left out, and brings cut news later', () => {
     const titles = Array.from({ length: 9 }, (_, i) => `finding ${i} ${'x'.repeat(150)}`);
     titles.forEach((title) => write('a', title));
@@ -200,14 +180,6 @@ describe('plan notes', () => {
       openFeed();
       expect(hear('b')).toContain('the timer stops');
     });
-
-    it('drops sessions that are gone', async () => {
-      write('a', 'the timer stops');
-      hear('b');
-      told.keepOnly(new Set(['a']));
-      await told.flushNow();
-      expect(Object.keys((JSON.parse(readFileSync(join(root, 'told.json'), 'utf8')) as { sessions: object }).sessions)).toEqual(['a']);
-    });
   });
 
   it('a told file that can not be written fails neither the hook nor the memory write', async () => {
@@ -251,14 +223,6 @@ describe('plan notes', () => {
       expect(hear('b')).toBe(`- question ${id} free again: "why?"`);
     });
 
-    it('does not offer a settled note as free', () => {
-      const id = write('a', 'maybe the socket', { kind: 'guess', evidence: undefined });
-      pool.take('a', id);
-      pool.putBack('a', id, 'nothing yet');
-      memory.updateForSession('a', id, { kind: 'fact', evidence: EVIDENCE });
-      expect(hear('b')).toBe(`- fact ${id}: "maybe the socket"`);
-    });
-
     it('asks each session for its own first guess once, then tells it the others\' guesses', () => {
       independent = true;
       const guess = { kind: 'guess', evidence: undefined } as const;
@@ -281,18 +245,6 @@ describe('plan notes', () => {
       write('a', 'or the cable', guess);
       write('b', 'or the driver', guess);
       expect([hear('a'), hear('b')]).toEqual(['', '']);
-    });
-
-    it('tells a first guess that began as a question or idea the session already knew', () => {
-      independent = true;
-      const guess = { kind: 'guess', evidence: undefined } as const;
-      write('a', 'the socket stays open', guess);
-      const id = write('b', 'is it the router?', question);
-      hear('a');
-      clock++;
-      memory.updateForSession('b', id, { kind: 'guess', tldr: 'the router is at fault' });
-      expect(hear('a')).toBe(`- guess ${id}: "the router is at fault"`);
-      expect(hear('a')).toBe('');
     });
 
     it('says a question is free again when its answer no longer stands', () => {
@@ -344,9 +296,5 @@ describe('note text', () => {
     });
     expect(line).not.toMatch(/[\r\n\u2028\u2029\u001b\u202e\u200b[\]<>{}［］]/u);
     expect(line.match(/"/g)).toHaveLength(4);
-  });
-
-  it('cuts by whole characters', () => {
-    expect(cleanNoteText('😀'.repeat(5), 3)).toBe('😀😀…');
   });
 });

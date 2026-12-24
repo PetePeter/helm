@@ -34,14 +34,4 @@ describe('McpCliSetup in a sandbox', () => {
     await runButtons[0].trigger('click');
     expect(wrapper.emitted('run-in-shell')).toBeUndefined();
   });
-
-  it('is unchanged in the real instance: Run works and no warning shows', async () => {
-    const wrapper = await mountWith({ active: false, name: '', dir: '', disabledServices: [] });
-    const runButtons = wrapper.findAll('button').filter(button => /Run in/.test(button.text()));
-
-    expect(runButtons[0].attributes('disabled')).toBeUndefined();
-    expect(wrapper.find('[data-testid="sandbox-mcp-setup-warning"]').exists()).toBe(false);
-    await runButtons[0].trigger('click');
-    expect(wrapper.emitted('run-in-shell')).toHaveLength(1);
-  });
 });

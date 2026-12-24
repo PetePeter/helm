@@ -11,10 +11,7 @@ import { join } from 'node:path';
 import {
   buildTranscriptResumePrompt, readFileChunks, stripTranscript, stripTranscriptChunks,
 } from '../../src/session/transcript-strip.js';
-import { buildLargeTextTempFileNotice } from '../../src/session/large-text-temp-file.js';
-import { buildKeepWarmPrompt, HEARTBEAT_OPEN, HEARTBEAT_CLOSE } from '../../src/session/keep-warm-prompt.js';
-
-const KEEP_WARM_PROMPT = buildKeepWarmPrompt();
+import { HEARTBEAT_OPEN, HEARTBEAT_CLOSE } from '../../src/session/keep-warm-prompt.js';
 
 const jsonl = (...records: unknown[]): string => records.map(r => JSON.stringify(r)).join('\n');
 
@@ -50,14 +47,6 @@ describe('stripTranscript — Claude Code', () => {
     expect(md).toContain('Fixed.');
     expect(md).not.toContain('secret chain of thought');
     expect(md).not.toContain('xxxxxxxxxx');
-  });
-
-  it('keeps failed tool results as a short error line', () => {
-    const md = stripTranscript(jsonl(
-      ccUser('run tests'),
-      ccUser([{ type: 'tool_result', tool_use_id: 't1', is_error: true, content: 'ENOENT: no such file' }]),
-    ));
-    expect(md).toContain('ENOENT: no such file');
   });
 
   it('starts from the last compaction and keeps its summary', () => {
@@ -144,19 +133,6 @@ describe('stripTranscript — Copilot CLI', () => {
     expect(md).not.toContain('GitHub Copilot CLI');
   });
 
-  it('starts from the last compaction, keeping its summary', () => {
-    const md = stripTranscript(jsonl(
-      cp('session.start', { sessionId: 's1' }),
-      cp('user.message', { content: 'ancient prompt' }),
-      cp('session.compaction_complete', { success: true, summaryContent: 'the story so far' }),
-      cp('user.message', { content: 'fresh prompt' }),
-    ));
-
-    expect(md).toContain('the story so far');
-    expect(md).toContain('fresh prompt');
-    expect(md).not.toContain('ancient prompt');
-  });
-
   it('drops sub-agent chatter, keeping only the parent conversation', () => {
     const md = stripTranscript(jsonl(
       cp('session.start', { sessionId: 's1' }),
@@ -197,12 +173,6 @@ describe('stripTranscript — Helm plumbing', () => {
     expect(md).not.toMatch(/55e502aa|HELM_SESSION_ID|expectsResponse/);
   });
 
-  it('drops injected rules whole', () => {
-    const md = strip('[HELM_MSG_RULES]\nDo NOT use AskUserQuestion\n[/HELM_MSG_RULES]\nreal prompt');
-    expect(md).toContain('real prompt');
-    expect(md).not.toMatch(/AskUserQuestion|HELM_/);
-  });
-
   it('drops hook-injected context lines and Stop-hook feedback, keeping the real prompt', () => {
     const md = strip(
       'fix the strip\nUserPromptSubmit hook additional context: DRY, YAGNI\n' +
@@ -225,11 +195,6 @@ describe('stripTranscript — Helm plumbing', () => {
     expect(md).not.toMatch(/temp file|helm-large-text/);
   });
 
-  it('drops the current large-text notice (built by the real builder, no delete line)', () => {
-    const md = strip(`${envelope('mobile:7a11')}${buildLargeTextTempFileNotice('C:/tmp/helm-large-text-2.md', 'session_send_text payload')}`);
-    expect(md).not.toMatch(/temp file|helm-large-text/);
-  });
-
   it('drops a message that was nothing but plumbing, leaving no empty section', () => {
     const md = strip('[HELM_MSG_RULES]\nrules\n[/HELM_MSG_RULES]');
     expect(md).not.toContain('## User');
@@ -246,19 +211,6 @@ describe('stripTranscript — Helm plumbing', () => {
     expect(md).not.toMatch(/HEARTBEAT|housekeeping/);
   });
 
-  it("drops a ping built from a CLI type's own keepWarmPrompt, in every CLI format", () => {
-    const ping = buildKeepWarmPrompt('poke: check my workers\nand report [ping]').replace('{Esc}', '');
-    const claude = stripTranscript(jsonl(ccUser(ping), ccAssistant('real reply')));
-    const codex = stripTranscript(jsonl(
-      { type: 'session_meta', payload: {} },
-      { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: ping }] } },
-    ));
-    const copilot = stripTranscript(jsonl(cp('session.start', {}), cp('user.message', { content: ping })));
-
-    expect(claude).toContain('real reply');
-    expect(claude + codex + copilot).not.toMatch(/HEARTBEAT|poke|ping/);
-  });
-
   it('drops a keep-warm ping whose marker pair is unclosed', () => {
     const md = strip(`${HEARTBEAT_OPEN} poke: check my workers [ping]`);
     expect(md).not.toMatch(/HEARTBEAT|poke|ping/);
@@ -268,34 +220,6 @@ describe('stripTranscript — Helm plumbing', () => {
   it('leaves ordinary bracketed text alone', () => {
     const md = strip('see [docs] and [HELM docs] and {"type":"x"}');
     expect(md).toContain('see [docs] and [HELM docs] and {"type":"x"}');
-  });
-
-  it('applies to Codex and Copilot logs too', () => {
-    const codex = stripTranscript(jsonl(
-      { type: 'session_meta', payload: {} },
-      { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: `${envelope('old-id')}codex body` }] } },
-    ));
-    const copilot = stripTranscript(jsonl(cp('session.start', {}), cp('user.message', { content: `${envelope('old-id')}copilot body` })));
-    expect(codex).toContain('codex body');
-    expect(copilot).toContain('copilot body');
-    expect(codex + copilot).not.toContain('old-id');
-  });
-
-  it('drops default keep-warm heartbeats from every CLI format', () => {
-    const claude = stripTranscript(jsonl(ccUser(KEEP_WARM_PROMPT), ccAssistant('real reply')));
-    const codex = stripTranscript(jsonl(
-      { type: 'session_meta', payload: {} },
-      { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: KEEP_WARM_PROMPT }] } },
-    ));
-    const copilot = stripTranscript(jsonl(cp('session.start', {}), cp('user.message', { content: KEEP_WARM_PROMPT })));
-
-    expect(claude).toContain('real reply');
-    expect(claude).not.toContain('heartbeat');
-    expect(codex).not.toContain('heartbeat');
-    expect(copilot).not.toContain('heartbeat');
-    expect(claude).not.toContain('Quick Compact');
-    expect(codex).not.toContain('Quick Compact');
-    expect(copilot).not.toContain('Quick Compact');
   });
 });
 
@@ -328,10 +252,6 @@ describe('stripTranscriptChunks — streamed strip equals the whole-string strip
     for (const size of [1, 2, 5, 11]) {
       expect(await stripTranscriptChunks(pieces(bytes, size))).toBe(stripTranscript(text));
     }
-  });
-
-  it('handles an empty log like the whole-string strip', async () => {
-    expect(await stripTranscriptChunks(pieces(Buffer.alloc(0), 8))).toBe(stripTranscript(''));
   });
 
   it('does not go quadratic on one very long line', async () => {

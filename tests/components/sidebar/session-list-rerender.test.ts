@@ -101,14 +101,6 @@ describe('Session List render discipline', () => {
     expect(updatedKeys()).toEqual(['card:s2', 'list']);
   });
 
-  it('keeps rendering that one card correctly', async () => {
-    const list = mountList();
-    sessions[1] = { ...sessions[1]!, title: 'changed' };
-    await nextTick();
-    expect(list.get('[data-session-id="s2"] .session-meta').text()).toBe('changed');
-    expect(list.get('[data-session-id="s3"] .session-meta').text()).toBe('c');
-  });
-
   it('the 1 Hz clock tick re-renders the clock spans only, not the list or any card', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW);

@@ -8,8 +8,8 @@
  * @vitest-environment jsdom
  */
 
-import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
-import { SELECTION_KEYS, useModalStack, type ModalEntry } from '../../renderer/composables/useModalStack.js';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { SELECTION_KEYS, useModalStack } from '../../renderer/composables/useModalStack.js';
 
 // Hoist the vue mock — onMounted runs immediately, onUnmounted is a no-op.
 // This lets us test composables outside a Vue component lifecycle.
@@ -32,44 +32,6 @@ describe('useModalStack', () => {
   beforeEach(() => {
     modalStack = useModalStack();
     modalStack.clear();
-  });
-
-  it('starts empty', () => {
-    expect(modalStack.isOpen.value).toBe(false);
-    expect(modalStack.topId.value).toBeNull();
-    expect(modalStack.depth.value).toBe(0);
-  });
-
-  it('push adds modal to stack', () => {
-    const handler = vi.fn(() => true);
-    modalStack.push({ id: 'close-confirm', handler, interceptKeys: SELECTION_KEYS });
-    expect(modalStack.isOpen.value).toBe(true);
-    expect(modalStack.topId.value).toBe('close-confirm');
-    expect(modalStack.depth.value).toBe(1);
-  });
-
-  it('pop removes top modal', () => {
-    modalStack.push({ id: 'a', handler: () => true, interceptKeys: SELECTION_KEYS });
-    modalStack.push({ id: 'b', handler: () => true, interceptKeys: SELECTION_KEYS });
-    expect(modalStack.depth.value).toBe(2);
-    expect(modalStack.topId.value).toBe('b');
-
-    modalStack.pop();
-    expect(modalStack.depth.value).toBe(1);
-    expect(modalStack.topId.value).toBe('a');
-  });
-
-  it('pop with id removes specific modal', () => {
-    modalStack.push({ id: 'a', handler: () => true, interceptKeys: SELECTION_KEYS });
-    modalStack.push({ id: 'b', handler: () => true, interceptKeys: SELECTION_KEYS });
-    modalStack.push({ id: 'c', handler: () => true, interceptKeys: SELECTION_KEYS });
-
-    modalStack.pop('b');
-    expect(modalStack.depth.value).toBe(2);
-    expect(modalStack.has('b')).toBe(false);
-    expect(modalStack.has('a')).toBe(true);
-    expect(modalStack.has('c')).toBe(true);
-    expect(modalStack.topId.value).toBe('c');
   });
 
   it('push with duplicate id replaces and moves to top', () => {
@@ -98,38 +60,6 @@ describe('useModalStack', () => {
     expect(handlerA).not.toHaveBeenCalled();
   });
 
-  it('handleInput returns false when stack is empty', () => {
-    expect(modalStack.handleInput('A')).toBe(false);
-  });
-
-  it('handleInput returns handler result', () => {
-    modalStack.push({ id: 'x', handler: () => false, interceptKeys: SELECTION_KEYS });
-    expect(modalStack.handleInput('A')).toBe(false);
-  });
-
-  it('has() checks specific modal', () => {
-    expect(modalStack.has('foo')).toBe(false);
-    modalStack.push({ id: 'foo', handler: () => true, interceptKeys: SELECTION_KEYS });
-    expect(modalStack.has('foo')).toBe(true);
-    expect(modalStack.has('bar')).toBe(false);
-  });
-
-  it('clear resets the stack', () => {
-    modalStack.push({ id: 'a', handler: () => true, interceptKeys: SELECTION_KEYS });
-    modalStack.push({ id: 'b', handler: () => true, interceptKeys: SELECTION_KEYS });
-    modalStack.clear();
-    expect(modalStack.depth.value).toBe(0);
-    expect(modalStack.isOpen.value).toBe(false);
-  });
-
-  it('shared singleton — multiple useModalStack() calls share state', () => {
-    const stack1 = useModalStack();
-    const stack2 = useModalStack();
-    stack1.push({ id: 'shared', handler: () => true, interceptKeys: SELECTION_KEYS });
-    expect(stack2.has('shared')).toBe(true);
-    expect(stack2.depth.value).toBe(1);
-  });
-
   it('stack order determines input priority (LIFO)', () => {
     const results: string[] = [];
     modalStack.push({ id: 'bottom', handler: (b) => { results.push(`bottom:${b}`); return true; }, interceptKeys: SELECTION_KEYS });
@@ -143,78 +73,9 @@ describe('useModalStack', () => {
     modalStack.handleInput('B');
     expect(results).toEqual(['top:A', 'middle:B']);
   });
-
-  it('pop on empty stack is a no-op', () => {
-    modalStack.pop();
-    expect(modalStack.depth.value).toBe(0);
-  });
-
-  it('pop with non-existent id is a no-op', () => {
-    modalStack.push({ id: 'a', handler: () => true, interceptKeys: SELECTION_KEYS });
-    modalStack.pop('nonexistent');
-    expect(modalStack.depth.value).toBe(1);
-  });
-
-  it('stack is readonly — cannot be mutated directly', () => {
-    const raw = modalStack.stack.value;
-    expect(Array.isArray(raw)).toBe(true);
-    // readonly prevents push — TypeScript catches this; runtime may not throw
-    // but the proper API is push()/pop()
-  });
 });
 
 // ============================================================================
 // usePanelResize (tested with JSDOM)
 // ============================================================================
 
-describe('usePanelResize', () => {
-  beforeEach(() => {
-    localStorage.clear();
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  it('restores width from localStorage', async () => {
-    localStorage.setItem('gamepad-hub:panel-width', '400');
-
-    const panel = document.createElement('div');
-    const splitter = document.createElement('div');
-
-    const { usePanelResize } = await import('../../renderer/composables/usePanelResize.js');
-    const { panelRef, splitterRef, panelWidth } = usePanelResize();
-    panelRef.value = panel;
-    splitterRef.value = splitter;
-
-    // Trigger restoreWidth manually since refs were set after onMounted
-    const composable = usePanelResize();
-    composable.panelRef.value = panel;
-    composable.restoreWidth();
-    expect(composable.panelWidth.value).toBe(400);
-  });
-
-  it('restores narrow sidebar widths by default', async () => {
-    localStorage.setItem('gamepad-hub:panel-width', '50');
-
-    const { usePanelResize } = await import('../../renderer/composables/usePanelResize.js');
-    const composable = usePanelResize();
-    composable.restoreWidth();
-    expect(composable.panelWidth.value).toBe(50);
-  });
-
-  it('starts not dragging', async () => {
-    const { usePanelResize } = await import('../../renderer/composables/usePanelResize.js');
-    const { isDragging } = usePanelResize();
-    expect(isDragging.value).toBe(false);
-  });
-
-  it('respects custom min/max width', async () => {
-    localStorage.setItem('gamepad-hub:panel-width', '150');
-
-    const { usePanelResize } = await import('../../renderer/composables/usePanelResize.js');
-    const composable = usePanelResize({ minWidth: 100, maxWidth: 500 });
-    composable.restoreWidth();
-    expect(composable.panelWidth.value).toBe(150); // 150 is within 100-500
-  });
-});

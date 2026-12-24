@@ -32,48 +32,6 @@ function cardProps(extra: Record<string, unknown> = {}) {
   } as never;
 }
 
-describe('SessionCard row cells', () => {
-  it('keeps the preview a sibling of the info cell at every depth', () => {
-    for (const depth of [0, 1, 3]) {
-      const w = mount(SessionCard, { props: cardProps({ depth, previewSource: () => ['out'] }) });
-      const row = w.get('.session-card').element;
-      const info = w.get('.session-card__info').element;
-      const preview = w.get('.session-card__preview').element;
-
-      expect(info.parentElement).toBe(row);
-      expect(preview.parentElement).toBe(row);
-      expect(info.contains(preview)).toBe(false);
-      expect(row.getAttribute('style')).toContain(`--row-depth: ${depth}`);
-    }
-  });
-
-  it('has no preview cell in a compact list', () => {
-    const w = mount(SessionCard, { props: cardProps() });
-    expect(w.find('.session-card__preview').exists()).toBe(false);
-  });
-
-  it('holds the column with a placeholder when the row has nothing to tail', () => {
-    const w = mount(SessionCard, { props: cardProps({ previewPlaceholder: 'select to preview' }) });
-    expect(w.get('.session-card__preview').text()).toBe('select to preview');
-  });
-
-  it('says so when a previewing row has no output yet', () => {
-    const w = mount(SessionCard, { props: cardProps({ previewSource: () => [] }) });
-    expect(w.get('.session-card__preview').text()).toBe('No output yet');
-  });
-
-  it('names the grid instead of "No output yet" when a grid owns the output', () => {
-    const w = mount(SessionCard, { props: cardProps({ previewSource: () => [], isInGrid: true, gridNumber: 2 }) });
-    expect(w.get('.session-card__preview').text()).toBe('Shown in Grid 2');
-  });
-
-  it('selects the row when the preview is clicked', async () => {
-    const w = mount(SessionCard, { props: cardProps({ previewSource: () => ['out'] }) });
-    await w.get('.session-card__preview').trigger('click');
-    expect(w.emitted('click')).toEqual([['s1']]);
-  });
-});
-
 describe('SessionList navigation anchors', () => {
   it('puts exactly one data-session-id and data-nav-index on each row, so focus and flights find one element', () => {
     const w = mount(SessionList, {

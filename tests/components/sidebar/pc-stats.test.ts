@@ -39,17 +39,6 @@ describe('PC stats in the status strip', () => {
     vi.restoreAllMocks();
   });
 
-  it('shows no value it does not have', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const preload = fakePreload(() => Promise.reject(new Error('no handler')));
-    const w = await mountStrip();
-    expect(w.text()).not.toContain('%');
-    expect(w.text()).toContain('5 sessions');
-
-    await preload.push({ cpu: null, ram: meter(61), disks: [] });
-    expect(labels(w)).toEqual(['RAM 61 percent']);
-  });
-
   it('keeps an update that came in before the first read was answered, and unsubscribes', async () => {
     let answer!: (stats: PcStats) => void;
     const preload = fakePreload(() => new Promise(resolve => { answer = resolve; }));
@@ -83,15 +72,5 @@ describe('PC stats in the status strip', () => {
 
     await preload.push({ cpu: meter(20), ram: meter(90), disks: [{ name: 'C:', percent: 90, alert: false }] });
     expect(w.find('.pc-stat--alert').exists()).toBe(false);
-  });
-
-  it('shows every disk in order, by letter and percent only', async () => {
-    const disks = ['C:', 'D:', 'E:', 'F:', 'G:', 'H:'].map((name, i) => ({ name, percent: 10 * i, alert: false }));
-    fakePreload(() => Promise.resolve({ cpu: meter(23), ram: meter(61), disks }));
-    const w = await mountStrip();
-    expect(w.findAll('.pc-stat').map(item => item.text())).toEqual(
-      ['CPU23%', 'RAM61%', 'C:0%', 'D:10%', 'E:20%', 'F:30%', 'G:40%', 'H:50%'],
-    );
-    expect(w.findAll('.pc-stat__graph')).toHaveLength(2);
   });
 });

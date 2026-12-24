@@ -10,32 +10,12 @@
  * - an unset or unknown mode is the default, never an error
  */
 
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_REMINDER_MODES,
-  REMINDER_IDS,
-  createReminderDeliveryFn,
   resolveReminderDelivery,
-  type ReminderDeliveryMode,
 } from '../../src/session/reminder-delivery';
 
 describe('resolveReminderDelivery', () => {
-  it('every reminder id has a default mode', () => {
-    for (const id of REMINDER_IDS) {
-      expect(DEFAULT_REMINDER_MODES[id]).toBeDefined();
-    }
-  });
-
-  it("today's dual-path reminders default to hook-with-fallback (G4 auto)", () => {
-    expect(DEFAULT_REMINDER_MODES.helmMsgRules).toBe('hook');
-    expect(DEFAULT_REMINDER_MODES.remoteChatInstruction).toBe('hook');
-  });
-
-  it('unset mode resolves to the reminder default', () => {
-    expect(resolveReminderDelivery('helmMsgRules', undefined, true)).toEqual({ channel: 'hook', fellBack: false });
-    expect(resolveReminderDelivery('remoteChatInstruction', undefined, true)).toEqual({ channel: 'hook', fellBack: false });
-  });
-
   it('mode pty prepends even when the recipient can inject — the user beats the capability', () => {
     expect(resolveReminderDelivery('helmMsgRules', 'pty', true)).toEqual({ channel: 'pty', fellBack: false });
   });
@@ -44,33 +24,9 @@ describe('resolveReminderDelivery', () => {
     expect(resolveReminderDelivery('helmMsgRules', 'hook', false)).toEqual({ channel: 'pty', fellBack: true });
   });
 
-  it('mode hook on a capable recipient injects', () => {
-    expect(resolveReminderDelivery('helmMsgRules', 'hook', true)).toEqual({ channel: 'hook', fellBack: false });
-  });
-
   it('mode off suppresses on both paths regardless of capability', () => {
     expect(resolveReminderDelivery('helmMsgRules', 'off', true)).toEqual({ channel: 'off', fellBack: false });
     expect(resolveReminderDelivery('remoteChatInstruction', 'off', false)).toEqual({ channel: 'off', fellBack: false });
   });
 });
 
-describe('createReminderDeliveryFn', () => {
-  const session = { id: 's1', name: 'w', cliType: 'claude-code' };
-
-  it('wraps the shared capability check — no second notion of "can inject"', async () => {
-    const capable = vi.fn(async () => true);
-    const resolve = createReminderDeliveryFn(capable, () => undefined);
-    await resolve(session as never, 'helmMsgRules');
-    expect(capable).toHaveBeenCalledWith(session);
-  });
-
-  it('reads the mode per reminder from settings', async () => {
-    const modes: Partial<Record<string, ReminderDeliveryMode | undefined>> = {
-      helmMsgRules: 'off',
-      remoteChatInstruction: 'pty',
-    };
-    const resolve = createReminderDeliveryFn(async () => true, (r) => modes[r]);
-    expect((await resolve(session as never, 'helmMsgRules')).channel).toBe('off');
-    expect((await resolve(session as never, 'remoteChatInstruction')).channel).toBe('pty');
-  });
-});

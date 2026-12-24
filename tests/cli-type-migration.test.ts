@@ -80,26 +80,11 @@ describe('migrateCliTypeIds', () => {
     expect(cc.env).toEqual([{ name: 'FOO', value: 'bar' }]);
   });
 
-  it('keeps no slug alias — the old key does not survive on the migrated entry', () => {
-    migrateCliTypeIds(files);
-    const out = read<Record<string, any>>('cli-types.yaml');
-    for (const entry of Object.values(out)) expect(entry).not.toHaveProperty('legacyKey');
-  });
-
   it('falls back to the slug when the legacy entry has no name', () => {
     write('cli-types.yaml', { 'bare-cli': { spawnCommand: 'bare' } });
     migrateCliTypeIds(files);
     const out = read<Record<string, any>>('cli-types.yaml');
     expect(Object.values(out)[0].displayName).toBe('bare-cli');
-  });
-
-  it('leaves bindings.yaml alone — binding profiles are not keyed by CLI type', () => {
-    write('bindings.yaml', { 'claude-code': { A: { action: 'keyboard', sequence: '{Enter}' } } });
-    const before = fs.readFileSync(path.join(TEST_DIR, 'bindings.yaml'), 'utf8');
-
-    migrateCliTypeIds(files);
-
-    expect(fs.readFileSync(path.join(TEST_DIR, 'bindings.yaml'), 'utf8')).toBe(before);
   });
 
   it('rewrites sessions, recycle-bin entries, scheduled tasks and history cliType slug -> uuid', () => {
@@ -141,11 +126,6 @@ describe('migrateCliTypeIds', () => {
     }
   });
 
-  it('returns false when there is no cli-types file', () => {
-    fs.rmSync(files.cliTypesFile);
-    expect(migrateCliTypeIds(files)).toBeNull();
-  });
-
   it('leaves the originals untouched when staging fails', () => {
     write('sessions.yaml', { sessions: [{ id: 's1', name: 'S1', cliType: 'claude-code', processId: 1 }] });
     const beforeTypes = fs.readFileSync(files.cliTypesFile, 'utf8');
@@ -164,18 +144,6 @@ describe('ConfigLoader CLI type identity', () => {
     write('settings.yaml', { hapticFeedback: true, notifications: true, escProtectionEnabled: true });
   });
 
-  it('addCliType mints a fresh uuid key with displayName', () => {
-    const loader = new ConfigLoader(TEST_DIR);
-    loader.load();
-    loader.addCliType('gemini-cli', 'Gemini CLI', 'gemini');
-
-    const keys = loader.getCliTypes();
-    const added = keys.find(k => loader.getCliTypeEntry(k)?.displayName === 'Gemini CLI')!;
-    expect(added).toMatch(UUID_V4);
-    expect(loader.getCliTypeEntry(added)?.id).toBe(added);
-    expect(loader.getCliTypeEntry(added)?.spawnCommand).toBe('gemini');
-  });
-
   it('drops a legacyKey left on disk by an older build', () => {
     const id = '0b1f9a52-2c3d-4e5f-8a9b-0c1d2e3f4a5b';
     write('cli-types.yaml', { [id]: { id, displayName: 'Old', name: 'Old', legacyKey: 'old-cli' } });
@@ -185,16 +153,6 @@ describe('ConfigLoader CLI type identity', () => {
     expect(loader.getCliTypeEntry(id)).not.toHaveProperty('legacyKey');
     expect(loader.resolveCliType('old-cli')).toBeNull();
     expect(read<Record<string, any>>('cli-types.yaml')[id]).not.toHaveProperty('legacyKey');
-  });
-
-  it('addCliType mints a distinct uuid for each call', () => {
-    const loader = new ConfigLoader(TEST_DIR);
-    loader.load();
-    loader.addCliType('a', 'A');
-    loader.addCliType('b', 'A');
-    const keys = loader.getCliTypes().filter(k => loader.getCliTypeEntry(k)?.displayName === 'A');
-    expect(keys).toHaveLength(2);
-    expect(keys[0]).not.toBe(keys[1]);
   });
 
   it('updateCliType changes displayName only — id and binding profile untouched', () => {

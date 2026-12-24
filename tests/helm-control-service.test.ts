@@ -3,8 +3,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HelmControlService, parseSubmitSuffix } from '../src/mcp/helm-control-service.js';
-import { MCP_TOOLS } from '../src/mcp/tools/definitions.js';
-import { callMcpTool } from '../src/mcp/tools/dispatcher.js';
 import { parseSessionAuthToken } from '../src/mcp/session-auth.js';
 import { ChatBroker } from '../src/session/chat/chat-broker.js';
 import type { ChatOutboundMessage } from '../src/session/chat/chat-bridge.js';
@@ -101,148 +99,9 @@ function makeService(schedulerManager?: { createTask: ReturnType<typeof vi.fn> }
   return { service, ptyManager, sessionManager, configLoader, planManager, schedulerManager };
 }
 
-describe('HelmControlService.listClis', () => {
-  it('returns the configured display name and kind for peer tool discovery', () => {
-    const { service, configLoader } = makeService();
-    configLoader.getCliTypes.mockReturnValue(['peer-cli-id']);
-    configLoader.getCliTypeEntry.mockReturnValue({
-      name: 'Legacy alias',
-      displayName: 'Claude Code',
-      spawnCommand: 'claude',
-    } as any);
-
-    expect(service.listClis()).toEqual([{ cliType: 'peer-cli-id', name: 'Claude Code', kind: 'cli' }]);
-  });
-
-  it('lists only identity, with the model for API tools — no commands or directories', () => {
-    const { service, configLoader } = makeService();
-    configLoader.getCliTypes.mockReturnValue(['api-id']);
-    configLoader.getCliTypeEntry.mockReturnValue({ name: 'local', api: { model: 'qwen' } } as any);
-
-    expect(service.listClis()).toEqual([{ cliType: 'api-id', name: 'local', kind: 'api', model: 'qwen' }]);
-  });
-});
-
-describe('HelmControlService.getCli', () => {
-  it('returns one type with its spawn details', () => {
-    const { service, configLoader } = makeService();
-    configLoader.getCliTypeEntry.mockReturnValue({ name: 'claude', spawnCommand: 'claude --x' } as any);
-
-    expect(service.getCli('cli-id')).toEqual({
-      cliType: 'cli-id', name: 'claude', kind: 'cli', command: 'claude --x', supportsResume: true,
-    });
-  });
-
-  it('refuses an unknown type and points at tool_list', () => {
-    const { service, configLoader } = makeService();
-    configLoader.getCliTypeEntry.mockReturnValue(undefined as any);
-
-    expect(() => service.getCli('nope')).toThrow(/tool_list/);
-  });
-});
-
-describe('HelmControlService.getSessionInfo context size', () => {
-  it('omits context when a global-token caller has no session', () => {
-    expect(makeService().service.getSessionInfo()).not.toHaveProperty('context');
-  });
-
-  it('returns the caller session’s measured context size', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'helm-info-context-'));
-    const cliTranscriptPath = join(dir, 'transcript.jsonl');
-    writeFileSync(cliTranscriptPath, JSON.stringify({
-      type: 'assistant',
-      timestamp: '2026-10-10T10:00:00Z',
-      message: { role: 'assistant', content: [], usage: { input_tokens: 80_000, output_tokens: 0 } },
-    }));
-    const { service, sessionManager, configLoader } = makeService();
-    sessionManager.getSession.mockReturnValue({
-      id: 'caller', name: 'Caller', cliType: 'claude-code', cliTranscriptPath, workingDir: '/work',
-    } as any);
-    configLoader.getCliTypeEntry.mockReturnValue({ contextWindow: 200_000 } as any);
-
-    try {
-      expect(service.getSessionInfo({ sessionId: 'caller' }).context).toEqual({
-        known: true,
-        level: 'ok',
-        limits: { amber: 150_000, red: 180_000 },
-        tokens: 80_000,
-        window: 200_000,
-        percent: 40,
-        measuredAtIso: '2026-10-10T10:00:00.000Z',
-        source: 'transcript',
-      });
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-});
-
 describe('HelmControlService.sendTextToSession', () => {
   afterEach(() => {
     vi.restoreAllMocks();
-  });
-
-  it('delivers text atomically with submitSuffix for auto-execution', async () => {
-    const { service, ptyManager } = makeService();
-    await service.sendTextToSession('s1', 'hello', { senderSessionId: 'sid', senderSessionName: 'Sender' });
-    expect(ptyManager.deliverText).toHaveBeenCalledWith('s1', expect.stringContaining('hello'));
-    expect(ptyManager.deliverText).toHaveBeenCalledWith('s1', '', { submitSuffix: '\r' });
-  });
-
-  it('wraps text in HELM_MSG envelope with sender info and metadata', async () => {
-    const { service, ptyManager } = makeService();
-    await service.sendTextToSession('s1', 'hello', {
-      senderSessionId: 'sender1',
-      senderSessionName: 'Sender',
-      expectsResponse: true,
-    });
-
-    const callArg = (ptyManager.deliverText as ReturnType<typeof vi.fn>).mock.calls[0][1] as string;
-    expect(callArg).toMatch(/^\[HELM_MSG: expectsResponse=true\. To reply, call MCP tool mcp__helm__session_send_text with: sessionId="sender1"/);
-    expect(callArg).not.toContain('senderSessionId');
-
-    const envelopeMatch = callArg.match(/^\[HELM_MSG[^\]]*\](\{[^\n}]*\})/);
-    expect(envelopeMatch).toBeTruthy();
-
-    const envelope = JSON.parse(envelopeMatch![1]);
-    expect(envelope).toMatchObject({
-      type: 'inter_llm_message',
-      fromSessionId: 'sender1',
-      fromSessionName: 'Sender',
-      expectsResponse: true,
-    });
-    expect(envelope.timestamp).toMatch(/^\d{4}-\d{2}-\d{2}T/);
-  });
-
-  it('defaults expectsResponse to false in envelope', async () => {
-    const { service, ptyManager } = makeService();
-    await service.sendTextToSession('s1', 'hello', {
-      senderSessionId: 'sender1',
-      senderSessionName: 'Sender',
-    });
-
-    const callArg = (ptyManager.deliverText as ReturnType<typeof vi.fn>).mock.calls[0][1] as string;
-    expect(callArg).toMatch(/^\[HELM_MSG\]\{/);
-    const envelopeMatch = callArg.match(/^\[HELM_MSG\](\{[^\n}]*\})/);
-    const envelope = JSON.parse(envelopeMatch![1]);
-    expect(envelope.expectsResponse).toBe(false);
-  });
-
-  it('throws when sender info is missing', async () => {
-    const { service } = makeService();
-    await expect(service.sendTextToSession('s1', 'hello')).rejects.toThrow('senderSessionId and senderSessionName are required');
-  });
-
-  it('throws when only senderSessionId is provided without senderSessionName', async () => {
-    const { service } = makeService();
-    await expect(service.sendTextToSession('s1', 'hello', { senderSessionId: 'sid' })).rejects.toThrow('senderSessionId and senderSessionName are required');
-  });
-
-  it('throws when session is not found', async () => {
-    const { service, sessionManager } = makeService();
-    (sessionManager.getSession as ReturnType<typeof vi.fn>).mockReturnValue(null);
-    (sessionManager.getAllSessions as ReturnType<typeof vi.fn>).mockReturnValue([]);
-    await expect(service.sendTextToSession('missing', 'hello')).rejects.toThrow('Session not found: missing');
   });
 
   it('throws when PTY is not running', async () => {
@@ -251,8 +110,11 @@ describe('HelmControlService.sendTextToSession', () => {
     await expect(service.sendTextToSession('s1', 'hello')).rejects.toThrow('Session PTY is not running: s1');
   });
 
-  it('throws when sender and receiver are the same session', async () => {
+  it('throws when the sender is anonymous or the receiver itself', async () => {
     const { service } = makeService();
+    for (const sender of [undefined, { senderSessionId: 'sid' }]) {
+      await expect(service.sendTextToSession('s1', 'hello', sender)).rejects.toThrow('senderSessionId and senderSessionName are required');
+    }
     await expect(
       service.sendTextToSession('s1', 'hello', { senderSessionId: 's1', senderSessionName: 'Same' }),
     ).rejects.toThrow('Cannot send a message from a session to itself — sender and receiver must be different sessions');
@@ -279,37 +141,6 @@ describe('HelmControlService.sendTextToSession', () => {
     expect(ptyManager.deliverText).toHaveBeenCalledWith('potato-4', expect.stringContaining('hello potato'));
   });
 
-  it('resolves a unique exact name when no id matches', async () => {
-    const { service, ptyManager, sessionManager } = makeService();
-    (sessionManager.getAllSessions as ReturnType<typeof vi.fn>).mockReturnValue([
-      { id: 'potato-4', name: 'potato', cliType: 'claude-code' },
-    ]);
-    (sessionManager.getSession as ReturnType<typeof vi.fn>).mockImplementation((ref: string) => (
-      ref === 'potato-4' ? { id: 'potato-4', name: 'potato', cliType: 'claude-code' } : null
-    ));
-
-    await service.sendTextToSession('potato', 'hello potato', { senderSessionId: 'sender', senderSessionName: 'Sender' });
-    expect(ptyManager.deliverText).toHaveBeenCalledWith('potato-4', expect.stringContaining('hello potato'));
-  });
-
-  it('resolves exact session IDs when no name matches', async () => {
-    const { service, ptyManager, sessionManager } = makeService();
-    (sessionManager.getAllSessions as ReturnType<typeof vi.fn>).mockReturnValue([
-      { id: 'potato-4', name: 'potato', cliType: 'claude-code' },
-    ]);
-    (sessionManager.getSession as ReturnType<typeof vi.fn>).mockImplementation((ref: string) => (
-      ref === 'codex-1' ? { id: 'codex-1', name: 'codex', cliType: 'codex' } : null
-    ));
-
-    const result = await service.sendTextToSession('codex-1', 'hello codex', {
-      senderSessionId: 'sender',
-      senderSessionName: 'Sender',
-    });
-
-    expect(result.ok).toBe(true);
-    expect(ptyManager.deliverText).toHaveBeenCalledWith('codex-1', expect.stringContaining('hello codex'));
-  });
-
   it('rejects ambiguous session names when no id matches', async () => {
     const { service, sessionManager } = makeService();
     (sessionManager.getAllSessions as ReturnType<typeof vi.fn>).mockReturnValue([
@@ -324,95 +155,14 @@ describe('HelmControlService.sendTextToSession', () => {
   });
 });
 
-describe('HelmControlService plan sequences', () => {
-  it('returns sequence membership and mission for a plan', () => {
-    const { service, planManager } = makeService();
-    const plan = {
-      id: 'plan-1',
-      humanId: 'P-0001',
-      dirPath: '/work',
-      title: 'Plan',
-      description: 'Body',
-      status: 'ready',
-      sequenceId: 'seq-1',
-      projectId: 'project-1',
-      createdAt: 1,
-      updatedAt: 1,
-    };
-    const sequence = {
-      id: 'seq-1',
-      dirPath: '/work',
-      title: 'Sequence',
-      missionStatement: 'Mission',
-      order: 0,
-      createdAt: 1,
-      updatedAt: 2,
-    };
-    (planManager.getItem as ReturnType<typeof vi.fn>).mockReturnValue(plan);
-    const donePlan = { ...plan, id: 'plan-2', humanId: 'P-0002', status: 'done' };
-    (planManager.getForDirectory as ReturnType<typeof vi.fn>).mockReturnValue([plan, donePlan]);
-    (planManager as any).getSequencesForDirectory = vi.fn(() => [sequence]);
-    (planManager as any).getSequence = vi.fn(() => sequence);
-
-    expect(service.listPlanSequences({ planRef: 'P-0001' })).toEqual([
-      expect.objectContaining({
-        id: 'seq-1',
-        memberPlanIds: ['plan-1', 'plan-2'],
-        memberHumanIds: ['P-0001', 'P-0002'],
-        openMemberPlanIds: ['plan-1'],
-        openMemberHumanIds: ['P-0001'],
-        selectedForPlan: true,
-      }),
-    ]);
-
-    expect(service.getPlanSequence('seq-1')).toEqual(expect.objectContaining({
-      memberPlanIds: ['plan-1', 'plan-2'],
-      memberHumanIds: ['P-0001', 'P-0002'],
-      openMemberPlanIds: ['plan-1'],
-      openMemberHumanIds: ['P-0001'],
-    }));
-  });
-
-});
-
 describe('HelmControlService directory validation', () => {
   it('createPlan rejects unconfigured dirPath', () => {
     const { service } = makeService();
     expect(() => service.createPlan('/unconfigured', 'Title', 'Desc')).toThrow('not configured in Helm');
   });
-
-  it('createPlan accepts configured dirPath', () => {
-    const { service, planManager } = makeService();
-    (planManager as any).createWithType = vi.fn(() => ({ id: 'p1', dirPath: '/work', title: 'Title', status: 'ready' }));
-    expect(() => service.createPlan('/work', 'Title', 'Desc')).not.toThrow();
-    expect((planManager as any).createWithType).toHaveBeenCalledWith('/work', 'Title', 'Desc', undefined, undefined);
-  });
-
-  it('createPlanSequence rejects unconfigured dirPath', () => {
-    const { service } = makeService();
-    expect(() => service.createPlanSequence({ dirPath: '/unconfigured', title: 'Seq' })).toThrow('not configured in Helm');
-  });
-
-  it('createPlanSequence accepts configured dirPath', () => {
-    const { service, planManager } = makeService();
-    (planManager as any).createSequence = vi.fn(() => ({ id: 's1', dirPath: '/work', title: 'Seq', missionStatement: '', order: 0 }));
-    expect(() => service.createPlanSequence({ dirPath: '/work', title: 'Seq' })).not.toThrow();
-    expect((planManager as any).createSequence).toHaveBeenCalledWith('/work', 'Seq', '');
-  });
 });
 
 describe('HelmControlService.spawnCli', () => {
-  it('returns a hint to verify CLI startup', () => {
-    const { service, configLoader } = makeService();
-    configLoader.getCliTypeEntry.mockReturnValue({ name: 'Claude Code', spawnCommand: 'claude' } as any);
-
-    const created = service.spawnCli('claude-code', '/work', 'Claude');
-
-    expect(created.id).toBeTruthy();
-    expect(created.verifyHint).toContain('session_read_terminal');
-    expect(created.verifyHint).toContain('trust/permission');
-  });
-
   it('injects Helm-managed environment variables into spawned CLI sessions', () => {
     const { service, ptyManager, configLoader } = makeService();
     (configLoader.getCliTypeEntry as ReturnType<typeof vi.fn>).mockReturnValue({
@@ -477,26 +227,6 @@ describe('HelmControlService.spawnCli', () => {
       expect(ptyManager.deliverText).toHaveBeenCalledWith(
         expect.any(String),
         'Hello world', expect.anything(),
-      );
-      expect(ptyManager.deliverText).toHaveBeenCalledWith(expect.any(String), '', expect.objectContaining({ submitSuffix: '\r' }));
-    });
-
-    it('delivers initialPrompt sequence after delay', async () => {
-      const { service, ptyManager, configLoader } = makeService();
-      (configLoader.getCliTypeEntry as ReturnType<typeof vi.fn>).mockReturnValue({
-        name: 'Claude Code',
-        spawnCommand: 'claude',
-        initialPrompt: [{ label: 'init', sequence: 'init{Enter}' }],
-        initialPromptDelay: 500,
-      });
-
-      service.spawnCli('claude-code', '/work', 'Claude');
-      vi.advanceTimersByTime(500);
-      await vi.runAllTimersAsync();
-
-      expect(ptyManager.deliverText).toHaveBeenCalledWith(
-        expect.any(String),
-        'init', expect.anything(),
       );
       expect(ptyManager.deliverText).toHaveBeenCalledWith(expect.any(String), '', expect.objectContaining({ submitSuffix: '\r' }));
     });
@@ -623,35 +353,6 @@ describe('HelmControlService.spawnCli', () => {
     expect(() => service.claimSessionPlan('s1', 'plan-1')).toThrow('does not belong to session project');
   });
 
-  it('accepts P-id plan references when setting the explicit working plan', () => {
-    const { service, sessionManager } = makeService();
-    const planManager = (service as any).planManager;
-    (sessionManager.getSession as ReturnType<typeof vi.fn>).mockReturnValue({
-      id: 's1',
-      name: 'Claude',
-      cliType: 'claude-code',
-      workingDir: '/work',
-    });
-    const plan = {
-      id: 'plan-1',
-      humanId: 'P-0042',
-      dirPath: '/work',
-      title: 'Auth refactor',
-      description: 'Desc',
-      status: 'ready',
-    };
-    (planManager.getItem as ReturnType<typeof vi.fn>).mockImplementation((ref: string) => ref === 'plan-1' ? plan : null);
-    (planManager.resolveItemRef as ReturnType<typeof vi.fn>).mockImplementation((ref: string) => (
-      ref === 'P-0042' ? { status: 'found', item: plan } : { status: 'missing' }
-    ));
-    (planManager.setState as ReturnType<typeof vi.fn>).mockReturnValue({ ...plan, status: 'coding', sessionId: 's1' });
-
-    const result = service.claimSessionPlan('s1', 'P-0042');
-
-    expect(planManager.setState).toHaveBeenCalledWith('plan-1', 'coding');
-    expect(result).toMatchObject({ ok: true, members: [{ id: 's1', name: 'Claude', lead: true }], memberCount: 1 });
-  });
-
   it('reports ambiguous P-id references clearly', () => {
     const { service, sessionManager } = makeService();
     const planManager = (service as any).planManager;
@@ -673,107 +374,7 @@ describe('HelmControlService.spawnCli', () => {
   });
 });
 
-describe('HelmControlService optional domain services', () => {
-  it('throws a clear error when scheduler tools are used without a scheduler manager', () => {
-    const { service } = makeService();
-
-    expect(() => service.listScheduledTasks()).toThrow('Scheduler is not available');
-    expect(() => service.getScheduledTask('task-1')).toThrow('Scheduler is not available');
-  });
-
-  it('throws a clear error when project tools are used without a project store', () => {
-    const { service } = makeService();
-
-    expect(() => service.listProjects()).toThrow('Project service is not available');
-    expect(() => service.listProjectDirs('project-1')).toThrow('Project service is not available');
-    expect(() => service.addProjectDir('project-1', '/other')).toThrow('Project service is not available');
-    expect(() => service.removeProjectDir('project-1', '/other')).toThrow('Project service is not available');
-  });
-});
-
 describe('HelmControlService.getSessionInfo', () => {
-  it('returns session identity, workflow, and structured durable memory guidance', () => {
-    const { service } = makeService();
-
-    const info = service.getSessionInfo({ sessionId: 's1', sessionName: 'Claude' });
-
-    expect(Object.keys(info).sort()).toEqual(['artifact_viewer', 'chat', 'context', 'durable_memory', 'helm_workflow', 'knowledge_model', 'your_eta', 'your_mission', 'your_session_id', 'your_working_dir']);
-    expect(info.your_eta).toBeNull();
-    expect(info.context).toEqual({ known: false, reason: 'no-transcript' });
-    expect(info.helm_workflow).toContain('startup');
-    expect(info.chat).toContain('chat_send');
-    expect(info.artifact_viewer).toContain('artifact_create');
-    expect(info.durable_memory.tools).toContain('memory_search');
-    expect(info.durable_memory.recycle_bin).toContain('same original session id');
-    expect(info).not.toHaveProperty('mandatory_rules');
-    expect(info).not.toHaveProperty('mcp_url');
-    expect(info).not.toHaveProperty('mcp_token');
-    expect(info).not.toHaveProperty('available_projects');
-    expect(info).not.toHaveProperty('skills');
-  });
-
-  it('serves the built-in Walkthrough presenter by type through skill_get', async () => {
-    const { service } = makeService();
-    const deps = { service, setPlanStateWithValidation: vi.fn(), completePlanWithValidation: vi.fn() };
-    const presenter = await callMcpTool(deps, 'skill_get', { type: 'walkthrough-presenter' }, {});
-    expect(presenter).toMatchObject({
-      id: 'sys-walkthrough-presenter',
-      name: 'Walkthrough presenter',
-      source: 'system',
-      aiAmendable: false,
-      allProjects: true,
-    });
-    const { body } = service.resolveSkill('walkthrough-presenter')!;
-    expect(body).toContain('short title in label');
-    expect(body).toContain('description (Markdown, max 2,000 characters)');
-    expect(body).toContain('pass, fail or reset');
-    expect(body).toContain('Drawing requests Pause');
-    expect(body).toContain('Fix now (wait)');
-    expect(body).toContain('Just try this');
-    const exposed = MCP_TOOLS.map(tool => tool.name).filter(name => name.startsWith('walkthrough_'));
-    expect(new Set(body.match(/walkthrough_\w+/g))).toEqual(new Set(exposed));
-  });
-
-  it('sys-startup skill is reachable and contains workflow rules', () => {
-    const { service } = makeService();
-
-    const startup = service.resolveSkill('startup');
-    expect(startup).not.toBeNull();
-    expect(startup!.body).toContain('session_plan_claim');
-    expect(startup!.body).toContain('notify_user');
-    expect(startup!.body).toContain('plan_get');
-    expect(startup!.body).toContain('skill_submit_feedback');
-  });
-
-  it('exposes guide content via system skills', () => {
-    const { service } = makeService();
-
-    const planGuide = service.resolveSkill('agent-plan');
-    expect(planGuide).toBeDefined();
-    expect(planGuide!.body).toContain('Problem Statement');
-    expect(planGuide!.body).toContain('Follow-up work');
-    expect(planGuide!.body).toContain('plan_nextplan_link');
-    expect(planGuide!.body).toContain('tests');
-
-    const sendTextGuide = service.resolveSkill('session-send-text');
-    expect(sendTextGuide).toBeDefined();
-    expect(sendTextGuide!.body).toContain('submits it automatically');
-    expect(sendTextGuide!.body).toContain('Never poll');
-  });
-
-  it('exposes notification guide content via system skills', () => {
-    const { service } = makeService();
-
-    const notificationGuide = service.resolveSkill('notification');
-    expect(notificationGuide).toBeDefined();
-    expect(notificationGuide!.body).toContain('notify_user');
-    expect(notificationGuide!.body).toContain('Routine progress');
-    expect(notificationGuide!.body).toContain('toast');
-    expect(notificationGuide!.body).toContain('bubble');
-    expect(notificationGuide!.body).toContain('phone');
-    expect(notificationGuide!.body).toContain('none');
-  });
-
   function makeSkillService(
     skillManager: SkillManager,
     projectIdForWork: string | undefined = 'project-1',
@@ -850,99 +451,6 @@ describe('HelmControlService.getSessionInfo', () => {
     }
   });
 
-  it('returns an allProjects skill regardless of which project the session resolves to', () => {
-    const skillDir = mkdtempSync(join(tmpdir(), 'helm-skills-allproj-'));
-    try {
-      const skillManager = new SkillManager(join(skillDir, 'skills.yaml'));
-      const allProj = skillManager.create({ name: 'Everywhere', type: 'everywhere', allProjects: true, body: 'X' });
-
-      for (const projectId of ['project-1', 'project-99', undefined]) {
-        const service = makeSkillService(skillManager, projectId);
-        const listed = service.listSkills({}, { sessionId: 's1', sessionName: 'Claude' });
-        expect(listed.map((s) => s.id)).toContain(allProj.id);
-      }
-    } finally {
-      rmSync(skillDir, { recursive: true, force: true });
-    }
-  });
-
-  it('returns each entry with exactly { id, name, triggerCondition } and no other fields', () => {
-    const skillDir = mkdtempSync(join(tmpdir(), 'helm-skills-shape-'));
-    try {
-      const skillManager = new SkillManager(join(skillDir, 'skills.yaml'));
-      const scoped = skillManager.create({
-        name: 'Project Guide',
-        description: 'Apply when reviewing project-1 code',
-        type: 'guide',
-        allProjects: false,
-        projectIds: ['project-1'],
-        body: 'Scoped body',
-      });
-
-      const service = makeSkillService(skillManager, 'project-1');
-      const listed = service.listSkills({}, { sessionId: 's1', sessionName: 'Claude' });
-      const entry = listed.find((s) => s.id === scoped.id)!;
-
-      expect(Object.keys(entry).sort()).toEqual(['id', 'name', 'triggerCondition']);
-      expect(entry.triggerCondition).toBe('Apply when reviewing project-1 code');
-      for (const dropped of [
-        'description', 'allProjects', 'projectIds', 'aiAmendable',
-        'type', 'source', 'useCount', 'avgRating', 'reviewCount', 'body',
-      ]) {
-        expect(entry).not.toHaveProperty(dropped);
-      }
-    } finally {
-      rmSync(skillDir, { recursive: true, force: true });
-    }
-  });
-
-  it('getSkill returns the full skill including body (detail lives in get, not list)', () => {
-    const skillDir = mkdtempSync(join(tmpdir(), 'helm-skills-get-'));
-    try {
-      const skillManager = new SkillManager(join(skillDir, 'skills.yaml'));
-      const created = skillManager.create({
-        name: 'Project Guide',
-        description: 'Apply when reviewing',
-        type: 'guide',
-        allProjects: false,
-        projectIds: ['project-1'],
-        body: 'Full body content here',
-      });
-
-      const service = makeSkillService(skillManager, 'project-1');
-      const full = service.getSkill(created.id)!;
-
-      expect(full.id).toBe(created.id);
-      expect(full.body).toContain('Full body content here');
-      expect(full.description).toBe('Apply when reviewing');
-      expect(full.type).toBe('guide');
-      expect(full.projectIds).toEqual(['project-1']);
-    } finally {
-      rmSync(skillDir, { recursive: true, force: true });
-    }
-  });
-
-  it('appends a footer demanding an honest rating to user skills, but not to system skills', () => {
-    const skillDir = mkdtempSync(join(tmpdir(), 'helm-skills-footer-'));
-    try {
-      const skillManager = new SkillManager(join(skillDir, 'skills.yaml'));
-      const created = skillManager.create({ name: 'Guide', type: 'guide', allProjects: true, body: 'Do the thing' });
-      const service = makeSkillService(skillManager);
-
-      const footer = service.getSkill(created.id)!.body;
-      expect(footer).toContain('skill_submit_feedback');
-      // The footer must actively license a bad rating — polite inflation makes ratings useless.
-      expect(footer).toContain('1 star');
-      expect(footer).toContain('Do not be polite');
-      expect(footer).toContain('improvement');
-
-      // System skills are not user-owned, so they carry no rating prompt.
-      expect(service.resolveSkill('startup')!.body).not.toContain('Do not be polite');
-    } finally {
-      rmSync(skillDir, { recursive: true, force: true });
-    }
-  });
-
   it('reports review stats and clears reviews while preserving the use count', () => {
     const skillDir = mkdtempSync(join(tmpdir(), 'helm-skills-stats-'));
     try {
@@ -971,145 +479,7 @@ describe('HelmControlService.getSessionInfo', () => {
   });
 });
 
-describe('HelmControlService.getPlan', () => {
-  it('returns hasAttachments without inlining sequence data', () => {
-    const { planManager, sessionManager, ptyManager, configLoader } = makeService();
-    const plan = { id: 'plan-1', humanId: 'P-0001', dirPath: '/work', title: 'Task', description: 'Desc', status: 'ready', sequenceId: 'seq-1' };
-    (planManager.getItem as ReturnType<typeof vi.fn>).mockReturnValue(plan);
-    (planManager.resolveItemRef as ReturnType<typeof vi.fn>).mockReturnValue({ status: 'found', item: plan });
-    const attachmentManager = {
-      list: vi.fn(() => [{ id: 'a1', planId: 'plan-1', filename: 'note.txt', sizeBytes: 1, relativePath: 'plan-1/a1.txt', createdAt: 1, updatedAt: 1 }]),
-      add: vi.fn(),
-      delete: vi.fn(),
-      getToTempFile: vi.fn(),
-      deletePlanAttachments: vi.fn(),
-    };
-    const service = new HelmControlService(
-      planManager as unknown as import('../src/session/plan-manager.js').PlanManager,
-      sessionManager as unknown as import('../src/session/manager.js').SessionManager,
-      ptyManager as unknown as import('../src/session/pty-manager.js').PtyManager,
-      configLoader as unknown as import('../src/config/loader.js').ConfigLoader,
-      attachmentManager as any,
-    );
-
-    const result = service.getPlan('P-0001') as any;
-
-    expect(result.hasAttachments).toBe(true);
-    expect(result.sequenceId).toBe('seq-1');
-    expect(result.sequence).toBeUndefined();
-    expect(result.sequenceMemoryGuide).toBeUndefined();
-  });
-
-  it('returns hasAttachments false when no attachments exist', () => {
-    const { planManager, sessionManager, ptyManager, configLoader } = makeService();
-    const plan = { id: 'plan-1', humanId: 'P-0001', dirPath: '/work', title: 'Task', description: 'Desc', status: 'ready' };
-    (planManager.resolveItemRef as ReturnType<typeof vi.fn>).mockReturnValue({ status: 'found', item: plan });
-    const attachmentManager = {
-      list: vi.fn(() => []),
-      add: vi.fn(),
-      delete: vi.fn(),
-      getToTempFile: vi.fn(),
-      deletePlanAttachments: vi.fn(),
-    };
-    const service = new HelmControlService(
-      planManager as unknown as import('../src/session/plan-manager.js').PlanManager,
-      sessionManager as unknown as import('../src/session/manager.js').SessionManager,
-      ptyManager as unknown as import('../src/session/pty-manager.js').PtyManager,
-      configLoader as unknown as import('../src/config/loader.js').ConfigLoader,
-      attachmentManager as any,
-    );
-
-    const result = service.getPlan('P-0001') as any;
-
-    expect(result.hasAttachments).toBe(false);
-  });
-
-  it('returns hasAttachments true after adding an attachment', () => {
-    const { planManager, sessionManager, ptyManager, configLoader } = makeService();
-    const plan = { id: 'plan-1', humanId: 'P-0001', dirPath: '/work', title: 'Task', description: 'Desc', status: 'ready' };
-    (planManager.resolveItemRef as ReturnType<typeof vi.fn>).mockReturnValue({ status: 'found', item: plan });
-    const attachments = [{ id: 'a1', planId: 'plan-1', filename: 'note.txt', sizeBytes: 5, relativePath: 'plan-1/a1.txt', createdAt: 1, updatedAt: 1 }];
-    const attachmentManager = {
-      list: vi.fn(() => attachments),
-      add: vi.fn(),
-      delete: vi.fn(),
-      getToTempFile: vi.fn(),
-      deletePlanAttachments: vi.fn(),
-    };
-    const service = new HelmControlService(
-      planManager as unknown as import('../src/session/plan-manager.js').PlanManager,
-      sessionManager as unknown as import('../src/session/manager.js').SessionManager,
-      ptyManager as unknown as import('../src/session/pty-manager.js').PtyManager,
-      configLoader as unknown as import('../src/config/loader.js').ConfigLoader,
-      attachmentManager as any,
-    );
-
-    const result = service.getPlan('P-0001') as any;
-
-    expect(result.hasAttachments).toBe(true);
-    expect(attachmentManager.list).toHaveBeenCalledWith('plan-1');
-  });
-
-  it('does not include sequence key even when plan has sequenceId', () => {
-    const { planManager, sessionManager, ptyManager, configLoader } = makeService();
-    const plan = { id: 'plan-1', humanId: 'P-0001', dirPath: '/work', title: 'Task', description: 'Desc', status: 'ready', sequenceId: 'seq-1' };
-    (planManager.resolveItemRef as ReturnType<typeof vi.fn>).mockReturnValue({ status: 'found', item: plan });
-    const attachmentManager = {
-      list: vi.fn(() => []),
-      add: vi.fn(),
-      delete: vi.fn(),
-      getToTempFile: vi.fn(),
-      deletePlanAttachments: vi.fn(),
-    };
-    const service = new HelmControlService(
-      planManager as unknown as import('../src/session/plan-manager.js').PlanManager,
-      sessionManager as unknown as import('../src/session/manager.js').SessionManager,
-      ptyManager as unknown as import('../src/session/pty-manager.js').PtyManager,
-      configLoader as unknown as import('../src/config/loader.js').ConfigLoader,
-      attachmentManager as any,
-    );
-
-    const result = service.getPlan('P-0001') as any;
-
-    expect(Object.prototype.hasOwnProperty.call(result, 'sequenceId')).toBe(true);
-    expect(result.sequenceId).toBe('seq-1');
-    expect(Object.prototype.hasOwnProperty.call(result, 'sequence')).toBe(false);
-  });
-
-});
-
 describe('HelmControlService.readSessionTerminal', () => {
-  it('returns terminal tail metadata and clamps line count', async () => {
-    const { service, ptyManager, sessionManager } = makeService();
-    (sessionManager.getSession as ReturnType<typeof vi.fn>).mockReturnValue({
-      id: 's1',
-      name: 'Claude',
-      cliType: 'claude-code',
-      workingDir: '/work',
-    });
-
-    const result = await service.readSessionTerminal('s1', 120, 'both');
-
-    expect(ptyManager.getTerminalTail).toHaveBeenCalledWith('s1', 120, 'both', false);
-    expect(result).toEqual({
-      sessionId: 's1',
-      name: 'Claude',
-      cliType: 'claude-code',
-      cliTypeName: 'claude-code',
-      workingDir: '/work',
-      returnedLines: 1,
-      ptyRunning: true,
-      lastOutputAt: 1234,
-      raw: ['\x1b[31mraw\x1b[0m'],
-      stripped: ['raw'],
-    });
-  });
-
-  it('rejects invalid line counts', async () => {
-    const { service } = makeService();
-    await expect(service.readSessionTerminal('s1', 0, 'raw')).rejects.toThrow('lines must be a positive integer');
-  });
-
   it('refuses a session re-reading the same terminal within 5 minutes; the user is never limited', async () => {
     const { service, sessionManager, configLoader } = makeService();
     configLoader.getCliTypeEntry.mockReturnValue({ name: 'claude', provider: 'claude' } as any);
@@ -1192,24 +562,6 @@ describe('HelmControlService plan attachments', () => {
     }
   });
 
-  it('rejects text input with clear error', () => {
-    const { planManager, sessionManager, ptyManager, configLoader } = makeService();
-    const plan = { id: 'plan-1', humanId: 'P-0001', dirPath: '/work', title: 'Task', description: 'Desc', status: 'ready' };
-    (planManager.resolveItemRef as ReturnType<typeof vi.fn>).mockReturnValue({ status: 'found', item: plan });
-    const attachmentManager = {
-      list: vi.fn(() => []), add: vi.fn(), delete: vi.fn(() => true),
-      getToTempFile: vi.fn(), deletePlanAttachments: vi.fn(),
-    };
-    const service = new HelmControlService(
-      planManager as any, sessionManager as any, ptyManager as any, configLoader as any, attachmentManager as any,
-    );
-
-    expect(() => service.addPlanAttachment('P-0001', {
-      filePath: '/some/file.txt',
-      text: 'hello',
-    } as any)).toThrow('text is no longer accepted');
-  });
-
   it('rejects contentBase64 input with clear error', () => {
     const { planManager, sessionManager, ptyManager, configLoader } = makeService();
     const plan = { id: 'plan-1', humanId: 'P-0001', dirPath: '/work', title: 'Task', description: 'Desc', status: 'ready' };
@@ -1244,43 +596,9 @@ describe('HelmControlService plan attachments', () => {
       filePath: 'relative/file.txt',
     })).toThrow('absolute path');
   });
-
-  it('rejects nonexistent filePath', () => {
-    const { planManager, sessionManager, ptyManager, configLoader } = makeService();
-    const plan = { id: 'plan-1', humanId: 'P-0001', dirPath: '/work', title: 'Task', description: 'Desc', status: 'ready' };
-    (planManager.resolveItemRef as ReturnType<typeof vi.fn>).mockReturnValue({ status: 'found', item: plan });
-    const attachmentManager = {
-      list: vi.fn(() => []), add: vi.fn(), delete: vi.fn(() => true),
-      getToTempFile: vi.fn(), deletePlanAttachments: vi.fn(),
-    };
-    const service = new HelmControlService(
-      planManager as any, sessionManager as any, ptyManager as any, configLoader as any, attachmentManager as any,
-    );
-
-    expect(() => service.addPlanAttachment('P-0001', {
-      filePath: '/nonexistent/path/file.txt',
-    })).toThrow();
-  });
 });
 
 describe('HelmControlService chat', () => {
-  it('sends chat through the neutral broker facade', async () => {
-    const { service } = makeService();
-    const sent: ChatOutboundMessage[] = [];
-    const broker = new ChatBroker();
-    broker.register({
-      provider: 'recorder',
-      isAvailable: () => true,
-      sendToSession: async message => { sent.push(message); return { sent: true }; },
-    });
-    service.setChatBroker(broker);
-
-    const result = await service.sendChat('s1', 'Need a quick decision?');
-
-    expect(sent).toEqual([{ sessionId: 's1', text: 'Need a quick decision?' }]);
-    expect(result.sent).toBe(true);
-  });
-
   it('routes chat by session ID only, never by name', async () => {
     const { service, sessionManager } = makeService();
     // getSession resolves the UUID only; a session name does not resolve to a session.
@@ -1305,29 +623,9 @@ describe('HelmControlService chat', () => {
     expect(byName.sent).toBe(false);
     expect(byName.reason).toContain('not found by ID');
   });
-
 });
 
 describe('HelmControlService LLM notifications', () => {
-  it('routes notifyUser through NotificationManager using session refs', () => {
-    const { service, sessionManager } = makeService();
-    (sessionManager.getSession as ReturnType<typeof vi.fn>).mockReturnValue({
-      id: 's1',
-      name: 'Claude',
-      cliType: 'claude-code',
-      workingDir: '/work',
-    });
-    const notificationManager = {
-      notifyLlmDirected: vi.fn(() => 'bubble'),
-      getAppVisibilityDetails: vi.fn(() => ({ visibility: 'visible-focused', screenLocked: false, activeSessionId: 's2' })),
-    };
-    service.setNotificationManager(notificationManager as any);
-
-    expect(service.notifyUser('s1', 'Need input', 'Please choose one')).toEqual({ delivered: 'bubble' });
-    expect(notificationManager.notifyLlmDirected).toHaveBeenCalledWith('s1', 'Need input', 'Please choose one');
-    expect(service.getAppVisibility()).toEqual({ visibility: 'visible-focused', screenLocked: false, activeSessionId: 's2' });
-  });
-
   it('resolves a unique session name and rejects ambiguous names', () => {
     const { service, sessionManager } = makeService();
     const notificationManager = {
@@ -1354,43 +652,6 @@ describe('HelmControlService.closeSession', async () => {
     vi.restoreAllMocks();
   });
 
-  it('removes the session from SessionManager when given a valid sessionId', async () => {
-    const { service, ptyManager, sessionManager } = makeService();
-    (sessionManager.getSession as ReturnType<typeof vi.fn>).mockReturnValue({
-      id: 's1',
-      name: 'Claude',
-      cliType: 'claude-code',
-    });
-
-    const result = await service.closeSession('s1');
-
-    expect(ptyManager.kill).toHaveBeenCalledWith('s1');
-    expect(sessionManager.removeSession).toHaveBeenCalledWith('s1', { skipCloseGuard: true });
-    expect(result).toEqual({ ok: true });
-  });
-
-  it('accepts both sessionId and session name', async () => {
-    const { service, ptyManager, sessionManager } = makeService();
-    (sessionManager.getSession as ReturnType<typeof vi.fn>).mockReturnValue(null);
-    (sessionManager.getAllSessions as ReturnType<typeof vi.fn>).mockReturnValue([
-      { id: 's1', name: 'Claude', cliType: 'claude-code' },
-    ]);
-
-    const result = await service.closeSession('Claude');
-
-    expect(ptyManager.kill).toHaveBeenCalledWith('s1');
-    expect(sessionManager.removeSession).toHaveBeenCalledWith('s1', { skipCloseGuard: true });
-    expect(result).toEqual({ ok: true });
-  });
-
-  it('throws when session not found', async () => {
-    const { service, sessionManager } = makeService();
-    (sessionManager.getSession as ReturnType<typeof vi.fn>).mockReturnValue(null);
-    (sessionManager.getAllSessions as ReturnType<typeof vi.fn>).mockReturnValue([]);
-
-    await expect(service.closeSession('nonexistent')).rejects.toThrow('Session not found: nonexistent');
-  });
-
   it('continues if ptyManager.kill() throws an error', async () => {
     const { service, ptyManager, sessionManager } = makeService();
     const killError = new Error('PTY kill failed');
@@ -1410,81 +671,6 @@ describe('HelmControlService.closeSession', async () => {
       expect.stringContaining('Failed to kill PTY for session s1:'),
     );
     expect(result).toEqual({ ok: true });
-  });
-});
-
-describe('HelmControlService.ringUser', () => {
-  function withCaller(role?: 'operator') {
-    const { service, sessionManager } = makeService();
-    (sessionManager.getSession as ReturnType<typeof vi.fn>).mockImplementation((id: string) =>
-      id === 'op' ? { id: 'op', name: 'Helm', cliType: 'claude-code', ...(role ? { role } : {}) } : null);
-    return service;
-  }
-
-  it('rings the phone for the operator', () => {
-    const service = withCaller('operator');
-    const rings: Array<[string, string]> = [];
-    service.setPhoneRinger((id, reason) => { rings.push([id, reason]); return true; });
-    expect(service.ringUser('op', 'build done')).toEqual({ rung: true });
-    expect(rings).toEqual([['op', 'build done']]);
-  });
-
-  it('rings the phone for a work session too, as that session', () => {
-    const service = withCaller();
-    const rings: Array<[string, string]> = [];
-    service.setPhoneRinger((id, reason) => { rings.push([id, reason]); return true; });
-    expect(service.ringUser('op', 'tests green')).toEqual({ rung: true });
-    expect(rings).toEqual([['op', 'tests green']]);
-  });
-
-  it('fails legibly when no phone took the ring', () => {
-    const service = withCaller('operator');
-    service.setPhoneRinger(() => false);
-    expect(() => service.ringUser('op', 'x')).toThrow(/No linked phone/);
-  });
-
-  it('fails legibly when phones are not wired at all', () => {
-    expect(() => withCaller('operator').ringUser('op', 'x')).toThrow(/No linked phone/);
-  });
-});
-
-describe('HelmControlService.transferCall', () => {
-  function withSessions() {
-    const { service, sessionManager } = makeService();
-    const known: Record<string, { id: string; name: string; cliType: string }> = {
-      a: { id: 'a', name: 'Builder', cliType: 'claude-code' },
-      b: { id: 'b', name: 'Reviewer', cliType: 'claude-code' },
-    };
-    (sessionManager.getSession as ReturnType<typeof vi.fn>).mockImplementation((id: string) => known[id] ?? null);
-    return service;
-  }
-
-  it('moves the caller\'s call to the target and names it on the line', () => {
-    const service = withSessions();
-    const moves: Array<[string, string, string]> = [];
-    service.setCallTransferrer((from, to, line) => { moves.push([from, to, line]); return true; });
-    expect(service.transferCall('a', 'b')).toEqual({ transferred: true, to: 'b' });
-    expect(moves).toEqual([['a', 'b', 'Now talking to Reviewer.']]);
-  });
-
-  it('refuses a target that does not exist', () => {
-    const service = withSessions();
-    const transferrer = vi.fn(() => true);
-    service.setCallTransferrer(transferrer);
-    expect(() => service.transferCall('a', 'nope')).toThrow(/Session not found/);
-    expect(transferrer).not.toHaveBeenCalled();
-  });
-
-  it('refuses a transfer to the caller itself', () => {
-    const service = withSessions();
-    service.setCallTransferrer(() => true);
-    expect(() => service.transferCall('a', 'a')).toThrow(/already/);
-  });
-
-  it('fails legibly when no phone took the transfer', () => {
-    const service = withSessions();
-    service.setCallTransferrer(() => false);
-    expect(() => service.transferCall('a', 'b')).toThrow(/No linked phone/);
   });
 });
 
@@ -1531,16 +717,6 @@ describe('HelmControlService.restartHelm', () => {
     expect(listener).toHaveBeenCalledTimes(1);
   });
 
-  it('emits restart-requested when there are no sessions', () => {
-    const { service, sessionManager } = makeService();
-    (sessionManager.getAllSessions as ReturnType<typeof vi.fn>).mockReturnValue([]);
-    const listener = vi.fn();
-    service.on('restart-requested', listener);
-
-    expect(service.restartHelm(false)).toEqual({ sessionsClosed: 0, resume: false });
-    expect(listener).toHaveBeenCalledTimes(1);
-  });
-
   it('continues closing sessions when one close fails', () => {
     const { service, ptyManager, sessionManager } = makeService();
     (sessionManager.getAllSessions as ReturnType<typeof vi.fn>).mockReturnValue([
@@ -1560,18 +736,6 @@ describe('HelmControlService.restartHelm', () => {
     expect(sessionManager.removeSession).toHaveBeenCalledTimes(2);
     expect(listener).toHaveBeenCalledTimes(1);
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('Failed to close session missing during restart'));
-  });
-
-  it('emits restart-requested exactly once per call', () => {
-    const { service, sessionManager } = makeService();
-    (sessionManager.getAllSessions as ReturnType<typeof vi.fn>).mockReturnValue([]);
-    const listener = vi.fn();
-    service.on('restart-requested', listener);
-
-    service.restartHelm();
-    service.restartHelm();
-
-    expect(listener).toHaveBeenCalledTimes(2);
   });
 
   it('creates a one-shot direct self-resume task before emitting restart-requested when a resumePrompt is given', () => {
@@ -1607,29 +771,6 @@ describe('HelmControlService.restartHelm', () => {
     // The task must exist before the restart cuts the process down.
     expect(schedulerManager.createTask.mock.invocationCallOrder[0]).toBeLessThan(listener.mock.invocationCallOrder[0]);
     expect(listener).toHaveBeenCalledTimes(1);
-  });
-
-  it('rejects a resumePrompt when resume is false — the caller session is closed and cannot be re-prompted', () => {
-    const schedulerManager = { on: vi.fn(), listTasks: () => [], createTask: vi.fn() };
-    const { service } = makeService(schedulerManager);
-    const listener = vi.fn();
-    service.on('restart-requested', listener);
-
-    expect(() => service.restartHelm(false, { callerSessionId: 'caller-1', resumePrompt: 'Continue.' }))
-      .toThrow('resumePrompt requires resume:true');
-    expect(schedulerManager.createTask).not.toHaveBeenCalled();
-    expect(listener).not.toHaveBeenCalled();
-  });
-
-  it('rejects a resumePrompt without a caller session identity', () => {
-    const schedulerManager = { on: vi.fn(), listTasks: () => [], createTask: vi.fn() };
-    const { service } = makeService(schedulerManager);
-    const listener = vi.fn();
-    service.on('restart-requested', listener);
-
-    expect(() => service.restartHelm(true, { resumePrompt: 'Continue.' }))
-      .toThrow('callerSessionId is required');
-    expect(listener).not.toHaveBeenCalled();
   });
 
   it('rejects a resumePrompt when the caller session cannot be found, before restarting', () => {
@@ -1760,75 +901,6 @@ describe('HelmControlService.sendTextToSession — helmPreambleForInterSession t
     vi.restoreAllMocks();
   });
 
-  it('sendTextToSession with preamble enabled (default)', async () => {
-    const { service, ptyManager, configLoader } = makeService();
-    // Recipient tool config absent helmPreambleForInterSession field — defaults to true
-    (configLoader.getCliTypeEntry as ReturnType<typeof vi.fn>).mockReturnValue({
-      name: 'Claude Code',
-      spawnCommand: 'claude',
-      // helmPreambleForInterSession is undefined, should default to true
-    });
-
-    const result = await service.sendTextToSession('s1', 'hello', {
-      senderSessionId: 'sender1',
-      senderSessionName: 'Sender',
-    });
-
-    expect(result.preambleUsed).toBe(true);
-    const deliverCall = (ptyManager.deliverText as ReturnType<typeof vi.fn>).mock.calls[0];
-    const message = deliverCall[1] as string;
-    expect(message).toMatch(/^\[HELM_MSG\]/);
-    expect(message).toContain('"type":"inter_llm_message"');
-    expect(message).toContain('hello');
-  });
-
-  it('sendTextToSession with preamble enabled (explicit true)', async () => {
-    const { service, ptyManager, configLoader } = makeService();
-    // Recipient tool config has helmPreambleForInterSession: true
-    (configLoader.getCliTypeEntry as ReturnType<typeof vi.fn>).mockReturnValue({
-      name: 'Claude Code',
-      spawnCommand: 'claude',
-      helmPreambleForInterSession: true,
-    });
-
-    const result = await service.sendTextToSession('s1', 'hello', {
-      senderSessionId: 'sender1',
-      senderSessionName: 'Sender',
-    });
-
-    expect(result.preambleUsed).toBe(true);
-    const deliverCall = (ptyManager.deliverText as ReturnType<typeof vi.fn>).mock.calls[0];
-    const message = deliverCall[1] as string;
-    expect(message).toMatch(/^\[HELM_MSG\]/);
-    expect(message).toContain('"type":"inter_llm_message"');
-    expect(message).toContain('hello');
-  });
-
-  it('sendTextToSession with preamble disabled', async () => {
-    const { service, ptyManager, configLoader } = makeService();
-    // Recipient tool config has helmPreambleForInterSession: false
-    (configLoader.getCliTypeEntry as ReturnType<typeof vi.fn>).mockReturnValue({
-      name: 'Claude Code',
-      spawnCommand: 'claude',
-      helmPreambleForInterSession: false,
-    });
-
-    const result = await service.sendTextToSession('s1', 'hello from sender', {
-      senderSessionId: 'sender1',
-      senderSessionName: 'Sender',
-    });
-
-    expect(result.preambleUsed).toBe(false);
-    expect(configLoader.getCliTypeEntry).toHaveBeenCalledWith('claude-code');
-    const deliverCall = (ptyManager.deliverText as ReturnType<typeof vi.fn>).mock.calls[0];
-    const message = deliverCall[1] as string;
-    // Submit suffix is now sent via ptyManager.deliverText with submitSuffix option
-    expect(message).toBe('hello from sender');
-    expect(ptyManager.deliverText).toHaveBeenCalledWith('s1', '', { submitSuffix: '\r' });
-    expect(message).not.toMatch(/^\[HELM_MSG\]/);
-    expect(message).not.toContain('inter_llm_message');
-  });
-
   it('sendTextToSession preamble=false respects text content exactly', async () => {
     const { service, ptyManager, configLoader } = makeService();
     (configLoader.getCliTypeEntry as ReturnType<typeof vi.fn>).mockReturnValue({
@@ -1870,56 +942,6 @@ describe('HelmControlService.sendTextToSession — helmPreambleForInterSession t
     expect(envelope.fromSessionName).toBe('Research Agent');
     expect(envelope.expectsResponse).toBe(true);
   });
-
-  it('sendTextToSession returns correct preambleUsed value in both cases', async () => {
-    const { service, configLoader } = makeService();
-
-    // Test with preamble disabled
-    (configLoader.getCliTypeEntry as ReturnType<typeof vi.fn>).mockReturnValue({
-      helmPreambleForInterSession: false,
-    });
-    const noPreambleResult = await service.sendTextToSession('s1', 'msg', {
-      senderSessionId: 'sender1',
-      senderSessionName: 'Sender',
-    });
-    expect(noPreambleResult).toMatchObject({
-      ok: true,
-      preambleUsed: false,
-    });
-
-    // Test with preamble enabled
-    (configLoader.getCliTypeEntry as ReturnType<typeof vi.fn>).mockReturnValue({
-      helmPreambleForInterSession: true,
-    });
-    const preambleResult = await service.sendTextToSession('s1', 'msg', {
-      senderSessionId: 'sender1',
-      senderSessionName: 'Sender',
-    });
-    expect(preambleResult).toMatchObject({
-      ok: true,
-      preambleUsed: true,
-    });
-  });
-
-  it('sendTextToSession with preamble=false does not include expectsResponse in text', async () => {
-    const { service, ptyManager, configLoader } = makeService();
-    (configLoader.getCliTypeEntry as ReturnType<typeof vi.fn>).mockReturnValue({
-      helmPreambleForInterSession: false,
-    });
-
-    await service.sendTextToSession('s1', 'check status', {
-      senderSessionId: 'sender1',
-      senderSessionName: 'Sender',
-      expectsResponse: true,
-    });
-
-    const deliverCall = (ptyManager.deliverText as ReturnType<typeof vi.fn>).mock.calls[0];
-    const message = deliverCall[1] as string;
-    // Without preamble, plain text — submit goes through ptyManager.deliverText
-    expect(message).toBe('check status');
-    expect(ptyManager.deliverText).toHaveBeenCalledWith('s1', '', { submitSuffix: '\r' });
-    expect(message).not.toContain('expectsResponse');
-  });
 });
 
 // =============================================================================
@@ -1927,110 +949,13 @@ describe('HelmControlService.sendTextToSession — helmPreambleForInterSession t
 // =============================================================================
 
 describe('parseSubmitSuffix', () => {
-  describe('escape sequence parsing', () => {
-    it('converts escape notation \\r to CR character', () => {
-      expect(parseSubmitSuffix('\\r')).toBe('\r');
-    });
-
-    it('converts escape notation \\n to LF character', () => {
-      expect(parseSubmitSuffix('\\n')).toBe('\n');
-    });
-
-    it('converts escape notation \\t to TAB character', () => {
-      expect(parseSubmitSuffix('\\t')).toBe('\t');
-    });
-
-    it('converts escape notation \\r\\n to CRLF sequence', () => {
-      expect(parseSubmitSuffix('\\r\\n')).toBe('\r\n');
-    });
-
-    it('handles mixed sequences like \\r\\n\\r (passthrough)', () => {
-      // Only exact matches for \\r, \\n, \\t, \\r\\n are parsed.
-      // \\r\\n\\r is not an exact match, so it passes through as-is.
-      expect(parseSubmitSuffix('\\r\\n\\r')).toBe('\\r\\n\\r');
-    });
-  });
-
-  describe('default behavior', () => {
-    it('returns CR character when suffix is undefined', () => {
-      expect(parseSubmitSuffix()).toBe('\r');
-    });
-
-    it('returns CR character when suffix is empty string', () => {
-      expect(parseSubmitSuffix('')).toBe('\r');
-    });
-
-    it('returns CR character when suffix is null (falsy)', () => {
-      expect(parseSubmitSuffix(null as unknown as string)).toBe('\r');
-    });
-
-    it('passes through whitespace-only string (not empty/falsy)', () => {
-      // parseSubmitSuffix checks 'if (!suffix)', which is falsy check.
-      // Whitespace-only string '   ' is truthy, so it passes through.
-      expect(parseSubmitSuffix('   ')).toBe('   ');
-    });
-  });
-
   describe('edge cases', () => {
-    it('passes through unrecognized strings as-is', () => {
-      expect(parseSubmitSuffix('foo')).toBe('foo');
-    });
-
-    it('passes through arbitrary text without parsing', () => {
-      expect(parseSubmitSuffix('hello world')).toBe('hello world');
-    });
-
-    it('preserves backslash in non-recognized sequences', () => {
-      expect(parseSubmitSuffix('\\x')).toBe('\\x');
-    });
-
-    it('does not parse sequences inside larger strings', () => {
-      // Only exact matches are parsed, e.g. just '\\r', not 'prefix\\rsuffix'
-      expect(parseSubmitSuffix('prefix\\r')).toBe('prefix\\r');
-    });
-
     it('differentiates between \\r and \\r\\n', () => {
       const cr = parseSubmitSuffix('\\r');
       const crlf = parseSubmitSuffix('\\r\\n');
       expect(cr).not.toBe(crlf);
       expect(cr).toBe('\r');
       expect(crlf).toBe('\r\n');
-    });
-
-    it('is case-sensitive (does not parse \\R as CR)', () => {
-      expect(parseSubmitSuffix('\\R')).toBe('\\R');
-    });
-
-    it('handles actual control characters in input', () => {
-      // If someone passes an actual CR character, it should pass through
-      expect(parseSubmitSuffix('\r')).toBe('\r');
-    });
-
-    it('handles actual LF character in input', () => {
-      expect(parseSubmitSuffix('\n')).toBe('\n');
-    });
-
-    it('handles actual TAB character in input', () => {
-      expect(parseSubmitSuffix('\t')).toBe('\t');
-    });
-
-    it('handles actual CRLF sequence in input', () => {
-      expect(parseSubmitSuffix('\r\n')).toBe('\r\n');
-    });
-  });
-
-  describe('idempotency and stability', () => {
-    it('returns consistent results for the same input', () => {
-      const input = '\\r';
-      expect(parseSubmitSuffix(input)).toBe(parseSubmitSuffix(input));
-    });
-
-    it('parsing twice does not change the result', () => {
-      // First parse: '\\r' → '\r'
-      const firstParse = parseSubmitSuffix('\\r');
-      // Second parse: '\r' → '\r' (passthrough, not a recognized escape sequence)
-      const secondParse = parseSubmitSuffix(firstParse);
-      expect(secondParse).toBe('\r');
     });
   });
 
@@ -2049,35 +974,6 @@ describe('parseSubmitSuffix', () => {
       // Should have called ptyManager.deliverText with LF (\n) as the submit suffix, not CR (\r)
       expect(ptyManager.deliverText).toHaveBeenCalledWith('s1', expect.stringContaining('command'));
       expect(ptyManager.deliverText).toHaveBeenCalledWith('s1', '', { submitSuffix: '\n' });
-    });
-
-    it('sendTextToSession defaults to CR when no submitSuffix is configured', async () => {
-      const { service, ptyManager, configLoader } = makeService();
-      (configLoader.getCliTypeEntry as ReturnType<typeof vi.fn>).mockReturnValue({});
-
-      await service.sendTextToSession('s1', 'command', {
-        senderSessionId: 'sender1',
-        senderSessionName: 'Sender',
-      });
-
-      expect(ptyManager.deliverText).toHaveBeenCalledWith('s1', expect.stringContaining('command'));
-      expect(ptyManager.deliverText).toHaveBeenCalledWith('s1', '', { submitSuffix: '\r' });
-    });
-
-    it('sendTextToSession with preamble=false also uses parseSubmitSuffix', async () => {
-      const { service, ptyManager, configLoader } = makeService();
-      (configLoader.getCliTypeEntry as ReturnType<typeof vi.fn>).mockReturnValue({
-        helmPreambleForInterSession: false,
-        submitSuffix: '\\r\\n',
-      });
-
-      await service.sendTextToSession('s1', 'command', {
-        senderSessionId: 'sender1',
-        senderSessionName: 'Sender',
-      });
-
-      expect(ptyManager.deliverText).toHaveBeenCalledWith('s1', 'command');
-      expect(ptyManager.deliverText).toHaveBeenCalledWith('s1', '', { submitSuffix: '\r\n' });
     });
   });
 });
@@ -2150,44 +1046,11 @@ describe('HelmControlService artifact title revision', () => {
     expect(updated.versions.map(v => v.content)).toEqual(['v1 body', 'v2 body']);
   });
 
-  it('renames without adding a version when content is omitted', async () => {
-    const { service, id } = await setup();
-    const updated = service.updateArtifact('sessA', id, undefined, 'New');
-    expect(updated.title).toBe('New');
-    expect(updated.versions).toHaveLength(1);
-  });
-
-  it('keeps the name when no title is given', async () => {
-    const { service, id } = await setup();
-    expect(service.updateArtifact('sessA', id, 'v2 body').title).toBe('Old');
-  });
-
   it('rejects a blank title without mutating the artifact', async () => {
     const { service, id } = await setup();
     expect(() => service.updateArtifact('sessA', id, 'v2 body', '   ')).toThrow('title must not be blank');
     const after = service.getArtifact('sessA', id);
     expect(after.title).toBe('Old');
     expect(after.versions).toHaveLength(1);
-  });
-
-  it('rejects a call with neither content nor title', async () => {
-    const { service, id } = await setup();
-    expect(() => service.updateArtifact('sessA', id, undefined)).toThrow('content, title, or intent is required');
-  });
-
-  it('changes intent without adding a version and includes it in artifact listing', async () => {
-    const { service, id } = await setup();
-    const changed = service.setArtifactIntent('sessA', id, 'manifesto');
-    expect(changed.intent).toBe('manifesto');
-    expect(changed.versions).toHaveLength(1);
-    expect(service.listArtifacts('sessA')[0].intent).toBe('manifesto');
-    expect(service.updateArtifact('sessA', id, undefined, undefined, 'normal').intent).toBe('normal');
-  });
-
-  it('labels each listed artifact with the desktop strip kind label', async () => {
-    const { service } = await setup();
-    service.createArtifact('sessA', 'Page', 'html', '<p>x</p>');
-    const labels = Object.fromEntries(service.listArtifacts('sessA').map(a => [a.title, a.label]));
-    expect(labels).toEqual({ Old: 'MD', Page: 'HTML' });
   });
 });

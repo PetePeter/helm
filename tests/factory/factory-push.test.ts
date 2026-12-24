@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { HARD_DENY_TOOLS } from '../../src/mcp/peer/inbound-call-gate.js';
-import { commit, sh, team } from './factory-harness.js';
+import { commit, sh, team, trunkTeam } from './factory-harness.js';
 
 vi.mock('../../src/utils/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -11,9 +11,9 @@ vi.mock('../../src/utils/logger.js', () => ({
 
 vi.setConfig({ testTimeout: 60_000 });
 
-/** A team whose target branch tracks a bare remote; `ahead` lands a commit on the remote from another clone first. */
+/** A team whose target branch tracks a bare remote; `ahead` lands a commit on the remote from another clone first. `land` lands the worker on the target. */
 async function remoteTeam(ahead?: { file: string; content: string }) {
-  const t = await team({ pushToRemote: true });
+  const t = await trunkTeam({ pushToRemote: true });
   const remote = join(t.h.workDir, '..', 'remote.git');
   mkdirSync(remote);
   sh(remote, 'init', '-q', '--bare', '-b', 'main');
@@ -21,21 +21,20 @@ async function remoteTeam(ahead?: { file: string; content: string }) {
   sh(t.h.workDir, 'push', '-q', '-u', 'origin', 'main');
   if (ahead) {
     const other = join(t.h.workDir, '..', 'other');
-    sh(join(t.h.workDir, '..'), 'clone', '-q', remote, other);
-    sh(other, 'config', 'user.email', 'o@x'); sh(other, 'config', 'user.name', 'o');
+    sh(join(t.h.workDir, '..'), 'clone', '-q', '-c', 'user.email=o@x', '-c', 'user.name=o', remote, other);
     commit(other, ahead.file, ahead.content);
     sh(other, 'push', '-q', 'origin', 'main');
   }
-  await t.merge(t.sm.sessionId, t.worker.sessionId);
+  const land = () => t.merge(t.sm.sessionId, t.worker.sessionId);
   const push = (caller: string) => t.h.service.factoryPush(caller);
   const lastMerge = () => t.h.factories.list()[0].merges!.at(-1)!;
-  return { ...t, remote, push, lastMerge };
+  return { ...t, remote, land, push, lastMerge };
 }
 
 describe('factory_push: the factory manager retries a failed push', () => {
   it('merges the remote that moved ahead into the target, pushes, and flips the merge entry to pushed', async () => {
     const t = await remoteTeam({ file: 'news.txt', content: 'from elsewhere\n' });
-    const landed = await t.merge(t.fm.id, t.sm.sessionId);
+    const landed = await t.land();
     expect(landed.steps.find(s => s.step === 'push')).toMatchObject({ ok: false, detail: expect.stringContaining('factory_push') });
     expect(t.lastMerge()).toMatchObject({ state: 'merged', push: 'failed' });
     const sha = t.lastMerge().sha;
@@ -45,14 +44,14 @@ describe('factory_push: the factory manager retries a failed push', () => {
     expect(sh(t.remote, 'rev-parse', 'main')).toBe(sh(t.h.workDir, 'rev-parse', 'main'));
     expect(readFileSync(join(t.h.workDir, 'news.txt'), 'utf8')).toBe('from elsewhere\n');
     expect(existsSync(join(t.h.workDir, 'cart.txt'))).toBe(true);
-    expect(t.h.factories.list()[0].merges).toHaveLength(2); // the SM's merge into main kept its entry: no new one
+    expect(t.h.factories.list()[0].merges).toHaveLength(1); // the landing kept its entry: no new one
     expect(t.lastMerge()).toMatchObject({ state: 'merged', sha, push: 'ok' });
     expect(t.lastMerge()).not.toHaveProperty('error');
   });
 
   it('stops on a conflict with the remote: aborts, names the files, leaves the entry failed and the checkout clean', async () => {
     const t = await remoteTeam({ file: 'cart.txt', content: 'their cart\n' });
-    await t.merge(t.fm.id, t.sm.sessionId);
+    await t.land();
     const head = sh(t.h.workDir, 'rev-parse', 'main');
 
     const result = await t.push(t.fm.id);
@@ -69,19 +68,6 @@ describe('factory_push: the factory manager retries a failed push', () => {
     t.h.factories.setPaused(t.factory.id, true);
     await expect(t.push(t.fm.id)).rejects.toThrow(/paused by the user/);
     expect(HARD_DENY_TOOLS.has('factory_push')).toBe(true);
-  });
-
-  it('pushes any time, with no failed push, so progress on the target reaches the remote', async () => {
-    const t = await remoteTeam();
-    await t.merge(t.fm.id, t.sm.sessionId);
-    expect(t.lastMerge()).toMatchObject({ push: 'ok' });
-    commit(t.h.workDir, 'later.txt', 'saved\n');
-    expect(sh(t.remote, 'rev-parse', 'main')).not.toBe(sh(t.h.workDir, 'rev-parse', 'main'));
-
-    const result = await t.push(t.fm.id);
-    expect(result.ok).toBe(true);
-    expect(sh(t.remote, 'rev-parse', 'main')).toBe(sh(t.h.workDir, 'rev-parse', 'main'));
-    expect(t.lastMerge()).toMatchObject({ push: 'ok' });
   });
 });
 

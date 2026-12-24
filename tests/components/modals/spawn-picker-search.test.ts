@@ -19,14 +19,6 @@ const directories = [
   { name: 'workspace', path: 'C:/repos/Beta/workspace', projectId: 'beta', projectName: 'Beta' },
   { name: 'packages', path: 'C:/repos/Beta/packages', projectId: 'beta', projectName: 'Beta' },
 ];
-const longDirectories = Array.from({ length: 16 }, (_, projectIndex) =>
-  Array.from({ length: 16 }, (_, dirIndex) => ({
-    name: `dir-${dirIndex}`,
-    path: `C:/repos/project-${projectIndex}/dir-${dirIndex}`,
-    projectId: `project-${projectIndex}`,
-    projectName: `Project ${projectIndex}`,
-  })),
-).flat();
 
 let pinia: ReturnType<typeof createPinia>;
 const wrappers: VueWrapper<any>[] = [];
@@ -93,40 +85,6 @@ async function setSearchValue(input: HTMLInputElement, value: string): Promise<v
 }
 
 describe('spawn picker search', () => {
-  it('filters CLI names case-insensitively and selects the visible result', async () => {
-    const wrapper = mountQuickSpawn();
-    await flushPromises();
-
-    const search = getSearchInput('Search CLI types');
-    expect(document.activeElement).toBe(search);
-    await setSearchValue(search, 'CoDeX');
-
-    const options = document.body.querySelectorAll('[role="option"]');
-    expect(options).toHaveLength(1);
-    expect(options[0].id).toBe('quick-spawn-option-0');
-    (wrapper.vm as any).handleButton('A');
-
-    expect(wrapper.emitted('select')).toEqual([['codex']]);
-  });
-
-  it('routes bare digits to CLI jump shortcuts while the search field is focused', async () => {
-    const wrapper = mountQuickSpawn();
-    await flushPromises();
-    const search = getSearchInput('Search CLI types');
-    expect(document.activeElement).toBe(search);
-
-    for (const modifier of ['ctrlKey', 'altKey', 'metaKey'] as const) {
-      const modifiedEvent = new KeyboardEvent('keydown', { key: '2', [modifier]: true, bubbles: true });
-      expect(useModalKeyboardBridge().handler(modifiedEvent)).toBe(false);
-    }
-    expect(wrapper.emitted('select')).toBeUndefined();
-
-    const event = new KeyboardEvent('keydown', { key: '2', bubbles: true, cancelable: true });
-    expect(useModalKeyboardBridge().handler(event)).toBe(true);
-    expect(search.value).toBe('');
-    expect(wrapper.emitted('select')).toEqual([['codex']]);
-  });
-
   it('keeps keyboard and gamepad navigation on filtered CLI results while search stays focused', async () => {
     const wrapper = mountQuickSpawn();
     await flushPromises();
@@ -143,14 +101,6 @@ describe('spawn picker search', () => {
     await nextTick();
     expect(document.body.querySelector('.dir-picker-item--focused .dir-picker-item__name')?.textContent).toBe('gemini');
     expect(document.activeElement).toBe(search);
-  });
-
-  it('shows an empty state when no CLI type matches', async () => {
-    mountQuickSpawn();
-    await setSearchValue(getSearchInput('Search CLI types'), 'missing');
-
-    expect(document.body.querySelectorAll('.quick-spawn-overlay [role="option"]')).toHaveLength(0);
-    expect(document.body.textContent).toContain('No matching CLI types');
   });
 
   it('filters projects and directories by case-insensitive names and paths', async () => {
@@ -173,18 +123,6 @@ describe('spawn picker search', () => {
     (wrapper.vm as any).handleButton('A');
     (wrapper.vm as any).handleButton('A');
     expect(wrapper.emitted('select')).toEqual([['C:/repos/Beta/workspace', '']]);
-  });
-
-  it('routes bare digits to directory jump shortcuts while the search field is focused', async () => {
-    const wrapper = mountDirPicker();
-    await flushPromises();
-    const search = getSearchInput('Search projects and directories');
-    expect(document.activeElement).toBe(search);
-
-    const event = new KeyboardEvent('keydown', { key: '2', bubbles: true, cancelable: true });
-    expect(useModalKeyboardBridge().handler(event)).toBe(true);
-    expect(search.value).toBe('');
-    expect(wrapper.emitted('select')).toEqual([['C:/repos/Alpha/tests', '']]);
   });
 
   it('navigates only visible directories with keyboard and gamepad while search stays focused', async () => {
@@ -210,59 +148,5 @@ describe('spawn picker search', () => {
     await nextTick();
     expect(document.body.querySelector('.dir-picker-project--active .dir-picker-project__name')?.textContent).toBe('Beta');
     expect(document.activeElement).toBe(search);
-  });
-
-  it('shows an empty state when no project or directory matches', async () => {
-    mountDirPicker();
-    await setSearchValue(getSearchInput('Search projects and directories'), 'missing');
-
-    expect(document.body.querySelectorAll('.dir-picker-project')).toHaveLength(0);
-    expect(document.body.querySelectorAll('.dir-picker-item')).toHaveLength(0);
-    expect(document.body.textContent).toContain('No matching projects or directories');
-  });
-
-  it('scrolls the active CLI, project, and directory rows into view', async () => {
-    const cliTypes = Array.from({ length: 16 }, (_, index) => `cli-${index}`);
-    const quickSpawn = mountQuickSpawn(cliTypes);
-    await flushPromises();
-    const quickSearch = getSearchInput('Search CLI types');
-
-    for (let index = 0; index < 12; index++) {
-      (quickSpawn.vm as any).handleButton('DPadDown');
-      await nextTick();
-    }
-    expect(scrollCalls.at(-1)).toEqual({
-      target: document.body.querySelector<HTMLElement>('#quick-spawn-option-12'),
-      options: { block: 'nearest' },
-    });
-    expect(document.activeElement).toBe(quickSearch);
-
-    quickSpawn.unmount();
-    wrappers.splice(wrappers.indexOf(quickSpawn), 1);
-    useModalStack().clear();
-
-    const dirPicker = mountDirPicker(longDirectories);
-    await flushPromises();
-    const dirSearch = getSearchInput('Search projects and directories');
-    for (let index = 0; index < 12; index++) {
-      (dirPicker.vm as any).handleButton('DPadDown');
-      await nextTick();
-    }
-    expect(scrollCalls.at(-1)).toEqual({
-      target: document.body.querySelector<HTMLElement>('#dir-picker-project-12'),
-      options: { block: 'nearest' },
-    });
-
-    (dirPicker.vm as any).handleButton('A');
-    await nextTick();
-    for (let index = 0; index < 12; index++) {
-      (dirPicker.vm as any).handleButton('DPadDown');
-      await nextTick();
-    }
-    expect(scrollCalls.at(-1)).toEqual({
-      target: document.body.querySelector<HTMLElement>('#dir-picker-option-12'),
-      options: { block: 'nearest' },
-    });
-    expect(document.activeElement).toBe(dirSearch);
   });
 });

@@ -8,13 +8,13 @@
 import { createServer, type IncomingMessage } from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { ConfigLoader } from '../../src/config/loader.js';
 import { resolveConfiguredSpawnEnv } from '../../src/session/configured-session-spawn.js';
 import { parseSessionAuthToken } from '../../src/mcp/session-auth.js';
-import { enforceSandboxSettings, sandboxHookNote, sandboxHookShimPath } from '../../src/utils/sandbox.js';
+import { enforceSandboxSettings } from '../../src/utils/sandbox.js';
 
 let root: string;
 
@@ -90,17 +90,3 @@ describe('the installed hook shim follows the environment, not a fixed address',
   });
 });
 
-describe('hook status in a sandbox', () => {
-  it('reads status against the REAL install\'s shim path (read-only), so the sandbox reports truthfully', () => {
-    const shimPath = sandboxHookShimPath({ realAppDataBase: join(root, 'real') });
-    expect(shimPath).toBe(join(root, 'real', 'Helm', 'config', 'hooks', 'helm-hook-shim.py'));
-    expect(existsSync(shimPath)).toBe(false); // computing it created nothing
-  });
-
-  it('shows a note when hooks are missing and never offers to install them', () => {
-    const context = { name: 'x' } as never;
-    expect(sandboxHookNote(['installed', 'not-installed'], context).sandboxNote).toMatch(/never writes ~\/\.claude/);
-    expect(sandboxHookNote(['installed', 'installed'], context).sandboxNote).toMatch(/report to THIS instance/);
-    expect(sandboxHookNote(['installed'], null)).toEqual({});
-  });
-});

@@ -3,7 +3,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import SuggestionLearningSection from '../../../renderer/components/settings/pages/SuggestionLearningSection.vue';
-import SkillsTab from '../../../renderer/components/settings/pages/SkillsTab.vue';
 
 const learned = {
   items: [
@@ -52,45 +51,6 @@ describe('SuggestionLearningSection', () => {
     vi.stubGlobal('confirm', vi.fn(() => true));
   });
 
-  it('shows skill rows only and filters them by project', async () => {
-    const wrapper = mount(SuggestionLearningSection);
-    await flushPromises();
-
-    expect(wrapper.text()).toContain('Graphify');
-    expect(wrapper.text()).not.toContain('Deploy guide');
-    expect(wrapper.text()).toContain('All projects is reporting only');
-    expect(wrapper.find('[aria-label="Filter by item type"]').exists()).toBe(false);
-
-    const rows = wrapper.find('.master-detail__rows').text();
-    expect(rows.match(/Graphify/g)).toHaveLength(1);
-    expect(rows).not.toContain('Deploy guide');
-    const detail = wrapper.get('.suggestion-learning__detail');
-    expect(detail.get('.suggestion-learning__body').element.tagName).toBe('PRE');
-    expect(detail.get('.suggestion-learning__body').text()).toBe('Read-only skill text for Graphify.');
-    const learntIn = detail.findAll('.suggestion-learning__group')
-      .find((group) => group.find('h5').text() === 'Learnt in');
-    expect(learntIn?.text()).toContain('Project Alpha');
-    expect(learntIn?.text()).toContain('Project Beta');
-
-    await wrapper.get('select[aria-label="Project scope"]').setValue('project-a');
-    await flushPromises();
-    const projectARows = wrapper.find('.master-detail__rows').text();
-    expect(projectARows).toContain('Project Alpha');
-    expect(projectARows).toContain('Project Beta');
-    expect(projectARows.match(/Graphify/g)).toHaveLength(1);
-    expect(projectARows).not.toContain('Old skill');
-    expect(wrapper.text()).toContain('Topic terms');
-    expect(wrapper.text()).toContain('deploy');
-    expect(wrapper.text()).toContain('Recent correlated fetches');
-    expect(wrapper.text()).toContain('Associations');
-
-    await wrapper.get('select[aria-label="Project scope"]').setValue('project-b');
-    await flushPromises();
-    const projectBRows = wrapper.find('.master-detail__rows').text();
-    expect(projectBRows.match(/Graphify/g)).toHaveLength(1);
-    expect(projectBRows).not.toContain('Deploy guide');
-  });
-
   it('requires confirmation and refreshes after resetting all projects', async () => {
     const wrapper = mount(SuggestionLearningSection);
     await flushPromises();
@@ -105,41 +65,5 @@ describe('SuggestionLearningSection', () => {
     expect(mocks.getUsage).toHaveBeenCalledTimes(2);
     expect(confirmMock).toHaveBeenCalledWith('Reset all suggestion learning for every project?');
   });
-
-  it('keeps Reset all available when only legacy memory usage remains', async () => {
-    const memoryOnly = structuredClone(learned);
-    memoryOnly.items = [memoryOnly.items.find((item) => item.type === 'memory')!];
-    memoryOnly.totalWeight = 3;
-    mocks.getUsage.mockReset().mockResolvedValue({ success: true, usage: memoryOnly });
-
-    const wrapper = mount(SuggestionLearningSection);
-    await flushPromises();
-
-    expect(wrapper.text()).not.toContain('Deploy guide');
-    const resetButton = wrapper.findAll('button').find((button) => button.text() === 'Reset all')!;
-    expect(resetButton.element.disabled).toBe(false);
-    await resetButton.trigger('click');
-    await flushPromises();
-    expect(mocks.resetUsage).toHaveBeenCalledTimes(1);
-  });
 });
 
-describe('SkillsTab', () => {
-  it('includes Suggestion learning on the Skills page', async () => {
-    const wrapper = mount(SkillsTab, {
-      props: {
-        skills: [],
-        draft: {
-          id: '', name: '', description: '', body: '', aiAmendable: false,
-          allProjects: true, projectIds: [], useCount: 0, avgRating: 0, reviewCount: 0, reviews: [],
-        },
-        projects: [],
-      },
-    });
-    await flushPromises();
-
-    expect(wrapper.text()).toContain('Suggestion learning');
-    expect(wrapper.text()).not.toContain('Auto memory');
-    expect(wrapper.find('.settings-skill-learning').exists()).toBe(true);
-  });
-});

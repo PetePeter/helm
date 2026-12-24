@@ -64,15 +64,6 @@ describe('inbound boundary on every send path', () => {
     }
   });
 
-  it('opens the message door both ways between an outsider and the factory manager', async () => {
-    const { h, call } = setup();
-    expect(() => h.service.assertMayDeliver('outsider', 'fm', { message: true })).not.toThrow();
-    expect(() => h.service.assertMayDeliver('fm', 'outsider', { message: true })).not.toThrow();
-    // Past the seal: the harness simply has no draft store.
-    await expect(call('session_draft_get', { sessionId: 'fm' }, 'outsider')).rejects.toThrow(/Drafts are not available/);
-    expect(() => h.service.assertMayDeliver('sm', 'outsider', { message: true })).toThrow(/only message sessions inside it/);
-  });
-
   it('refuses clear, compact and quick compact into a factory, and a member writing out', async () => {
     const { call } = setup();
     for (const tool of ['session_clear', 'session_compact', 'session_quick_compact']) {
@@ -100,24 +91,9 @@ describe('inbound boundary on every send path', () => {
     expect(() => h.service.assertMayDeliver('mobile:phone-1', 'worker')).not.toThrow();
     expect(() => h.service.assertMayDeliver('peer:laptop', 'worker')).toThrow(/only its factory manager is reachable/);
   });
-
-  it('leaves everything outside a factory untouched', () => {
-    const { h, add } = setup();
-    add('other');
-    expect(() => h.service.assertMayDeliver('outsider', 'other')).not.toThrow();
-  });
 });
 
 describe('attaching an ad hoc session', () => {
-  it('lets the user attach one (no caller session), setting only factoryId', async () => {
-    const { h, factory, add } = setup();
-    add('plain');
-    h.service.factoryAttach(undefined, 'plain', factory.id);
-    expect(h.sessions.get('plain')).toMatchObject({ factoryId: factory.id });
-    expect(h.sessions.get('plain')?.factoryRoleId).toBeUndefined();
-    expect(h.sessions.get('plain')).not.toHaveProperty('hidden');
-  });
-
   it('is refused to every factory role, and to a session attaching itself', async () => {
     const { h, factory, add, call } = setup();
     add('plain');

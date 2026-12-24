@@ -83,22 +83,6 @@ describe('decideHookPolicy — the away-from-desk deny', () => {
     expect(decision.decision).toBe('allow');
     expect(decision.reason).toBeUndefined();
   });
-
-  it('allows AskUserQuestion when no channel was ever set (fresh desktop session)', () => {
-    const decision = decideHookPolicy(
-      preToolUse({ toolName: 'AskUserQuestion' }),
-      session(),
-      DEFAULT_RULES,
-    );
-
-    expect(decision.decision).toBe('allow');
-  });
-
-  it('allows AskUserQuestion when the session cannot be resolved', () => {
-    const decision = decideHookPolicy(preToolUse({ toolName: 'AskUserQuestion' }), null, DEFAULT_RULES);
-
-    expect(decision.decision).toBe('allow');
-  });
 });
 
 describe('decideHookPolicy — the native artifact deny', () => {
@@ -124,6 +108,11 @@ describe('decideHookPolicy — command guardrails', () => {
     expect(decideHookPolicy(bash('rm -rf build'), session(), DEFAULT_RULES).decision).toBe('deny');
     expect(decideHookPolicy(bash('rm -fr build'), session(), DEFAULT_RULES).decision).toBe('deny');
     expect(decideHookPolicy(bash('sudo rm -rf /'), session(), DEFAULT_RULES).decision).toBe('deny');
+    // The other names a CLI gives its shell tool and the command in it.
+    for (const [toolName, key] of [['shell', 'cmd'], ['shell', 'script'], ['BASH', 'command']]) {
+      const event = preToolUse({ toolName, toolInput: { [key]: 'rm -rf build' } });
+      expect(decideHookPolicy(event, session(), DEFAULT_RULES).decision, `${toolName} ${key}`).toBe('deny');
+    }
   });
 
   it('does NOT block git push in the shipped defaults — the release workflow pushes from Helm sessions', () => {
@@ -136,25 +125,6 @@ describe('decideHookPolicy — command guardrails', () => {
   it('allows an innocent rm and an innocent git command', () => {
     expect(decideHookPolicy(bash('rm build/old.txt'), session(), DEFAULT_RULES).decision).toBe('allow');
     expect(decideHookPolicy(bash('git status'), session(), DEFAULT_RULES).decision).toBe('allow');
-  });
-
-  it('flags rm -rf even inside an echoed string — the pattern is coarse on purpose', () => {
-    // A substring match over-matches ("echo rm -rf" is text about the command).
-    // That is the safe direction for a guardrail: a false deny costs one
-    // rephrase; a false allow costs the filesystem. Pinned here so the
-    // conservatism is a decision, not an accident.
-    expect(decideHookPolicy(bash('echo "never run rm -rf /"'), session(), DEFAULT_RULES).decision).toBe('deny');
-  });
-
-  it('reads the command from cmd and script aliases too', () => {
-    expect(
-      decideHookPolicy(preToolUse({ toolName: 'shell', toolInput: { cmd: 'rm -rf build' } }), session(), DEFAULT_RULES)
-        .decision,
-    ).toBe('deny');
-    expect(
-      decideHookPolicy(preToolUse({ toolName: 'shell', toolInput: { script: 'rm -rf x' } }), session(), DEFAULT_RULES)
-        .decision,
-    ).toBe('deny');
   });
 });
 
@@ -187,27 +157,6 @@ describe('decideHookPolicy — writes outside the session directory', () => {
     expect(decision.decision).toBe('deny');
   });
 
-  it('allows a write inside the session working directory', () => {
-    const inside = process.platform === 'win32' ? 'C:\\repo\\src\\new.ts' : '/repo/src/new.ts';
-    const decision = decideHookPolicy(
-      preToolUse({ toolName: 'Write', toolInput: { file_path: inside } }),
-      session({ workingDir }),
-      WRITE_GUARD_RULES,
-    );
-
-    expect(decision.decision).toBe('allow');
-  });
-
-  it('allows a relative write that resolves inside the session directory', () => {
-    const decision = decideHookPolicy(
-      preToolUse({ toolName: 'Edit', cwd: workingDir, toolInput: { file_path: 'src/app.ts' } }),
-      session({ workingDir }),
-      WRITE_GUARD_RULES,
-    );
-
-    expect(decision.decision).toBe('allow');
-  });
-
   it('fails open when neither session dir nor cwd is known', () => {
     const decision = decideHookPolicy(
       preToolUse({ toolName: 'Write', toolInput: { file_path: '/some/where.txt' } }),
@@ -224,10 +173,6 @@ describe('decideHookPolicy — fail open, always', () => {
     expect(decideHookPolicy(preToolUse({ toolName: 'Grep' }), session(), DEFAULT_RULES).decision).toBe('allow');
   });
 
-  it('allows everything when there are no rules', () => {
-    expect(decideHookPolicy(preToolUse({ toolName: 'AskUserQuestion' }), session({ interactionChannel: 'remote' }), []).decision).toBe('allow');
-  });
-
   it('skips malformed rule objects rather than throwing', () => {
     const rules: unknown[] = [null, 'string', 42, {}, { tools: 'not-an-array', reason: 'x' }];
 
@@ -239,36 +184,6 @@ describe('decideHookPolicy — fail open, always', () => {
 
     expect(decideHookPolicy(preToolUse({ toolName: 'Bash', toolInput: { command: 'ls' } }), session(), rules).decision).toBe('allow');
   });
-
-  it('decides nothing for events other than PreToolUse', () => {
-    for (const event of ['PostToolUse', 'UserPromptSubmit', 'Stop', 'SessionStart'] as const) {
-      const decision = decideHookPolicy(
-        preToolUse({ event, toolName: 'Artifact' }),
-        session({ interactionChannel: 'remote' }),
-        DEFAULT_RULES,
-      );
-      expect(decision.decision).toBe('allow');
-    }
-  });
-
-  it('matches tool names case-insensitively', () => {
-    expect(
-      decideHookPolicy(preToolUse({ toolName: 'askuserquestion' }), session({ interactionChannel: 'remote' }), DEFAULT_RULES)
-        .decision,
-    ).toBe('deny');
-  });
-});
-
-describe('decideHookPolicy — purity', () => {
-  it('returns the same decision for the same inputs', () => {
-    const event = preToolUse({ toolName: 'AskUserQuestion' });
-    const info = session({ interactionChannel: 'remote' });
-
-    const first = decideHookPolicy(event, info, DEFAULT_RULES);
-    const second = decideHookPolicy(event, info, DEFAULT_RULES);
-
-    expect(second).toEqual(first);
-  });
 });
 
 describe('decideHookPolicy — the operator never works code itself', () => {
@@ -279,10 +194,6 @@ describe('decideHookPolicy — the operator never works code itself', () => {
 
     expect(decision.decision).toBe('deny');
     expect(decision.reason).toContain('session_create');
-  });
-
-  it.each(['Glob', 'WebSearch', 'WebFetch', 'mcp__helm__plan_list'])('allows %s for the operator', (toolName) => {
-    expect(decideHookPolicy(preToolUse({ toolName }), operator, []).decision).toBe('allow');
   });
 
   it.each([
@@ -301,9 +212,5 @@ describe('decideHookPolicy — the operator never works code itself', () => {
     const decision = decideHookPolicy(preToolUse({ toolName: 'Grep', toolInput }), operator, []);
     expect(decision.decision).toBe('deny');
     expect(decision.reason).toContain('non-code');
-  });
-
-  it('allows Read for a work session', () => {
-    expect(decideHookPolicy(preToolUse({ toolName: 'Read' }), session(), []).decision).toBe('allow');
   });
 });

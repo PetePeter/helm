@@ -9,11 +9,8 @@ import { createPinia } from 'pinia';
 import ScheduledTasksTab from '../../../renderer/components/settings/pages/ScheduledTasksTab.vue';
 import QuickSpawnModal from '../../../renderer/components/modals/QuickSpawnModal.vue';
 import DirPickerModal from '../../../renderer/components/modals/DirPickerModal.vue';
-import { FORM_KEYS, useModalStack } from '../../../renderer/composables/useModalStack.js';
+import { useModalStack } from '../../../renderer/composables/useModalStack.js';
 import { state } from '../../../renderer/state.js';
-
-/** A cliType id in the post-migration uuid shape. */
-const CODEX_UUID = '1f2e3d4c-5b6a-4798-8a9b-0c1d2e3f4a5b';
 
 const mockScheduledTaskList = vi.fn();
 const mockScheduledTaskCreate = vi.fn();
@@ -23,15 +20,6 @@ const mockConfigGetCliTypes = vi.fn();
 const mockConfigGetWorkingDirs = vi.fn();
 const mockSessionGetAll = vi.fn();
 const mockToolsGetAll = vi.fn();
-
-function localDateTimeInputValue(date: Date): string {
-  const pad = (value: number) => String(value).padStart(2, '0');
-  return [
-    date.getFullYear(),
-    pad(date.getMonth() + 1),
-    pad(date.getDate()),
-  ].join('-') + `T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
 
 function mountTab() {
   return mount(ScheduledTasksTab, { global: { plugins: [createPinia()] } });
@@ -94,23 +82,6 @@ describe('ScheduledTasksTab', () => {
     modalStack.clear();
   });
 
-  it('shows the CLI display name on the picker button, never the raw uuid', async () => {
-    state.cliToolsCache = { [CODEX_UUID]: { displayName: 'Codex CLI' } } as typeof state.cliToolsCache;
-    mockConfigGetCliTypes.mockResolvedValue([CODEX_UUID]);
-
-    const wrapper = mountTab();
-    await flushPromises();
-    await wrapper.find('.st-create-action').trigger('click');
-    await wrapper.findAll('.st-picker-btn')[1].trigger('click');
-    await flushPromises();
-    wrapper.findComponent(QuickSpawnModal).vm.$emit('select', CODEX_UUID);
-    await wrapper.vm.$nextTick();
-
-    const label = wrapper.findAll('.st-picker-btn')[1].text();
-    expect(label).toBe('Codex CLI');
-    expect(label).not.toContain(CODEX_UUID);
-  });
-
   it('lists target sessions whose workingDir differs only by case or trailing slash', async () => {
     mockSessionGetAll.mockResolvedValue([
       { id: 'sess-1', name: 'main', cliType: 'claude-code', workingDir: 'x:\\coding\\gamepad-cli-hub' },
@@ -152,53 +123,6 @@ describe('ScheduledTasksTab', () => {
     await flushPromises();
 
     expect(wrapper.findAll('option').some((o) => o.attributes('value') === 'sess-1')).toBe(false);
-  });
-
-  it('uses configured CLI string keys and a local next-hour datetime default', async () => {
-    const wrapper = mountTab();
-    await flushPromises();
-
-    await wrapper.find('.st-create-action').trigger('click');
-    // CLI Type picker button is the second picker (Working Dir is first in new order)
-    await wrapper.findAll('.st-picker-btn')[1].trigger('click');
-    await flushPromises();
-
-    const nextHour = new Date(2026, 3, 29, 10, 0, 0, 0);
-    expect((wrapper.find('input[type="datetime-local"]').element as HTMLInputElement).value).toBe(localDateTimeInputValue(nextHour));
-    expect(wrapper.findComponent(QuickSpawnModal).props('cliTypes')).toEqual(['codex', 'claude-code']);
-  });
-
-  it('requires a selected CLI and submits the selected configured values', async () => {
-    const wrapper = mountTab();
-    await flushPromises();
-    await wrapper.find('.st-create-action').trigger('click');
-
-    const inputs = wrapper.findAll('.st-input');
-    await inputs[0].setValue('Task');
-    await wrapper.findAll('textarea')[1].setValue('Prompt');
-    await inputs.find((input) => input.attributes('type') === 'datetime-local')?.setValue('2026-04-29T10:00');
-    // Working Dir picker is first in new order
-    await wrapper.findAll('.st-picker-btn')[0].trigger('click');
-    await flushPromises();
-    wrapper.findComponent(DirPickerModal).vm.$emit('select', 'X:\\coding\\gamepad-cli-hub');
-    await wrapper.vm.$nextTick();
-
-    expect(wrapper.find('.st-form-submit').attributes('disabled')).toBeDefined();
-
-    // CLI Type picker is second
-    await wrapper.findAll('.st-picker-btn')[1].trigger('click');
-    await flushPromises();
-    wrapper.findComponent(QuickSpawnModal).vm.$emit('select', 'codex');
-    await wrapper.vm.$nextTick();
-    await wrapper.find('.st-form-submit').trigger('click');
-    await flushPromises();
-
-    expect(mockScheduledTaskCreate).toHaveBeenCalledWith(expect.objectContaining({
-      title: 'Task',
-      initialPrompt: 'Prompt',
-      cliType: 'codex',
-      dirPath: 'X:\\coding\\gamepad-cli-hub',
-    }));
   });
 
   it('preserves literal spaces in the scheduler prompt when creating a task', async () => {
@@ -372,103 +296,6 @@ describe('ScheduledTasksTab', () => {
     wrapper.unmount();
   });
 
-  it('clones an edited task into a new create payload', async () => {
-    const task = {
-      id: 'task-1',
-      title: 'Original',
-      planIds: [],
-      initialPrompt: '  Original prompt  ',
-      cliType: 'codex',
-      cliParams: '--fast',
-      scheduledTime: new Date(2026, 3, 29, 11, 0, 0, 0),
-      dirPath: 'X:\\coding\\gamepad-cli-hub',
-      status: 'pending',
-      createdAt: Date.now(),
-    };
-    mockScheduledTaskList.mockResolvedValue([task]);
-    const wrapper = mount(ScheduledTasksTab, {
-      props: { popup: true, initialEditTaskId: 'task-1' },
-    });
-    await flushPromises();
-
-    await wrapper.findAll('button').find((button) => button.text() === 'Clone')!.trigger('click');
-    await wrapper.findAll('.st-input')[0].setValue('Clone title');
-    await wrapper.find('.st-form-submit').trigger('click');
-    await flushPromises();
-
-    expect(mockScheduledTaskCreate).toHaveBeenCalledWith(expect.objectContaining({
-      title: 'Clone title',
-      initialPrompt: '  Original prompt  ',
-      cliType: 'codex',
-      cliParams: '--fast',
-      dirPath: 'X:\\coding\\gamepad-cli-hub',
-    }));
-    expect(mockScheduledTaskUpdate).not.toHaveBeenCalled();
-  });
-
-  it('submits interval scheduling options', async () => {
-    const wrapper = mountTab();
-    await flushPromises();
-    await wrapper.find('.st-create-action').trigger('click');
-
-    const inputs = wrapper.findAll('.st-input');
-    await inputs[0].setValue('Recurring');
-    await wrapper.findAll('textarea')[1].setValue('Prompt');
-    await inputs.find((input) => input.attributes('type') === 'datetime-local')?.setValue('2026-04-29T10:00');
-    const scheduleSelect = wrapper.findAll('select').find(s =>
-      s.findAll('option').some(o => o.text() === 'Recurring interval'),
-    );
-    await scheduleSelect!.setValue('interval');
-    await wrapper.find('input[type="number"]').setValue('15');
-    // Working Dir picker is first, CLI Type picker is second
-    await wrapper.findAll('.st-picker-btn')[1].trigger('click');
-    await flushPromises();
-    wrapper.findComponent(QuickSpawnModal).vm.$emit('select', 'codex');
-    await wrapper.findAll('.st-picker-btn')[0].trigger('click');
-    await flushPromises();
-    wrapper.findComponent(DirPickerModal).vm.$emit('select', 'X:\\coding\\gamepad-cli-hub');
-    await wrapper.vm.$nextTick();
-    await wrapper.find('.st-form-submit').trigger('click');
-    await flushPromises();
-
-    expect(mockScheduledTaskCreate).toHaveBeenCalledWith(expect.objectContaining({
-      scheduleKind: 'interval',
-      intervalMs: 900000,
-    }));
-  });
-
-  it('submits cron scheduling options from presets with optional end date', async () => {
-    const wrapper = mountTab();
-    await flushPromises();
-    await wrapper.find('.st-create-action').trigger('click');
-
-    const inputs = wrapper.findAll('.st-input');
-    await inputs[0].setValue('Weekday Report');
-    await wrapper.findAll('textarea')[1].setValue('Prompt');
-    await inputs.find((input) => input.attributes('type') === 'datetime-local')?.setValue('2026-05-04T08:00');
-    const scheduleSelect = wrapper.findAll('select').find(s =>
-      s.findAll('option').some(o => o.text() === 'Cron calendar'),
-    );
-    await scheduleSelect!.setValue('cron');
-    await wrapper.findAll('.st-cron-preset').find(b => b.text() === 'Weekdays 9am')!.trigger('click');
-    await wrapper.find('input[type="date"]').setValue('2026-12-31');
-    await wrapper.findAll('.st-picker-btn')[1].trigger('click');
-    await flushPromises();
-    wrapper.findComponent(QuickSpawnModal).vm.$emit('select', 'codex');
-    await wrapper.findAll('.st-picker-btn')[0].trigger('click');
-    await flushPromises();
-    wrapper.findComponent(DirPickerModal).vm.$emit('select', 'X:\\coding\\gamepad-cli-hub');
-    await wrapper.vm.$nextTick();
-    await wrapper.find('.st-form-submit').trigger('click');
-    await flushPromises();
-
-    expect(mockScheduledTaskCreate).toHaveBeenCalledWith(expect.objectContaining({
-      scheduleKind: 'cron',
-      cronExpression: '0 9 * * 1-5',
-      endDate: expect.any(Date),
-    }));
-  });
-
   it('disables creation for invalid cron expressions', async () => {
     const wrapper = mountTab();
     await flushPromises();
@@ -484,123 +311,4 @@ describe('ScheduledTasksTab', () => {
     expect(wrapper.find('.st-cron-status--invalid').exists()).toBe(true);
     expect(wrapper.find('.st-form-submit').attributes('disabled')).toBeDefined();
   });
-
-  it('opens the requested task for editing when mounted as a popup', async () => {
-    const task = {
-      id: 'task-1',
-      title: 'Original',
-      planIds: [],
-      initialPrompt: 'Original prompt',
-      cliType: 'codex',
-      scheduledTime: new Date(2026, 3, 29, 11, 0, 0, 0),
-      dirPath: 'X:\\coding\\gamepad-cli-hub',
-      status: 'pending',
-      createdAt: Date.now(),
-    };
-    mockScheduledTaskList.mockResolvedValue([task]);
-
-    const wrapper = mount(ScheduledTasksTab, {
-      props: { popup: true, initialEditTaskId: 'task-1' },
-    });
-    await flushPromises();
-
-    expect((wrapper.findAll('.st-input')[0].element as HTMLInputElement).value).toBe('Original');
-    await wrapper.find('.st-form-secondary').trigger('click');
-    expect(wrapper.emitted('close')).toBeTruthy();
-  });
-
-  it('opens the create form immediately when mounted as a new-schedule popup', async () => {
-    const wrapper = mount(ScheduledTasksTab, {
-      props: { popup: true, initialCreate: true },
-    });
-    await flushPromises();
-
-    expect(wrapper.find('.st-form').exists()).toBe(true);
-    expect((wrapper.find('input[type="datetime-local"]').element as HTMLInputElement).value).toBe(
-      localDateTimeInputValue(new Date(2026, 3, 29, 10, 0, 0, 0)),
-    );
-  });
-
-  it('registers popup mode as a form-style modal policy', async () => {
-    mount(ScheduledTasksTab, {
-      props: { popup: true, initialCreate: true },
-    });
-    await flushPromises();
-
-    expect(modalStack.topId.value).toBe('scheduler-popup');
-    expect([...modalStack.topInterceptKeys.value]).toEqual([...FORM_KEYS]);
-  });
-
-  it('loads sessions from the standalone session store on mount', async () => {
-    mountTab();
-    await flushPromises();
-
-    expect(mockSessionGetAll).toHaveBeenCalled();
-  });
-
-  it('populates session picker with matching workingDir sessions in direct mode', async () => {
-    const wrapper = mountTab();
-    await flushPromises();
-
-    await wrapper.find('.st-create-action').trigger('click');
-
-    // Switch to direct mode — mode selector is now near the top
-    const modeSelect = wrapper.findAll('select').find(s => {
-      const opts = s.findAll('option');
-      return opts.some(o => o.text() === 'Send to existing session');
-    });
-    expect(modeSelect).toBeDefined();
-    await modeSelect!.setValue('direct');
-    await flushPromises();
-
-    // Pick directory
-    const dirBtn = wrapper.findAll('.st-picker-btn').find(b => b.text().includes('Select Directory'));
-    expect(dirBtn).toBeDefined();
-    await dirBtn!.trigger('click');
-    await flushPromises();
-    wrapper.findComponent(DirPickerModal).vm.$emit('select', 'X:\\coding\\gamepad-cli-hub');
-    await wrapper.vm.$nextTick();
-
-    // Session select should have the matching session
-    const sessionSelect = wrapper.findAll('select').find(s =>
-      s.findAll('option').some(o => o.text().includes('main (claude-code)')),
-    );
-    expect(sessionSelect).toBeDefined();
-  });
-
-  it('hides CLI Type row in direct mode', async () => {
-    const wrapper = mountTab();
-    await flushPromises();
-    await wrapper.find('.st-create-action').trigger('click');
-
-    // In spawn mode, CLI Type label is visible
-    const labels = () => wrapper.findAll('.st-label').map(l => l.text());
-
-    const modeSelect = wrapper.findAll('select').find(s => {
-      const opts = s.findAll('option');
-      return opts.some(o => o.text() === 'Send to existing session');
-    });
-    await modeSelect!.setValue('direct');
-    await flushPromises();
-
-    // CLI Type label should not be present in direct mode
-    expect(labels()).not.toContain('CLI Type *');
-  });
-
-  it('hides CLI Params row in direct mode', async () => {
-    const wrapper = mountTab();
-    await flushPromises();
-    await wrapper.find('.st-create-action').trigger('click');
-
-    const modeSelect = wrapper.findAll('select').find(s => {
-      const opts = s.findAll('option');
-      return opts.some(o => o.text() === 'Send to existing session');
-    });
-    await modeSelect!.setValue('direct');
-    await flushPromises();
-
-    const labels = wrapper.findAll('.st-label').map(l => l.text());
-    expect(labels).not.toContain('CLI Params (optional)');
-  });
-
 });

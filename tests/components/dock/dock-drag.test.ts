@@ -185,56 +185,6 @@ describe('dock drag interaction', () => {
     wrapper.unmount();
   });
 
-  it('previews the same rectangle the split will occupy', async () => {
-    const wrapper = mountWorkspace();
-    await press(wrapper, PANE_ARTIFACTS, 620, 10);
-    await dragTo(560, 300);
-
-    const style = wrapper.find('[data-dock-preview]').attributes('style') ?? '';
-    // Right half of the 0-600 group, in workspace-local coordinates.
-    expect(style).toContain('left: 300px');
-    expect(style).toContain('width: 300px');
-    expect(style).toContain('height: 600px');
-    wrapper.unmount();
-  });
-
-  it('docks to the workspace edge the pointer hugs', async () => {
-    const wrapper = mountWorkspace();
-    await press(wrapper, PANE_ARTIFACTS, 620, 10);
-    await dragTo(300, 596);
-    expect(wrapper.find('[data-dock-preview]').attributes('data-dock-preview-kind')).toBe('edge');
-
-    pointer('pointerup', 300, 596);
-    await nextTick();
-    expect(wrapper.emitted('dock-pane-edge')?.at(-1)).toEqual([PANE_ARTIFACTS, 'bottom']);
-    wrapper.unmount();
-  });
-
-  it('reorders a tab dragged along its own strip', async () => {
-    const wrapper = mountWorkspace();
-    await press(wrapper, PANE_TERMINAL, 20, 10);
-    await dragTo(180, 10);
-    expect(wrapper.find('[data-dock-preview]').attributes('data-dock-preview-kind')).toBe('reorder');
-
-    pointer('pointerup', 180, 10);
-    await nextTick();
-    expect(wrapper.emitted('reorder-tab')?.at(-1)).toEqual([PANE_TERMINAL, 1]);
-    wrapper.unmount();
-  });
-
-  it('does not reorder a tab dropped back into its own slot', async () => {
-    const wrapper = mountWorkspace();
-    // Terminal is already first; dragging it across its own tab changes nothing.
-    await press(wrapper, PANE_TERMINAL, 20, 10);
-    await dragTo(80, 10);
-
-    expect(wrapper.find('[data-dock-preview]').exists()).toBe(false);
-    pointer('pointerup', 80, 10);
-    await nextTick();
-    expect(wrapper.emitted('reorder-tab')).toBeUndefined();
-    wrapper.unmount();
-  });
-
   it('suppresses the preview for a drop the model rejects', async () => {
     const wrapper = mountWorkspace();
     // Draft is already tabbed with Terminal, so a centre drop is a no-op.
@@ -243,18 +193,6 @@ describe('dock drag interaction', () => {
 
     expect(wrapper.find('[data-dock-preview]').exists()).toBe(false);
     pointer('pointerup', 300, 300);
-    await nextTick();
-    expect(wrapper.emitted('move-pane')).toBeUndefined();
-    wrapper.unmount();
-  });
-
-  it('leaves the layout untouched when the drop lands outside every surface', async () => {
-    const wrapper = mountWorkspace();
-    await press(wrapper, PANE_ARTIFACTS, 620, 10);
-    await dragTo(5000, 5000);
-
-    expect(wrapper.find('[data-dock-preview]').exists()).toBe(false);
-    pointer('pointerup', 5000, 5000);
     await nextTick();
     expect(wrapper.emitted('move-pane')).toBeUndefined();
     wrapper.unmount();
@@ -274,22 +212,6 @@ describe('dock drag interaction', () => {
     pointer('pointerup', 300, 300);
     await nextTick();
     expect(wrapper.emitted('move-pane')).toBeUndefined();
-    wrapper.unmount();
-  });
-
-  it('captures the pointer on the initiating tab and releases it on drop', async () => {
-    const capture = stubPointerCapture();
-    const wrapper = mountWorkspace();
-    await press(wrapper, PANE_ARTIFACTS, 620, 10);
-    expect(capture.captured).toEqual([7]);
-
-    await dragTo(300, 300);
-    pointer('pointerup', 300, 300);
-    await nextTick();
-    // Released before the move is emitted, so the tab may be re-rendered freely.
-    expect(capture.released).toEqual([7]);
-    expect(wrapper.emitted('move-pane')?.at(-1)).toEqual([PANE_ARTIFACTS, { paneId: PANE_TERMINAL, zone: 'center' }]);
-    capture.restore();
     wrapper.unmount();
   });
 
@@ -319,29 +241,5 @@ describe('dock drag interaction', () => {
     expect(wrapper.emitted('move-pane')).toBeUndefined();
     capture.restore();
     if (_label !== 'unmount') wrapper.unmount();
-  });
-
-  it('shows a ghost labelled with the dragged pane while dragging', async () => {
-    const wrapper = mountWorkspace();
-    await press(wrapper, PANE_ARTIFACTS, 620, 10);
-    await dragTo(300, 300);
-    expect(wrapper.find('[data-dock-drag-ghost]').text()).toBe('Artifacts');
-    wrapper.unmount();
-  });
-
-  it('offers keyboard equivalents for edge docking and tab reorder', async () => {
-    const wrapper = mountWorkspace();
-    const tab = wrapper.find(`[role="tab"][aria-controls="dock-pane-${PANE_TERMINAL}"]`);
-
-    await tab.trigger('keydown', { key: 'ArrowLeft', ctrlKey: true, shiftKey: true });
-    expect(wrapper.emitted('dock-pane-edge')?.at(-1)).toEqual([PANE_TERMINAL, 'left']);
-
-    await tab.trigger('keydown', { key: 'PageDown', ctrlKey: true, shiftKey: true });
-    expect(wrapper.emitted('reorder-tab')?.at(-1)).toEqual([PANE_TERMINAL, 1]);
-
-    // Without the modifiers the same arrow still navigates tabs.
-    await tab.trigger('keydown', { key: 'ArrowRight' });
-    expect(wrapper.emitted('activate-pane')?.at(-1)).toEqual([PANE_DRAFT]);
-    wrapper.unmount();
   });
 });

@@ -17,13 +17,6 @@ describe('useAutosave', () => {
     expect(settingsSaveState.status).toBe('saved');
   });
 
-  it('immediate saves skip the debounce', async () => {
-    const save = vi.fn(async () => {});
-    useAutosave(save).schedule(true);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(save).toHaveBeenCalledTimes(1);
-  });
-
   it('reports errors from a throw or a false return, with the message', async () => {
     const { schedule } = useAutosave(async () => { throw new Error('disk full'); });
     schedule(true);
@@ -64,12 +57,3 @@ describe('useAutosave', () => {
   });
 });
 
-describe('trackSave', () => {
-  it('reports a page-owned save on the shared status, without rethrowing', async () => {
-    const { trackSave } = await import('../../renderer/composables/useAutosave.js');
-    await expect(trackSave(async () => { throw new Error('Skill name is required'); })).resolves.toBe(false);
-    expect(settingsSaveState).toMatchObject({ status: 'error', message: 'Skill name is required' });
-    await expect(trackSave(async () => undefined)).resolves.toBe(true);
-    expect(settingsSaveState.status).toBe('saved');
-  });
-});

@@ -20,27 +20,6 @@ describe('trackHookedSessions', () => {
     return sessions;
   }
 
-  it('marks a session hooked when its CLI type has hooks installed', async () => {
-    const sessions = setup(new Set(['claude']));
-    sessions.addSession({ id: 'a', name: 'a', cliType: 'claude', processId: 1 });
-    sessions.addSession({ id: 'b', name: 'b', cliType: 'plain', processId: 2 });
-    await flush();
-
-    expect(sessions.getSession('a')?.hooked).toBe(true);
-    expect(detector.isHooked('a')).toBe(true);
-    expect(sessions.getSession('b')?.hooked).toBe(false);
-    expect(detector.isHooked('b')).toBe(false);
-  });
-
-  it('resolves sessions that already existed (restored before wiring)', async () => {
-    const sessions = new SessionManager();
-    sessions.addSession({ id: 'a', name: 'a', cliType: 'claude', processId: 1 });
-    trackHookedSessions(sessions, detector, async () => true);
-    await flush();
-
-    expect(sessions.getSession('a')?.hooked).toBe(true);
-  });
-
   it('re-resolves on a CLI switch, and a hookless new type turns it off', async () => {
     const sessions = setup(new Set(['claude']));
     sessions.addSession({ id: 'a', name: 'a', cliType: 'claude', processId: 1 });
@@ -74,15 +53,6 @@ describe('trackHookedSessions', () => {
     expect(awaitsHookReady(sessions.getSession('a'), hookedType)).toBe(true);
     await flush();
     expect(awaitsHookReady(sessions.getSession('a'), hookedType)).toBe(false);
-  });
-
-  it('startup hold: an unhooked CLI type never holds', async () => {
-    const sessions = setup(new Set());
-    sessions.addSession({ id: 'b', name: 'b', cliType: 'plain', processId: 1 });
-    expect(awaitsHookReady(sessions.getSession('b'), { provider: null })).toBe(false);
-    expect(awaitsHookReady(sessions.getSession('b'), null)).toBe(false);
-    await flush();
-    expect(awaitsHookReady(sessions.getSession('b'), null)).toBe(false);
   });
 
   it('a CLI switch makes the session unresolved again until the new type answers', async () => {

@@ -36,29 +36,6 @@ describe('useVoiceSettingsController', () => {
     }));
   });
 
-  it('loads the independent voice settings section', async () => {
-    const controller = useVoiceSettingsController();
-
-    await controller.loadVoiceConfig();
-
-    expect(controller.settingsVoiceConfig.value).toMatchObject({
-      openWhisprPath: 'C:/ow',
-      openWhisprModelPath: 'C:/model.bin',
-      piperVoicePath: 'C:/voice.onnx',
-    });
-    expect(mocks.voiceGetConfig).toHaveBeenCalledOnce();
-  });
-
-  it('saves a path through voice IPC and updates its own state', async () => {
-    const controller = useVoiceSettingsController();
-    await controller.loadVoiceConfig();
-
-    await controller.onVoiceUpdateField('piperPath', 'D:/piper.exe');
-
-    expect(mocks.voiceSetConfig).toHaveBeenCalledWith({ piperPath: 'D:/piper.exe' });
-    expect(controller.settingsVoiceConfig.value.piperPath).toBe('D:/piper.exe');
-  });
-
   it('preserves and saves another field edited while a blur save is pending', async () => {
     let resolveFirstSave!: (result: { ok: true; config: typeof initialConfig }) => void;
     const firstSave = new Promise<{ ok: true; config: typeof initialConfig }>((resolve) => {

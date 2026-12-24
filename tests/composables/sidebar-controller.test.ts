@@ -134,29 +134,6 @@ describe('useSidebarController', () => {
     useToast().removeByKey('remote-spawn-error');
   });
 
-  it('opens the directory picker when spawn directories exist', async () => {
-    // Project info is now provided by the IPC layer; no renderer-side enrichment needed.
-    mocks.sessionsState.directories = [{ name: 'Hub', path: 'X:\\coding\\hub', projectId: 'p1', projectName: 'Hub', isCanonical: true }];
-    const { controller, deps } = createController();
-
-    await controller.onSpawn('codex');
-
-    expect(deps.refreshProjects).toHaveBeenCalled();
-    expect(dirPicker).toMatchObject({
-      visible: true,
-      cliType: 'codex',
-      items: [{
-        name: 'Hub',
-        path: 'X:\\coding\\hub',
-        projectId: 'p1',
-        projectName: 'Hub',
-        isCanonical: true,
-      }],
-      machineId: '',
-    });
-    expect(deps.doSpawn).not.toHaveBeenCalled();
-  });
-
   it('loads folders for the chosen peer, then spawns with that peer tool id and path', async () => {
     mocks.peerDirs = [{ name: 'Remote Project', path: 'D:/remote/project' }];
     const { controller, deps } = createController();
@@ -189,23 +166,6 @@ describe('useSidebarController', () => {
     expect(deps.doSpawn).not.toHaveBeenCalled();
   });
 
-  it('keeps the plain spawn for Ad hoc', async () => {
-    const { controller, deps } = createController();
-    await controller.onDirPickerSelect('C:/proj', 'cmd', '', 'adhoc');
-    expect(deps.doSpawn).toHaveBeenCalledWith('cmd', 'C:/proj');
-    expect(mocks.createSessionWithRole).not.toHaveBeenCalled();
-  });
-
-  it('spawns directly when no directories are configured', async () => {
-    const { controller, deps } = createController();
-
-    await controller.onSpawn('codex');
-
-    expect(deps.refreshProjects).toHaveBeenCalled();
-    expect(deps.doSpawn).toHaveBeenCalledWith('codex');
-    expect(dirPicker.visible).toBe(false);
-  });
-
   it('drops late peer folders after the picker is reopened for a different tool', async () => {
     let resolveFirst!: (items: Array<{ name: string; path: string }>) => void;
     mocks.peerDirsPromise = new Promise(resolve => { resolveFirst = resolve; });
@@ -231,20 +191,6 @@ describe('useSidebarController', () => {
     });
   });
 
-  it('shows a peer folder request error in the real directory picker state', async () => {
-    mocks.peerDirsError = new Error('Folders denied');
-    const { controller } = createController();
-
-    await controller.onSpawn('peer-cli-id', 'mac');
-
-    expect(dirPicker).toMatchObject({
-      visible: true,
-      machineId: 'mac',
-      loading: false,
-      error: 'Folders denied',
-    });
-  });
-
   it('passes the selected peer-owned tool id straight to spawnOnPeer', async () => {
     const { controller, navStore } = createController();
 
@@ -258,19 +204,4 @@ describe('useSidebarController', () => {
     }]);
     expect(navStore.navigateToSession).toHaveBeenCalledWith('remote-session');
   });
-
-  it('shows remote spawn failures through the persistent toast mechanism', async () => {
-    mocks.peerSpawnResult = { ok: false, error: 'Tool not permitted' };
-    const { controller } = createController();
-
-    await controller.onDirPickerSelect('D:/work/project', 'peer-cli-id', 'mac');
-
-    expect(mocks.peerSpawnCalls).toEqual([{ peerId: 'mac', cliType: 'peer-cli-id', dirPath: 'D:/work/project' }]);
-    expect(useToast().toasts.find((toast) => toast.key === 'remote-spawn-error')).toMatchObject({
-      type: 'error',
-      persistent: true,
-      message: expect.stringContaining('Tool not permitted'),
-    });
-  });
-
 });

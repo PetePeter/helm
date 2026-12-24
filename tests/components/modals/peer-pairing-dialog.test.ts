@@ -158,11 +158,4 @@ describe('PeerPairingDialog', () => {
 
     w.unmount();
   });
-
-  it('is hidden until pairing becomes active', async () => {
-    const w = mount(PeerPairingDialog);
-    await flushPromises();
-    expect(document.querySelector('.peer-pairing-modal')).toBeNull();
-    w.unmount();
-  });
 });

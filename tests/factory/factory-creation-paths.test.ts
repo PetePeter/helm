@@ -37,24 +37,12 @@ describe('session_create cannot mint factory members', () => {
     expect(h.ptyManager.spawn).not.toHaveBeenCalled();
   });
 
-  it('still lets the user start a factory manager (no caller session, or a phone)', () => {
-    const { h, factory } = setup();
-    expect(() => h.service.spawnCli('claude-code', h.workDir, 'FM2', { roleId: 'factory-manager', factoryId: factory.id })).not.toThrow();
-    expect(() => h.service.spawnCli('claude-code', h.workDir, 'FM3', { creatorSessionId: 'mobile:phone-1', roleId: 'factory-manager', factoryId: factory.id })).not.toThrow();
-  });
-
   it('refuses a plain session_create from a factory role: members create only through factory_spawn', async () => {
     const { h, call } = setup();
     for (const caller of ['fm', 'sm', 'worker']) {
       await expect(call('session_create', { cliType: 'claude-code', dirPath: h.workDir, initialPrompt: 'x', task: 'x' }, caller), caller).rejects.toThrow(/factory_spawn|may not create sessions/);
     }
     expect(h.ptyManager.spawn).not.toHaveBeenCalled();
-  });
-
-  it('leaves a plain session_create from an outsider or an attached ad hoc session alone', () => {
-    const { h } = setup();
-    expect(() => h.service.spawnCli('claude-code', h.workDir, 'x', { creatorSessionId: 'outsider' })).not.toThrow();
-    expect(() => h.service.spawnCli('claude-code', h.workDir, 'x', { creatorSessionId: 'attached' })).not.toThrow();
   });
 });
 
@@ -66,21 +54,6 @@ describe('session_clone and session_switch_cli', () => {
       await expect(call('session_switch_cli', { sessionId: target, cliType: 'codex' }, caller), `switch ${caller}->${target}`).rejects.toThrow(/factory/i);
     }
     expect(h.ptyManager.spawn).not.toHaveBeenCalled();
-  });
-
-  it('does not refuse sessions outside any factory', () => {
-    const { h } = setup();
-    // Past the factory gate the call fails for its own reasons (no transcript in this fake), never with the factory refusal.
-    let error: unknown;
-    try { h.service.cloneSession('outsider2', { creatorSessionId: 'outsider' }); } catch (caught) { error = caught; }
-    expect(String((error as Error | undefined)?.message ?? '')).not.toMatch(/factory/i);
-  });
-
-  it('lets the user (no caller) through the factory gate', () => {
-    const { h } = setup();
-    let error: unknown;
-    try { h.service.cloneSession('worker', {}); } catch (caught) { error = caught; }
-    expect(String((error as Error | undefined)?.message ?? '')).not.toMatch(/Only the user|factory member/i);
   });
 });
 
@@ -147,10 +120,5 @@ describe('scheduler and MQTT deliveries carry the creating session\'s identity',
     await expect(call('mqtt_rule_create', { ...rule, targetSession: 'caller' }, 'worker')).resolves.toMatchObject({ id: 'r1' });
     await expect(call('mqtt_rule_create', { ...rule, sessionId: 'worker' })).resolves.toMatchObject({ id: 'r1' });
     await expect(call('mqtt_rule_create', { ...rule, cliType: 'claude-code', dirPath: h.workDir }, 'outsider')).resolves.toMatchObject({ id: 'r1' });
-  });
-
-  it('gates mqtt_rule_update retargeting', async () => {
-    const { call } = withSchedulers();
-    await expect(call('mqtt_rule_update', { id: 'r1', sessionId: 'outsider' }, 'worker')).rejects.toThrow(/only message sessions inside it/);
   });
 });

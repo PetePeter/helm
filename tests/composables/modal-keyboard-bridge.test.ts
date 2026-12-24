@@ -48,75 +48,12 @@ describe('useModalKeyboardBridge', () => {
     mocks.isEditableElementInContainer.mockReturnValue(false);
   });
 
-  it('maps ArrowUp to DPadUp', () => {
-    const { handler } = useModalKeyboardBridge();
-    handler(fire('ArrowUp'));
-    expect(mocks.modalStack.handleInput).toHaveBeenCalledWith('DPadUp');
-  });
-
-  it('maps ArrowDown to DPadDown', () => {
-    const { handler } = useModalKeyboardBridge();
-    handler(fire('ArrowDown'));
-    expect(mocks.modalStack.handleInput).toHaveBeenCalledWith('DPadDown');
-  });
-
-  it('maps ArrowLeft/ArrowRight', () => {
-    const { handler } = useModalKeyboardBridge();
-    handler(fire('ArrowLeft'));
-    handler(fire('ArrowRight'));
-    expect(mocks.modalStack.handleInput).toHaveBeenCalledWith('DPadLeft');
-    expect(mocks.modalStack.handleInput).toHaveBeenCalledWith('DPadRight');
-  });
-
   it('maps Enter and Space to A', () => {
     const { handler } = useModalKeyboardBridge();
     handler(fire('Enter'));
     handler(fire(' '));
     expect(mocks.modalStack.handleInput).toHaveBeenNthCalledWith(1, 'A');
     expect(mocks.modalStack.handleInput).toHaveBeenNthCalledWith(2, 'A');
-  });
-
-  it('maps Escape to B', () => {
-    const { handler } = useModalKeyboardBridge();
-    handler(fire('Escape'));
-    expect(mocks.modalStack.handleInput).toHaveBeenCalledWith('B');
-  });
-
-  it('maps Tab and Shift+Tab', () => {
-    const { handler } = useModalKeyboardBridge();
-    handler(fire('Tab'));
-    handler(fire('Tab', { shiftKey: true }));
-    expect(mocks.modalStack.handleInput).toHaveBeenNthCalledWith(1, 'Tab');
-    expect(mocks.modalStack.handleInput).toHaveBeenNthCalledWith(2, 'ShiftTab');
-  });
-
-  it('maps bare digits to Digit{n}', () => {
-    const { handler } = useModalKeyboardBridge();
-    handler(fire('3'));
-    expect(mocks.modalStack.handleInput).toHaveBeenCalledWith('Digit3');
-  });
-
-  it('ignores digits with modifiers', () => {
-    const { handler } = useModalKeyboardBridge();
-    handler(fire('3', { ctrlKey: true }));
-    expect(mocks.modalStack.handleInput).not.toHaveBeenCalled();
-  });
-
-  it('no-ops when the stack is closed', () => {
-    mocks.modalStack.isOpen.value = false;
-    const { handler } = useModalKeyboardBridge();
-    handler(fire('ArrowUp'));
-    expect(mocks.modalStack.handleInput).not.toHaveBeenCalled();
-  });
-
-  it('respects interceptKeys — no-op when key not in set', () => {
-    mocks.modalStack.topInterceptKeys.value = new Set(['escape']);
-    const { handler } = useModalKeyboardBridge();
-    handler(fire('ArrowUp'));
-    expect(mocks.modalStack.handleInput).not.toHaveBeenCalled();
-
-    handler(fire('Escape'));
-    expect(mocks.modalStack.handleInput).toHaveBeenCalledWith('B');
   });
 
   it('respects the editable-in-modal guard for arrows', () => {

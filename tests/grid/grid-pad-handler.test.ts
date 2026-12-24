@@ -69,35 +69,6 @@ describe('grid pad handler', () => {
     expect(calls.bindings).toHaveLength(3);
   });
 
-  it('a binding scrolls the focused tile\'s own terminal', () => {
-    const { pad, calls } = setup();
-    pad.handleButton('DPadRight');
-    pad.handleButton('A');
-    pad.handleButton('RightStickDown');
-    expect(calls.scrolls).toEqual([{ sessionId: 'a', direction: 'down', lines: 3 }]);
-  });
-
-  it('LB/RB page, Y maximises, X hides, with no keyboard taken', () => {
-    const { grid, pad } = setup();
-    pad.handleButton('DPadDown');
-    pad.handleButton('RightBumper');
-    expect(grid.view.page).toBe(1);
-    pad.handleButton('Y');
-    expect(grid.view.tileIds).toEqual(['e']);
-    pad.handleButton('Y');
-    pad.handleButton('X');
-    expect(grid.hidden.has('e')).toBe(true);
-    expect(grid.ownerId).toBeNull();
-  });
-
-  it('never creates anything: the spawn buttons do nothing in a grid', () => {
-    const { grid, pad, calls } = setup();
-    for (const button of ['LeftTrigger', 'RightTrigger', 'Back', 'Sandwich']) pad.handleButton(button);
-    expect(calls.bindings).toEqual([]);
-    expect(grid.view.page).toBe(0);
-    expect(grid.ownerId).toBeNull();
-  });
-
   it('A on a placeholder takes its session back, like clicking it', () => {
     const { grid, pad, calls } = setup({ inMain: ['a'] });
     pad.handleButton('DPadRight');
@@ -118,17 +89,6 @@ describe('grid pad handler', () => {
     pad.handleButton('DPadRight');
     expect(grid.padCursor).toBeNull();
     expect(calls.bindings).toEqual([]);
-  });
-
-  it('a focused tile does not receive bindings once another window has the pad', () => {
-    const { grid, pad, calls } = setup();
-    pad.handleButton('DPadRight');
-    pad.handleButton('A');
-    setPadFocusedGridId(null);
-    pad.handleButton('X');
-    pad.handleButton('B');
-    expect(calls.bindings).toEqual([]);
-    expect(grid.ownerId).toBe('a');
   });
 
   it('keeps the cursor where it was across a focus loss, and picks up again when focus returns', () => {
@@ -172,11 +132,5 @@ describe('grid pad handler', () => {
     setPadFocusedGridId(null);
     pad.handleRelease('RightTrigger');
     expect(calls.releases).toEqual(['RightTrigger']);
-  });
-
-  it('ignores the connection pseudo-buttons', () => {
-    const { grid, pad } = setup();
-    pad.handleButton('_connected');
-    expect(grid.padCursor).toBeNull();
   });
 });

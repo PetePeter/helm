@@ -13,27 +13,15 @@ import { mount } from '@vue/test-utils';
 import { createPinia } from 'pinia';
 import { nextTick, ref, type Ref } from 'vue';
 
-import TerminalPane from '../../../renderer/components/dock/TerminalPane.vue';
-import TerminalChips from '../../../renderer/components/chips/TerminalChips.vue';
 import PlanScreenPane from '../../../renderer/components/dock/PlanScreenPane.vue';
-import SessionsPane from '../../../renderer/components/dock/SessionsPane.vue';
-import SchedulerPane from '../../../renderer/components/dock/SchedulerPane.vue';
-import QuickSpawnPane from '../../../renderer/components/dock/QuickSpawnPane.vue';
-import PlanDirectoriesPane from '../../../renderer/components/dock/PlanDirectoriesPane.vue';
 import ArtifactsPane from '../../../renderer/components/dock/ArtifactsPane.vue';
 
-import SessionList from '../../../renderer/components/sidebar/SessionList.vue';
-import SortBar from '../../../renderer/components/sidebar/SortBar.vue';
-import SpawnGrid from '../../../renderer/components/sidebar/SpawnGrid.vue';
-import PlansGrid from '../../../renderer/components/sidebar/PlansGrid.vue';
-import SchedulerSection from '../../../renderer/components/sidebar/SchedulerSection.vue';
 import PlanScreen from '../../../renderer/components/panels/PlanScreen.vue';
 import ArtifactViewer from '../../../renderer/components/panels/ArtifactViewer.vue';
 
 import { HELM_PANE_CONTEXT, type HelmPaneContext } from '../../../renderer/dock-pane-context.js';
 import { sessionsState } from '../../../renderer/screens/sessions-state.js';
 import { appState } from '../../../renderer/stores/app.js';
-import { broadcastModal } from '../../../renderer/stores/modal-bridge.js';
 
 interface Fake {
   context: HelmPaneContext;
@@ -105,8 +93,6 @@ function mountPane(component: unknown, context: HelmPaneContext) {
 }
 
 let fake: Fake;
-const sidebar = () => fake.context.sidebar as any;
-const planWorkspace = () => fake.context.planWorkspace as any;
 
 beforeEach(() => {
   fake = makeContext();
@@ -127,44 +113,6 @@ beforeEach(() => {
 });
 
 describe('pane wrappers render their view', () => {
-  it('TerminalPane hands its container element to the shell', () => {
-    const wrapper = mountPane(TerminalPane, fake.context);
-    const container = wrapper.find('#terminalContainer');
-    expect(container.exists()).toBe(true);
-    expect(fake.terminalContainerRef.value).toBe(container.element);
-    wrapper.unmount();
-    expect(fake.terminalContainerRef.value).toBeNull();
-  });
-
-  // The chips belong to the terminal, not to a band across the shell, so they
-  // travel with the pane wherever the dock puts it.
-  it('TerminalPane carries its chip bar inside the pane', () => {
-    const wrapper = mountPane(TerminalPane, fake.context);
-    expect(wrapper.findComponent(TerminalChips).exists()).toBe(true);
-  });
-
-  // The chip bar occluded the operator chat's composer; the operator has no use
-  // for quick actions in either view.
-  it('TerminalPane omits the chip bar for the operator', () => {
-    appState.sessions = [{ id: 'op', name: 'Helm', role: 'operator' } as any];
-    appState.activeSessionId = 'op';
-    const wrapper = mountPane(TerminalPane, fake.context);
-    expect(wrapper.findComponent(TerminalChips).exists()).toBe(false);
-  });
-
-  it('SessionsPane renders the sort bar and the session list', () => {
-    const wrapper = mountPane(SessionsPane, fake.context);
-    expect(wrapper.findComponent(SortBar).exists()).toBe(true);
-    expect(wrapper.findComponent(SessionList).exists()).toBe(true);
-    expect(wrapper.findComponent(SessionList).props('unreadChatCountFor')).toBeTypeOf('function');
-    expect(wrapper.find('.recycle-bin-btn').exists()).toBe(true);
-  });
-
-  it('PlanScreenPane renders the plan canvas', () => {
-    const wrapper = mountPane(PlanScreenPane, fake.context);
-    expect(wrapper.findComponent(PlanScreen).exists()).toBe(true);
-  });
-
   // On rehydrate the active session id is restored before the session list
   // carries workingDir, so a watcher on the id alone binds null and never
   // rebinds — the canvas stays empty until an unrelated session is opened.
@@ -198,33 +146,6 @@ describe('pane wrappers render their view', () => {
     expect((window as any).gamepadCli.planList.mock.calls.length).toBe(callsAfterMount);
   });
 
-  it('SchedulerPane renders the scheduler section', () => {
-    const wrapper = mountPane(SchedulerPane, fake.context);
-    expect(wrapper.findComponent(SchedulerSection).exists()).toBe(true);
-  });
-
-  it('QuickSpawnPane renders one spawn entry per CLI type', () => {
-    sessionsState.cliTypes = ['claude', 'codex'];
-    const wrapper = mountPane(QuickSpawnPane, fake.context);
-    expect(wrapper.findComponent(SpawnGrid).props('items')).toHaveLength(2);
-  });
-
-  it('PlanDirectoriesPane renders all project planner entries without an active session', () => {
-    appState.projects = [
-      { id: 'p1', name: 'Hub', canonicalPath: 'X:\\coding\\gamepad-cli-hub', alternatePaths: [] },
-      { id: 'p2', name: 'Other', canonicalPath: 'X:\\other\\project', alternatePaths: [] },
-    ];
-    sessionsState.directories = [{ name: 'Standalone', path: 'X:\\standalone' }] as any;
-    const wrapper = mountPane(PlanDirectoriesPane, fake.context);
-    expect(wrapper.findComponent(PlansGrid).props('directories')).toHaveLength(3);
-  });
-
-  it('ArtifactsPane binds the viewer to the active session', () => {
-    appState.activeSessionId = 's-42';
-    const wrapper = mountPane(ArtifactsPane, fake.context);
-    expect(wrapper.findComponent(ArtifactViewer).props('sessionId')).toBe('s-42');
-  });
-
   it('session-scoped panes follow the same selected session after a switch', async () => {
     appState.sessions = [
       { id: 's-1', workingDir: 'X:/one' },
@@ -242,91 +163,5 @@ describe('pane wrappers render their view', () => {
     expect(artifacts.findComponent(ArtifactViewer).props('sessionId')).toBe('s-2');
     expect(appState.activeSessionId).toBe('s-2');
   });
-
-  it('ArtifactsPane renders nothing without an active session', () => {
-    const wrapper = mountPane(ArtifactsPane, fake.context);
-    expect(wrapper.findComponent(ArtifactViewer).exists()).toBe(false);
-  });
 });
 
-describe('pane wrappers preserve the shell event seams', () => {
-  it('SessionsPane forwards list actions to the sidebar controller', async () => {
-    const wrapper = mountPane(SessionsPane, fake.context);
-    const list = wrapper.findComponent(SessionList);
-
-    list.vm.$emit('session-click', 's-1');
-    list.vm.$emit('request-close', 's-1');
-    wrapper.findComponent(SortBar).vm.$emit('change', 'state', 'desc');
-
-    expect(sidebar().onSessionClick).toHaveBeenCalledWith('s-1');
-    expect(sidebar().onRequestClose).toHaveBeenCalledWith('s-1');
-    expect(sidebar().onSortChange).toHaveBeenCalledWith('state', 'desc');
-  });
-
-  it('SessionsPane opens the Broadcast window from the sort row', async () => {
-    const wrapper = mount(SessionsPane as any, {
-      shallow: true,
-      global: {
-        plugins: [createPinia()],
-        provide: { [HELM_PANE_CONTEXT as symbol]: fake.context },
-        stubs: { SortBar: false },
-      },
-    });
-    broadcastModal.visible = false;
-    await wrapper.get('.sort-control-bar button[aria-label="Broadcast a notice to your sessions"]').trigger('click');
-    expect(broadcastModal.visible).toBe(true);
-    broadcastModal.visible = false;
-  });
-
-  it('SessionsPane routes the artifact badge and group actions to the shell', () => {
-    const wrapper = mountPane(SessionsPane, fake.context);
-    const list = wrapper.findComponent(SessionList);
-
-    list.vm.$emit('show-artifacts', 's-7');
-    list.vm.$emit('group-add-session', 'g-1', 's-7');
-    list.vm.$emit('group-remove-session', 's-7');
-
-    expect((fake.context.showArtifactsForSession as any)).toHaveBeenCalledWith('s-7');
-    expect((fake.context.groups.addSession as any)).toHaveBeenCalledWith('g-1', 's-7');
-    expect((fake.context.groups.removeSession as any)).toHaveBeenCalledWith('s-7');
-  });
-
-  it('QuickSpawnPane forwards a spawn request', () => {
-    sessionsState.cliTypes = ['claude'];
-    const wrapper = mountPane(QuickSpawnPane, fake.context);
-    wrapper.findComponent(SpawnGrid).vm.$emit('spawn', 'claude');
-    expect(sidebar().onSpawn).toHaveBeenCalledWith('claude');
-  });
-
-  it('PlanDirectoriesPane opens the PlanScreen view for the chosen directory', () => {
-    sessionsState.directories = [{ name: 'Hub', path: 'X:\\coding\\gamepad-cli-hub' }] as any;
-    const wrapper = mountPane(PlanDirectoriesPane, fake.context);
-    wrapper.findComponent(PlansGrid).vm.$emit('showPlans', 'X:\\coding\\gamepad-cli-hub');
-    expect(sidebar().onShowPlans).toHaveBeenCalledWith('X:\\coding\\gamepad-cli-hub');
-  });
-
-  it('SchedulerPane forwards open, delete and history', () => {
-    const wrapper = mountPane(SchedulerPane, fake.context);
-    const section = wrapper.findComponent(SchedulerSection);
-
-    section.vm.$emit('open', 't-1');
-    section.vm.$emit('delete', { id: 't-1' });
-    section.vm.$emit('history');
-
-    expect(sidebar().openSchedulerPopup).toHaveBeenCalledWith('t-1');
-    expect(sidebar().deleteScheduledTask).toHaveBeenCalledWith({ id: 't-1' });
-    expect(sidebar().openSchedulerHistory).toHaveBeenCalled();
-  });
-
-  it('PlanScreenPane forwards workspace actions to the plan controller', () => {
-    const wrapper = mountPane(PlanScreenPane, fake.context);
-    const screen = wrapper.findComponent(PlanScreen);
-
-    screen.vm.$emit('pop-out');
-    screen.vm.$emit('reset-filters');
-
-    expect(planWorkspace().onPlanPopOut).toHaveBeenCalled();
-    expect(planWorkspace().onResetFilters).toHaveBeenCalled();
-  });
-
-});

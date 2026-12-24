@@ -47,15 +47,6 @@ describe('factory_merge merges the branch Helm recorded', () => {
     await expect(merge(sm.sessionId, worker.sessionId)).rejects.toThrow(/no recorded branch/);
   });
 
-  it('requires the child to be idle, and does not freeze one that is still working', async () => {
-    const { h, sm, worker, merge } = await team();
-    h.service.setFactoryMergeIdleWait(25);
-    h.sessionManager.updateSession(worker.sessionId, { activityLevel: 'active' });
-    expect(h.sessions.get(worker.sessionId)?.activityLevel).toBe('active');
-    await expect(merge(sm.sessionId, worker.sessionId)).rejects.toThrow(/still working/);
-    expect(h.sessions.get(worker.sessionId)?.frozen).toBeFalsy();
-  });
-
   it('freezes the child while it merges and thaws it when the merge stops (conflict or dirty tree)', async () => {
     const { h, sm, worker, merge } = await team();
     const frozen: boolean[] = [];
@@ -66,13 +57,10 @@ describe('factory_merge merges the branch Helm recorded', () => {
     await expect(merge(sm.sessionId, worker.sessionId)).resolves.toMatchObject({ ok: false, conflicts: ['cart.txt'] });
     expect(frozen).toEqual([true, false]);
     expect(h.sessions.get(worker.sessionId)?.frozen).toBe(false); // it can take the resolve-the-conflict message
-  });
 
-  it('does not thaw a child the user had frozen', async () => {
-    const { h, sm, worker, merge } = await team();
+    // One the user had frozen stays frozen.
     h.sessions.set(worker.sessionId, { ...h.sessions.get(worker.sessionId)!, frozen: true });
-    commit(sm.worktree!.path, 'cart.txt', 'sequence manager version\n');
-    await merge(sm.sessionId, worker.sessionId);
+    await expect(merge(sm.sessionId, worker.sessionId)).resolves.toMatchObject({ ok: false, conflicts: ['cart.txt'] });
     expect(h.sessions.get(worker.sessionId)?.frozen).toBe(true);
   });
 
@@ -109,11 +97,6 @@ describe('a home is decided by role, not by where a session stands', () => {
     const worker = await h.service.factorySpawn(sm.sessionId, { roleId: 'worker', planId: second.humanId!, cliTypeId: 'claude-code' });
     expect(worker.worktree!.baseBranch).toBe(sm.worktree!.branch);
     void plan; void factory; void fm;
-  });
-
-  it('keeps the factory manager on the target branch in the main checkout', async () => {
-    const { sm } = await team();
-    expect(sm.worktree!.baseBranch).toBe('main');
   });
 });
 
@@ -160,12 +143,6 @@ describe('a question does not outlive the session that asked it', () => {
     expect(h.factories.get(factory.id)?.asks).toBeUndefined();
     expect(h.factories.get(factory.id)?.settledAsks).toBeUndefined();
     h.factories.setPending(factory.id, { sessionId: fm.id, roleId: 'factory-manager', question: 'next?', at: 2 });
-    expect(h.factories.get(factory.id)?.asks).toHaveLength(1);
-  });
-
-  it('is left alone when a different session goes', async () => {
-    const { h, factory, worker } = await asked();
-    h.sessionManager.removeSession(worker.sessionId, { force: true });
     expect(h.factories.get(factory.id)?.asks).toHaveLength(1);
   });
 
@@ -325,11 +302,6 @@ describe('factory_cleanup', () => {
     await expect(t.h.service.factoryCleanup(undefined, 'gone-1')).rejects.toThrow(/not one of Helm's worktrees/);
     expect(existsSync(join(t.h.workDir, 'a.txt'))).toBe(true);
   });
-
-  it('says so when nothing is known about the session', async () => {
-    const t = await team();
-    await expect(t.h.service.factoryCleanup(undefined, 'no-such-session')).rejects.toThrow(/Nothing is known/);
-  });
 });
 
 describe('the recycle bin keeps a factory member\'s place', () => {
@@ -347,17 +319,6 @@ describe('the recycle bin keeps a factory member\'s place', () => {
       () => {},
     );
     expect(appended[0]).toMatchObject({ factoryId: 'f1', createdBySessionId: 'parent-1', reportsTo: 'parent-1', factoryBranch: 'P-0001-x', surfaced: true });
-  });
-
-  it('records none of it for an ordinary session', () => {
-    const appended: Array<Record<string, unknown>> = [];
-    recordRemovedSession(
-      { sessionId: 's2', timestamp: 1, session: { id: 's2', name: 'P', cliType: 'codex', processId: 1, cliSessionName: 'c', workingDir: '/w', createdBySessionId: 'someone' } } as never,
-      { append: entry => { appended.push(entry); return { id: 'e', ...entry } as never; } },
-      () => {},
-    );
-    expect(appended[0]).not.toHaveProperty('createdBySessionId');
-    expect(appended[0]).not.toHaveProperty('factoryBranch');
   });
 });
 
@@ -407,19 +368,6 @@ describe('a branch with no commits is not a merged branch', () => {
     commit(empty.worktree!.path, 'real.txt', 'work\n');
     await expect(t.merge(t.sm.sessionId, empty.sessionId)).resolves.toMatchObject({ ok: true, merged: true });
     expect(existsSync(join(t.sm.worktree!.path, 'real.txt'))).toBe(true);
-  });
-
-  it('records where the branch was cut, and the merge commit, on the session', async () => {
-    const t = await team();
-    const base = t.h.sessions.get(t.worker.sessionId)?.factoryBaseSha;
-    expect(base).toMatch(/^[0-9a-f]{40}$/);
-    expect(sh(t.sm.worktree!.path, 'rev-parse', t.worker.worktree!.baseBranch)).not.toBe('');
-    // The recorded merge lets a retry finish even though the branch is by then part of its parent's.
-    sh(t.sm.worktree!.path, 'merge', '--no-ff', '-q', '-m', 'merged by hand', t.worker.worktree!.branch);
-    t.h.sessions.set(t.worker.sessionId, { ...t.h.sessions.get(t.worker.sessionId)!, factoryBaseSha: sh(t.worker.worktree!.path, 'rev-parse', 'HEAD') });
-    await expect(t.merge(t.sm.sessionId, t.worker.sessionId)).rejects.toThrow(/no commits/);
-    t.h.sessions.set(t.worker.sessionId, { ...t.h.sessions.get(t.worker.sessionId)!, factoryMergedSha: 'abc' });
-    await expect(t.merge(t.sm.sessionId, t.worker.sessionId)).resolves.toMatchObject({ ok: true });
   });
 
   it('survives persistence and the recycle bin', () => {

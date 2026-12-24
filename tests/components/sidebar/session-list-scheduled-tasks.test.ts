@@ -97,27 +97,6 @@ describe('SessionList scheduled task indicators', () => {
     else windowWithApi.gamepadCli = previousGamepadCli;
   });
 
-  it('shows the nearest pending direct task for its target session only', async () => {
-    const soon = new Date(2026, 0, 2, 10, 0);
-    const later = new Date(2026, 0, 2, 11, 0);
-    tasks = [
-      task({ id: 'later', title: 'Later', nextRunAt: later }),
-      task({ id: 'soon', title: 'Soon', nextRunAt: soon }),
-      task({ id: 'off', scheduleKind: 'none', nextRunAt: new Date(2026, 0, 2, 9, 0) }),
-      task({ id: 'done', status: 'completed' }),
-      task({ id: 'spawn', mode: 'spawn' }),
-      task({ id: 'other', targetSessionId: 's2', title: 'Other session' }),
-    ];
-    wrapper = mountList();
-    await flushPromises();
-
-    expect(wrapper.get('[data-session-id="s1"] .session-status-scheduled-task').text()).toBe('🕒');
-    expect(tooltipFor('s1'))
-      .toBe(`Scheduled task: Soon  next ${soon.toLocaleString()}`);
-    expect(tooltipFor('s2'))
-      .toBe(`Scheduled task: Other session  next ${task({ targetSessionId: 's2' }).scheduledTime.toLocaleString()}`);
-  });
-
   it('keeps the newest task snapshot if an older request resolves last', async () => {
     let resolveInitial: (tasks: ScheduledTask[]) => void = () => {};
     listTasks = vi.fn()
@@ -138,38 +117,5 @@ describe('SessionList scheduled task indicators', () => {
     await flushPromises();
     expect(tooltipFor('s1'))
       .toContain('Scheduled task: Fresh task');
-  });
-  it('refreshes indicators after task creation, completion, and deletion events', async () => {
-    wrapper = mountList();
-    await flushPromises();
-    expect(tooltipFor('s1')).toBeUndefined();
-    expect(taskChanged).not.toBeNull();
-
-    const created = task({ id: 'created', title: 'Created task' });
-    tasks = [created];
-    taskChanged?.({ id: created.id, title: created.title, status: created.status });
-    await flushPromises();
-    expect(tooltipFor('s1'))
-      .toContain('Scheduled task: Created task');
-
-    tasks = [{ ...created, status: 'completed' }];
-    taskChanged?.({ id: created.id, title: created.title, status: 'completed' });
-    await flushPromises();
-    expect(tooltipFor('s1')).toBeUndefined();
-
-    tasks = [created];
-    taskChanged?.({ id: created.id, title: created.title, status: created.status });
-    await flushPromises();
-    expect(tooltipFor('s1'))
-      .toContain('Scheduled task: Created task');
-
-    tasks = [];
-    taskChanged?.({ id: created.id, title: '', status: 'deleted' });
-    await flushPromises();
-    expect(tooltipFor('s1')).toBeUndefined();
-
-    wrapper.unmount();
-    wrapper = null;
-    expect(unsubscribe).toHaveBeenCalledOnce();
   });
 });

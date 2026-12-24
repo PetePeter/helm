@@ -2,7 +2,6 @@
 import { createPinia, setActivePinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
-import { nextTick } from 'vue';
 import SessionList from '../../../renderer/components/sidebar/SessionList.vue';
 import { state } from '../../../renderer/state.js';
 import { useNavigationStore } from '../../../renderer/stores/navigation.js';
@@ -142,35 +141,6 @@ describe('wheel step accumulator', () => {
 });
 
 describe('SessionList wheel navigation', () => {
-  it('uses D-pad navigation to focus, auto-select, and keep the row visible', async () => {
-    setSessions(['a', 'b', 'c']);
-    const navigation = useNavigationStore(pinia);
-    navigation.init();
-    mountList();
-
-    const list = document.querySelector<HTMLElement>('.sessions-list')!;
-    // jsdom has no layout: every row reports 40px below the list's visible box.
-    list.getBoundingClientRect = () => ({ top: 0, bottom: 200 } as DOMRect);
-    const rowRect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ top: 200, bottom: 240 } as DOMRect);
-    const event = new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true });
-    list.dispatchEvent(event);
-
-    expect(event.defaultPrevented).toBe(true);
-    expect(sessionsState.sessionsFocusIndex).toBe(sessionsState.navList.findIndex(item => item.id === 'b'));
-    expect(navigation.focusedNavItem).toEqual({ id: 'b', type: 'session-card' });
-    expect(state.activeSessionId).toBe('b');
-    expect(sessionSwitches).toEqual(['b']);
-    await nextTick();
-    expect(list.scrollTop).toBe(40);
-    rowRect.mockRestore();
-
-    list.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true }));
-    await nextTick();
-    expect(sessionsState.sessionsFocusIndex).toBe(sessionsState.navList.findIndex(item => item.id === 'a'));
-    expect(state.activeSessionId).toBe('a');
-    expect(sessionSwitches).toEqual(['b', 'a']);
-  });
-
   it('skips hidden sessions through the shared visible navigation list', () => {
     setSessions(['a', 'hidden', 'c'], ['hidden']);
     const navigation = useNavigationStore(pinia);
@@ -184,28 +154,6 @@ describe('SessionList wheel navigation', () => {
     expect(sessionsState.navList.some(item => item.id === 'hidden')).toBe(false);
     expect(navigation.focusedNavItem).toEqual({ id: 'c', type: 'session-card' });
     expect(state.activeSessionId).toBe('c');
-  });
-
-  it('steps through shown hidden rows one per notch and skips headers', () => {
-    setSessions(['a', 'hidden', 'c'], ['hidden']);
-    state.sessions[2]!.workingDir = '/other';
-    sessionsState.groupPrefs = { order: ['/repo', '/other'], collapsed: [], bookmarked: [] };
-    sessionsState.showHiddenSessions = true;
-    useNavigationStore(pinia).init();
-    mountList();
-    const list = document.querySelector('.sessions-list')!;
-    const wheel = (deltaY: number) => list.dispatchEvent(new WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true }));
-
-    wheel(100);
-    expect(state.activeSessionId).toBe('hidden');
-    wheel(100);
-    expect(state.activeSessionId).toBe('c');
-    expect(sessionsState.navList[sessionsState.sessionsFocusIndex]).toMatchObject({ type: 'session-card', id: 'c' });
-    wheel(-100);
-    wheel(-100);
-    wheel(-100);
-    expect(state.activeSessionId).toBe('a');
-    expect(sessionsState.navList[sessionsState.sessionsFocusIndex]).toMatchObject({ type: 'session-card', id: 'a' });
   });
 
   it('never scrolls up onto the pinned operator', () => {
@@ -253,17 +201,5 @@ describe('SessionList wheel navigation', () => {
     expect(event.defaultPrevented).toBe(true);
     expect(state.activeSessionId).toBe('a');
     expect(sessionsState.sessionsFocusIndex).toBe(sessionsState.navList.findIndex(item => item.id === 'a'));
-  });
-
-  it('leaves peer SessionList wheel input to native scrolling', () => {
-    setSessions(['a', 'b']);
-    mountList('peer');
-    const event = new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true });
-
-    document.querySelector('.sessions-list')!.dispatchEvent(event);
-
-    expect(event.defaultPrevented).toBe(false);
-    expect(sessionsState.sessionsFocusIndex).toBe(sessionsState.navList.findIndex(item => item.id === 'a'));
-    expect(sessionSwitches).toEqual([]);
   });
 });

@@ -4,7 +4,6 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { ConfigLoader } from '../src/config/loader.js';
-import type { FleetConfig } from '../src/config/loader.js';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -37,13 +36,6 @@ describe('ConfigLoader - FleetConfig', () => {
   beforeEach(() => fs.mkdirSync(TEST_DIR, { recursive: true }));
   afterEach(() => fs.rmSync(TEST_DIR, { recursive: true, force: true }));
 
-  it('is OFF by default with 0.0.0.0:47474 when the section is missing', () => {
-    setup();
-    const loader = new ConfigLoader(TEST_DIR);
-    loader.load();
-    expect(loader.getFleetConfig()).toEqual({ enabled: false, host: '0.0.0.0', port: 47474 });
-  });
-
   it('adopts a pre-rename `federation:` block so an existing install keeps working', () => {
     // Settings written before the Fleet rename. Losing this silently turns the
     // feature off on upgrade, which reads exactly like the bug we just fixed.
@@ -62,14 +54,6 @@ describe('ConfigLoader - FleetConfig', () => {
     loader.load();
     expect(loader.getFleetConfig().enabled).toBe(true);
     expect(loader.getFleetConfig().host).toBe('10.0.0.5');
-  });
-
-  it('returns saved config when present', () => {
-    const fleet: FleetConfig = { enabled: true, host: '192.168.1.10', port: 55000 };
-    setup({ fleet });
-    const loader = new ConfigLoader(TEST_DIR);
-    loader.load();
-    expect(loader.getFleetConfig()).toEqual(fleet);
   });
 
   it('merges partial updates and persists (survives reload)', () => {

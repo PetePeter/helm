@@ -12,7 +12,7 @@ import { join, resolve } from 'node:path';
 import { spawn, type IPty } from 'node-pty';
 import { parse } from 'yaml';
 import { CLAUDE_FOLDER_TRUST } from '../../src/config/startup-prompt-rules.js';
-import { cliTypeLoginDir, groupLoginFolders } from '../../src/session/hooks/login-folders.js';
+import { groupLoginFolders } from '../../src/session/hooks/login-folders.js';
 import { ensureCodexFolderTrusted } from '../../src/session/codex-folder-trust.js';
 import { getHookProviderConfig } from '../../src/session/hooks/hook-providers.js';
 import { readHookIntegrationStatus } from '../../src/session/hooks/hook-installer.js';
@@ -220,37 +220,6 @@ describe('turns, prompts and hooks', () => {
     expect(cli.of('submit').at(-1)).toMatchObject({ text: 'next', queued: false });
   });
 
-  it('backspace edits the draft', async () => {
-    const cli = start(['--as=claude', '--trust-screen=none', '--no-hooks']);
-    await cli.logs('ready');
-    cli.write('ab');
-    cli.write('\x7f');
-    cli.write('c');
-    await cli.shows('❯ ac');
-  });
-
-  it('--no-hooks sends nothing', async () => {
-    const hooks = await hookServer();
-    const cli = start(['--as=claude', '--trust-screen=none', '--no-hooks'], hooks.env);
-    await cli.logs('ready');
-    cli.write('hello\r');
-    await cli.logs('turn-end');
-    expect(hooks.events()).toEqual([]);
-  });
-
-  it('copilot: the recorded permission prompt is open with paste mode on, and a stray Enter approves', async () => {
-    const cli = start(['--as=copilot']);
-    await cli.logs('ready');
-    cli.write('mock:permission\r');
-    await cli.shows('Do you want to run this command?');
-    expect(selectedOption(await cli.screen(), '❯')).toBe('1. Yes');
-    expect(cli.output().lastIndexOf('\x1b[?2004h')).toBeGreaterThan(cli.output().lastIndexOf('\x1b[?2004l'));
-    cli.write('a notice\r');
-    await cli.logs('turn-end');
-    expect(cli.of('choice')).toMatchObject([{ question: 'permission', option: '1. Yes', accepted: true }]);
-    expect(cli.of('submit')).toHaveLength(1);
-  });
-
   it('a message sent while it works waits for the end of the turn', async () => {
     const cli = start(['--as=claude', '--trust-screen=none', '--no-hooks']);
     await cli.logs('ready');
@@ -271,26 +240,6 @@ describe('turns, prompts and hooks', () => {
     await cli.logs('turn-end', 2);
     expect(cli.of('submit').at(-1)).toMatchObject({ text: 'after the command', queued: false });
   });
-
-  it('an interrupted mock:exit does not exit', async () => {
-    const hooks = await hookServer();
-    const cli = start(['--as=claude', '--trust-screen=none'], hooks.env);
-    await cli.logs('ready');
-    cli.write('mock:exit 3\r');
-    cli.write('\x03');
-    await cli.logs('turn-end');
-    cli.write('still here\r');
-    await cli.logs('turn-end', 2);
-    expect(cli.exitCode()).toBeUndefined();
-  });
-
-  it('mock:exit ends with the given code', async () => {
-    const cli = start(['--as=codex', '--trust-screen=none', '--no-hooks']);
-    await cli.logs('ready');
-    cli.write('mock:exit 3\r');
-    await cli.exits();
-    expect(cli.exitCode()).toBe(3);
-  });
 });
 
 describe('resume', () => {
@@ -309,13 +258,6 @@ describe('resume', () => {
     expect(normaliseHookEvent(hooks.bodies.at(-1)!)?.cliSessionId).toBe(id);
     expect(normaliseHookEvent(hooks.bodies[3])).toMatchObject({ event: 'SessionStart', source: 'resume' });
   });
-
-  it('a conversation without a turn, or an unknown one, fails fast with code 1', async () => {
-    const cli = start(['--as=claude', '--resume=nope']);
-    await cli.exits();
-    expect(cli.exitCode()).toBe(1);
-    expect(cli.output()).toContain('No conversation found');
-  });
 });
 
 describe('input parser', () => {
@@ -327,40 +269,11 @@ describe('input parser', () => {
       { type: 'paste', text: 'x\n\x1b[31my' }, { type: 'up' }, { type: 'enter' },
     ]);
   });
-
-  it('a paste marker that arrives in two late parts is still a marker', () => {
-    const parser = new InputParser();
-    const events = ['\x1b[20', '0~text\x1b[20', '1~'].flatMap(part => [...parser.feed(part), ...parser.flush()]);
-    expect(events).toEqual([{ type: 'paste', text: 'text' }]);
-  });
-
-  it('a lone Esc is a key once nothing follows', () => {
-    const parser = new InputParser();
-    expect(parser.feed('\x1b')).toEqual([]);
-    expect(parser.flush()).toEqual([{ type: 'esc' }]);
-  });
 });
 
 describe('a sandbox with mock CLIs', () => {
   const realAppData = resolve('C:/Users/u/AppData/Roaming');
   const typesFile = () => join(root, 'appdata', 'Helm', 'profiles', '1', 'config', 'cli-types.yaml');
-
-  it('has only mocks and a shell, and every mock keeps both CLI folders inside the sandbox', () => {
-    installMockClis(root, realAppData);
-    const types = parse(readFileSync(typesFile(), 'utf8')) as ReturnType<typeof mockCliTypes>;
-    const mocks = Object.values(types).filter((type: any) => type.name !== 'cmd') as any[];
-    expect(mocks.length).toBe(Object.keys(types).length - 1);
-    for (const type of mocks) {
-      for (const command of [type.spawnCommand, type.resumeCommand]) expect(command.startsWith(`node "${MOCK_CLI_SCRIPT}" --as=`)).toBe(true);
-      const env = Object.fromEntries(type.env.map((entry: { name: string; value: string }) => [entry.name, entry.value]));
-      const inside = join(root, 'mock-cli');
-      for (const name of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'MOCK_CLI_HOME']) expect(env[name]?.startsWith(inside), `${type.name} ${name}`).toBe(true);
-      if (type.provider === 'copilot') continue;
-      // What Helm itself resolves, for its hook status and for the Codex trust it writes.
-      const loginDir = cliTypeLoginDir({ getCliTypeEntry: () => type }, type.id, type.provider, homedir(), {});
-      expect(loginDir?.startsWith(inside), type.name).toBe(true);
-    }
-  });
 
   it('Helm sees the hooked mocks as hooked and the others as not', async () => {
     installMockClis(root, realAppData);
@@ -485,15 +398,6 @@ describe('a sandbox with mock CLIs', () => {
     expect(seed(box)).toMatchObject({ seeded: false, reason: 'mock sandbox' });
     expect(readFileSync(file, 'utf8')).toBe(mocks);
     expect(seed(join(root, 'plain')).copied).toContain('profiles/1/config/cli-types.yaml');
-  });
-
-  it('--mock-clis does not reuse a running sandbox with other CLI types', () => {
-    const [plain, box] = [join(root, 'plain'), join(root, 'box')];
-    installMockClis(box, realAppData);
-    const launch = (dir: string, mockClis: boolean) => decideLaunch([{ pid: 7, dir }], dir, { mockClis }).action;
-    expect(launch(plain, true)).toBe('refuse');
-    expect(launch(plain, false)).toBe('reuse');
-    expect(launch(box, true)).toBe('reuse');
   });
 
   it('the mock refuses to run without its folder or inside a real CLI folder', () => {

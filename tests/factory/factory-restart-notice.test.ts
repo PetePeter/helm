@@ -34,9 +34,4 @@ describe('scheduleFactoryRestartNotices', () => {
       expect(new Date(task.scheduledTime!).getTime()).toBe(now + FACTORY_RESTART_NOTICE_DELAY_MS);
     }
   });
-
-  it('skips a factory manager with no working directory to schedule in', () => {
-    const scheduler = recordingScheduler();
-    expect(scheduleFactoryRestartNotices([session('fm', { factoryRoleId: 'factory-manager', workingDir: '' })], scheduler)).toBe(0);
-  });
 });

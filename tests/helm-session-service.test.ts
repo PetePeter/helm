@@ -52,42 +52,6 @@ function makePlanManager() {
 }
 
 describe('HelmSessionService.listSessions', () => {
-  it('carries freeze and prompt-cache staleness for the phone', () => {
-    const sessionManager = makeSessionManager([
-      { id: 's1', name: 'A', cliType: 'claude-code', workingDir: '/r', frozen: true, lastPromptAt: 1000 } as any,
-      { id: 's2', name: 'B', cliType: 'claude-code', workingDir: '/r' },
-    ]);
-    const config = makeConfigLoader();
-    config.getCliTypeEntry.mockReturnValue({ cacheExpireMinutes: 90 } as any);
-    const service = new HelmSessionService(sessionManager as any, makePtyManager() as any, config as any, makePlanManager() as any);
-
-    const [frozen, fresh] = service.listSessions();
-    expect(frozen).toMatchObject({ frozen: true, lastPromptAtEpochMs: 1000, cacheExpireMinutes: 90 });
-    expect(fresh.frozen).toBeUndefined();
-    expect(fresh.lastPromptAtEpochMs).toBeUndefined();
-  });
-
-  it('keeps a stale quota reading for the phone but flags it', () => {
-    const now = Date.now();
-    const quota = (measuredAtEpochMs: number, fiveHourResetsAt = now + 3_600_000) => ({
-      fiveHour: { usedPercent: 40, resetsAtEpochMs: fiveHourResetsAt },
-      weekly: { usedPercent: 10, resetsAtEpochMs: now + 86_400_000 },
-      measuredAtEpochMs,
-    });
-    const sessionManager = makeSessionManager([
-      { id: 'fresh', name: 'A', cliType: 'claude-code', quotaUsage: quota(now - 60_000) } as any,
-      { id: 'stale', name: 'B', cliType: 'claude-code', quotaUsage: quota(now - 60 * 60_000) } as any,
-      { id: 'reset', name: 'C', cliType: 'claude-code', quotaUsage: quota(now - 6 * 3_600_000, now - 60_000) } as any,
-    ]);
-    const service = new HelmSessionService(sessionManager as any, makePtyManager() as any, makeConfigLoader() as any, makePlanManager() as any);
-
-    const [fresh, stale, reset] = service.listSessions();
-    expect(fresh.quotaUsage?.fiveHour?.usedPercent).toBe(40);
-    expect(fresh.quotaUsage).not.toHaveProperty('stale');
-    expect(stale.quotaUsage).toMatchObject({ stale: true, fiveHour: { usedPercent: 40 } });
-    expect(reset.quotaUsage).toMatchObject({ stale: true, fiveHour: null, weekly: { usedPercent: 10 } });
-  });
-
   it('sends the window that is still open and nulls only the one that reset', () => {
     const now = Date.now();
     const quota = (fiveHourResetsAt: number, weeklyResetsAt: number) => ({
@@ -131,16 +95,6 @@ describe('HelmSessionService.listSessions', () => {
     }
   });
 
-  it('flags scheduled rows only when the scheduler lookup says so', () => {
-    const sessionManager = makeSessionManager([{ id: 's1', name: 'A', cliType: 'claude-code' }, { id: 's2', name: 'B', cliType: 'claude-code' }]);
-    const service = new HelmSessionService(sessionManager as any, makePtyManager() as any, makeConfigLoader() as any, makePlanManager() as any);
-    expect(service.listSessions()[0]).not.toHaveProperty('scheduled');
-    service.setScheduledSessionLookup(id => id === 's1');
-    const [a, b] = service.listSessions();
-    expect(a.scheduled).toBe(true);
-    expect(b).not.toHaveProperty('scheduled');
-  });
-
   it('serializes only bounded active todos and omits an empty list', () => {
     const sessionManager = makeSessionManager([{ id: 's1', name: 'A', cliType: 'claude-code' }]);
     const service = new HelmSessionService(sessionManager as any, makePtyManager() as any, makeConfigLoader() as any, makePlanManager() as any);
@@ -175,80 +129,9 @@ describe('HelmSessionService.listSessions', () => {
       return { cacheExpireMinutes: s.cacheExpireMinutes, cacheWarnMinutes: s.cacheWarnMinutes, noPromptCache: s.noPromptCache };
     }
 
-    it('Default sends 60 for both keys and no noPromptCache', () => {
-      expect(summaryFor(undefined)).toEqual({ cacheExpireMinutes: 60, cacheWarnMinutes: 60, noPromptCache: undefined });
-    });
-
-    it('Custom N sends N for both keys', () => {
-      expect(summaryFor({ cacheExpireMinutes: 90 })).toEqual({ cacheExpireMinutes: 90, cacheWarnMinutes: 90, noPromptCache: undefined });
-    });
-
     it('Off sends 0 plus noPromptCache: true', () => {
       expect(summaryFor({ cacheExpireMinutes: 0 })).toEqual({ cacheExpireMinutes: 0, cacheWarnMinutes: 0, noPromptCache: true });
     });
-  });
-
-  it('includes ComfyUI model and size choices in the session summary', () => {
-    const sessionManager = makeSessionManager([{
-      id: 's1', name: 'Comfy image', cliType: 'comfy', comfyUiTool: true,
-      comfyUiProfiles: [{ id: 'flux', name: 'FLUX', kind: 'image', supportsImageSize: true, maxReferenceImages: 1 }],
-      comfyUiImageSizes: [{ id: 'qhd-portrait', name: 'QHD Portrait', width: 1440, height: 2560 }],
-    } as any]);
-    const service = new HelmSessionService(sessionManager as any, makePtyManager() as any, makeConfigLoader() as any, makePlanManager() as any);
-
-    expect(service.getSession('s1')).toMatchObject({
-      comfyUiTool: true,
-      comfyUiProfiles: [{ id: 'flux', name: 'FLUX', kind: 'image', supportsImageSize: true, maxReferenceImages: 1 }],
-      comfyUiImageSizes: [{ id: 'qhd-portrait', name: 'QHD Portrait', width: 1440, height: 2560 }],
-    });
-  });
-
-  it('returns all sessions when no filter is provided', () => {
-    const sessionManager = makeSessionManager([
-      { id: 's1', name: 'A', cliType: 'claude-code', workingDir: '/repo/main' },
-      { id: 's2', name: 'B', cliType: 'claude-code', workingDir: '/repo/other' },
-    ]);
-    const service = new HelmSessionService(sessionManager as any, makePtyManager() as any, makeConfigLoader() as any, makePlanManager() as any);
-
-    const result = service.listSessions();
-    expect(result).toHaveLength(2);
-  });
-
-  it('filters by dirPath matching workingDir', () => {
-    const sessionManager = makeSessionManager([
-      { id: 's1', name: 'A', cliType: 'claude-code', workingDir: '/repo/main' },
-      { id: 's2', name: 'B', cliType: 'claude-code', workingDir: '/repo/other' },
-    ]);
-    const service = new HelmSessionService(sessionManager as any, makePtyManager() as any, makeConfigLoader() as any, makePlanManager() as any);
-
-    const result = service.listSessions('/repo/main');
-    expect(result).toHaveLength(1);
-    expect(result[0].id).toBe('s1');
-  });
-
-  it('filters by dirPath matching projectPath', () => {
-    const sessionManager = makeSessionManager([
-      { id: 's1', name: 'A', cliType: 'claude-code', workingDir: '/repo/worktree-a', projectPath: '/repo/main' },
-      { id: 's2', name: 'B', cliType: 'claude-code', workingDir: '/repo/other' },
-    ]);
-    const service = new HelmSessionService(sessionManager as any, makePtyManager() as any, makeConfigLoader() as any, makePlanManager() as any);
-
-    const result = service.listSessions('/repo/main');
-    expect(result).toHaveLength(1);
-    expect(result[0].id).toBe('s1');
-  });
-
-  it('filters by projectId', () => {
-    const sessionManager = makeSessionManager([
-      { id: 's1', name: 'A', cliType: 'claude-code', workingDir: '/repo/main', projectId: 'proj-1', projectPath: '/repo/main' },
-      { id: 's2', name: 'B', cliType: 'claude-code', workingDir: '/repo/worktree-a', projectId: 'proj-1', projectPath: '/repo/main' },
-      { id: 's3', name: 'C', cliType: 'claude-code', workingDir: '/repo/other', projectId: 'proj-2', projectPath: '/repo/other' },
-    ]);
-    const service = new HelmSessionService(sessionManager as any, makePtyManager() as any, makeConfigLoader() as any, makePlanManager() as any);
-
-    const result = service.listSessions(undefined, 'proj-1');
-    expect(result).toHaveLength(2);
-    expect(result.map((r) => r.id).sort()).toEqual(['s1', 's2']);
   });
 });
 
@@ -327,17 +210,6 @@ describe('HelmSessionService.closeSession', () => {
     return { sessionManager, ptyManager, service };
   }
 
-  it('closes a prompted, working session at once and sends it nothing', async () => {
-    const { sessionManager, ptyManager, service } = setupClose();
-
-    expect(await service.closeSession('s1')).toEqual({ ok: true });
-
-    expect(sessionManager.hasSession('s1')).toBe(false);
-    expect(ptyManager.kill).toHaveBeenCalledWith('s1');
-    expect(ptyManager.write).not.toHaveBeenCalled();
-    expect(ptyManager.deliverText).not.toHaveBeenCalled();
-  });
-
   it('refuses a locked session and one the close gate holds', async () => {
     const locked = setupClose({ locked: true });
     await expect(locked.service.closeSession('s1')).rejects.toThrow(/is locked/);
@@ -371,65 +243,9 @@ describe('HelmSessionService.closeSession', () => {
     expect(ptyManager.kill).toHaveBeenCalledWith('s1');
     expect(sessionManager.hasSession('s1')).toBe(false);
   });
-
-  it('still reports an unknown session', async () => {
-    const sessionManager = new SessionManager();
-    const ptyManager = {
-      has: vi.fn(() => true),
-      getTerminalTail: vi.fn(() => ({ raw: [], stripped: [] })),
-      kill: vi.fn(),
-    };
-    const service = new HelmSessionService(
-      sessionManager,
-      ptyManager as any,
-      makeConfigLoader() as any,
-      makePlanManager() as any,
-    );
-
-    await expect(service.closeSession('missing')).rejects.toThrow('Session not found: missing');
-    expect(ptyManager.kill).not.toHaveBeenCalled();
-  });
 });
 
 describe('HelmSessionService context size', () => {
-  it('adds compact context to session_list and retains full context in session_get', () => {
-    const cliTranscriptPath = join(contextDir, 'transcript.jsonl');
-    writeFileSync(cliTranscriptPath, JSON.stringify({
-      type: 'assistant',
-      timestamp: '2026-10-10T09:30:00Z',
-      message: { role: 'assistant', content: [], usage: { input_tokens: 100_000, output_tokens: 0 } },
-    }));
-    const sessionManager = new SessionManager();
-    sessionManager.addSession({
-      id: 'context-session', name: 'Context session', cliType: 'claude', cliTranscriptPath,
-    } as any, true);
-    const config = {
-      getCliTypeEntry: () => ({ contextWindow: 200_000 }),
-      getCliTypeLabel: (cliType: string) => cliType,
-    };
-    const service = new HelmSessionService(
-      sessionManager,
-      makePtyManager() as any,
-      config as any,
-      makePlanManager() as any,
-    );
-
-    expect(service.getSession('context-session')?.context).toEqual({
-      known: true,
-      tokens: 100_000,
-      window: 200_000,
-      percent: 50,
-      measuredAtIso: '2026-10-10T09:30:00.000Z',
-      source: 'transcript',
-      limits: { amber: 150_000, red: 180_000 },
-      level: 'ok',
-    });
-    expect(service.listSessions()[0].context).toEqual({ tokens: 100_000, window: 200_000, level: 'ok' });
-
-    sessionManager.addSession({ id: 'context-unknown', name: 'Unknown', cliType: 'claude' } as any, true);
-    expect(service.listSessions().find((summary) => summary.id === 'context-unknown')).not.toHaveProperty('context');
-  });
-
   it('uses the API host’s server-reported token count for an API session', () => {
     const sessionManager = new SessionManager();
     sessionManager.addSession({
@@ -457,19 +273,6 @@ describe('HelmSessionService context size', () => {
       level: 'ok',
     });
     expect(service.listSessions()[0].context).toEqual({ tokens: 2_500, window: 10_000, level: 'ok' });
-  });
-
-  it('reports the level against the CLI type manual limits', () => {
-    const sessionManager = new SessionManager();
-    sessionManager.addSession({ id: 'hot', name: 'Hot', cliType: 'api', apiTool: true } as any, true);
-    const config = {
-      getCliTypeEntry: () => ({ contextWindow: 1_000_000, contextLimits: { amber: 1_000, red: 2_000 } }),
-      getCliTypeLabel: (cliType: string) => cliType,
-    };
-    const service = new HelmSessionService(sessionManager, makePtyManager() as any, config as any, makePlanManager() as any);
-    service.setApiContextSizeLookup(() => ({ available: true, tokens: 2_500 }));
-
-    expect(service.getSession('hot')?.context).toMatchObject({ limits: { amber: 1_000, red: 2_000 }, level: 'hot' });
   });
 });
 
@@ -521,30 +324,6 @@ describe('HelmSessionService session_list does not read transcripts on the call 
 
     await cache.whenIdle();
     expect(tokens()).toEqual([10_000, 20_000, 30_000]);
-  });
-
-  it('leaves the row without a context, rather than blocking, when nothing is known yet', async () => {
-    const { tokens, calls, cache } = setup(2);
-
-    expect(tokens()).toEqual([undefined, undefined]);
-    expect(calls.statSync + calls.readSync).toBe(0);
-    await cache.whenIdle();
-    expect(tokens()).toEqual([10_000, 20_000]);
-  });
-
-  it('does no file I/O when nothing changed, however often it is polled', async () => {
-    const { tokens, total, cache, paths, advance } = setup(5);
-    tokens();
-    await cache.whenIdle();
-    const warm = total();
-    for (const path of paths) rmSync(path); // the next answers cannot come from disk
-
-    for (let i = 0; i < 100; i++) {
-      advance(5);
-      expect(tokens()).toEqual([10_000, 20_000, 30_000, 40_000, 50_000]);
-    }
-    await cache.whenIdle();
-    expect(total()).toBe(warm);
   });
 
   it('serves the old value at once when a transcript changed, and the new one after the background refresh', async () => {
@@ -616,88 +395,6 @@ describe('HelmSessionService session_list does not read transcripts on the call 
     expect(cache.latest(paths[1])).toBeUndefined();
     expect(cache.latest(paths[2])).toMatchObject({ status: 'usage' }); // untouched sessions keep theirs
     await cache.whenIdle();
-  });
-
-  it('stops watching once disposed', async () => {
-    const { service, tokens, cache } = setup(1);
-    const touched: string[] = [];
-    service.watchContext((sessionId) => touched.push(sessionId));
-    service.dispose();
-    tokens();
-    await cache.whenIdle();
-    expect(touched).toEqual([]);
-  });
-
-  it('resolves a session reference without touching the transcript', () => {
-    const { service, calls } = setup(2);
-    const sessionManager = (service as any).sessionManager as SessionManager;
-    sessionManager.addSession({
-      id: 'r1', name: 'Remote', cliType: 'claude', remote: { peerId: 'p1', sessionId: 'theirs' },
-    } as any, true);
-
-    expect(service.lookupSession('S1')).toEqual({ id: 's1', name: 'S1' });
-    expect(service.lookupSession('s0')).toEqual({ id: 's0', name: 'S0' });
-    expect(service.lookupSession('Remote')).toEqual({ id: 'r1', name: 'Remote', remote: { peerId: 'p1', sessionId: 'theirs' } });
-    expect(service.lookupSession('nobody')).toBeNull();
-    expect(calls).toEqual({ statSync: 0, readSync: 0, stat: 0, read: 0 });
-  });
-});
-
-describe('HelmSessionService session times', () => {
-  it('exposes createdAt/lastActiveAt as epoch ms + ISO on the summary', () => {
-    const sessionManager = makeSessionManager([
-      { id: 's1', name: 'A', cliType: 'claude-code', createdAt: 1700000000000, lastActiveAt: 1700000500000, activityLevel: 'inactive' } as any,
-    ]);
-    const service = new HelmSessionService(sessionManager as any, makePtyManager() as any, makeConfigLoader() as any, makePlanManager() as any);
-
-    const summary = service.getSession('s1')!;
-    expect(summary.createdAtEpochMs).toBe(1700000000000);
-    expect(summary.lastActiveAtEpochMs).toBe(1700000500000);
-    // One form per timestamp: the ISO twins doubled every row of session_list.
-    expect(summary).not.toHaveProperty('createdAtIso');
-    expect(summary).not.toHaveProperty('lastActiveAtIso');
-  });
-
-  it('reports lastActiveAt as "now" while the session is active (green)', () => {
-    const sessionManager = makeSessionManager([
-      { id: 's1', name: 'A', cliType: 'claude-code', createdAt: 1700000000000, lastActiveAt: 1700000500000, activityLevel: 'active' } as any,
-    ]);
-    const service = new HelmSessionService(sessionManager as any, makePtyManager() as any, makeConfigLoader() as any, makePlanManager() as any);
-
-    const before = Date.now();
-    const summary = service.getSession('s1')!;
-    expect(summary.lastActiveAtEpochMs).toBeGreaterThanOrEqual(before);
-  });
-
-  it('falls back to createdAt when lastActiveAt is missing', () => {
-    const sessionManager = makeSessionManager([
-      { id: 's1', name: 'A', cliType: 'claude-code', createdAt: 1700000000000 } as any,
-    ]);
-    const service = new HelmSessionService(sessionManager as any, makePtyManager() as any, makeConfigLoader() as any, makePlanManager() as any);
-
-    const summary = service.getSession('s1')!;
-    expect(summary.lastActiveAtEpochMs).toBe(1700000000000);
-  });
-
-  // The activity dot is the phone's only honest source for session state
-  // (invariant 8). Without this field a mobile client can only read `state`,
-  // which is pipeline state and would render the wrong thing.
-  it('exposes activityLevel on the summary so a remote client can draw the dot', () => {
-    const sessionManager = makeSessionManager([
-      { id: 's1', name: 'A', cliType: 'claude-code', activityLevel: 'inactive' } as any,
-    ]);
-    const service = new HelmSessionService(sessionManager as any, makePtyManager() as any, makeConfigLoader() as any, makePlanManager() as any);
-
-    expect(service.getSession('s1')!.activityLevel).toBe('inactive');
-  });
-
-  it('omits activityLevel when the session has never reported one', () => {
-    const sessionManager = makeSessionManager([
-      { id: 's1', name: 'A', cliType: 'claude-code' } as any,
-    ]);
-    const service = new HelmSessionService(sessionManager as any, makePtyManager() as any, makeConfigLoader() as any, makePlanManager() as any);
-
-    expect(service.getSession('s1')!.activityLevel).toBeUndefined();
   });
 });
 

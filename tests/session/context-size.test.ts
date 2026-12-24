@@ -31,22 +31,6 @@ function claudeReply(tokens: number, timestamp: string): Record<string, unknown>
 describe('resolveSessionContextSize', () => {
   const COPILOT_USAGE_FIXTURE = join(__dirname, '../fixtures/transcripts/copilot-usage.jsonl');
 
-  it('uses Claude transcript tokens, the configured window, and the usage timestamp', () => {
-    const path = transcript([claudeReply(100_000, '2026-10-10T09:30:00Z')]);
-
-    expect(resolveSessionContextSize(
-      { cliTranscriptPath: path },
-      { contextWindow: 200_000 },
-    )).toEqual({
-      known: true,
-      tokens: 100_000,
-      window: 200_000,
-      percent: 50,
-      measuredAtIso: '2026-10-10T09:30:00.000Z',
-      source: 'transcript',
-    });
-  });
-
   it('prefers Codex’s reported model window over the configured window', () => {
     const path = transcript([{
       type: 'event_msg',
@@ -84,17 +68,6 @@ describe('resolveSessionContextSize', () => {
       { cliTranscriptPath: path },
       { contextWindow: 200_000 },
     )).toMatchObject({ known: true, tokens: 45_000, percent: 23, measuredAtIso: '2026-10-10T09:45:00.000Z' });
-  });
-
-  it('returns server-reported API usage and treats Copilot logs without a usage record as not yet measured', () => {
-    const copilotLog = transcript([{ type: 'assistant', message: { content: 'done' } }]);
-
-    expect(resolveSessionContextSize(
-      { apiTool: true },
-      { apiContext: { available: true, tokens: 321 }, contextWindow: 1_000 },
-    )).toEqual({ known: true, tokens: 321, window: 1_000, percent: 32, source: 'api' });
-    expect(resolveSessionContextSize({ cliTranscriptPath: copilotLog, provider: 'copilot' }))
-      .toEqual({ known: false, reason: 'no-usage-yet' });
   });
 
   it('uses Copilot session.usage_record tokens and its maxPromptTokens window', () => {

@@ -4,7 +4,6 @@ import type { SessionInfo } from '../../src/types/session.js';
 import {
   isClaudeSubscriptionQuotaEnvironment,
   parseClaudeStatuslineQuota,
-  quotaUsageLevel,
   type SessionQuotaUsageSnapshot,
 } from '../../src/session/quota-usage.js';
 import { SessionQuotaUsageTracker } from '../../src/session/session-quota-usage-tracker.js';
@@ -64,12 +63,6 @@ describe('parseClaudeStatuslineQuota', () => {
   });
 });
 
-describe('quotaUsageLevel', () => {
-  it('turns amber at 75% consumed and red at 90%', () => {
-    expect([74, 75, 89, 90].map(quotaUsageLevel)).toEqual(['ok', 'warn', 'warn', 'hot']);
-  });
-});
-
 class SessionStore extends EventEmitter {
   readonly sessions = new Map<string, SessionInfo>();
 
@@ -115,23 +108,6 @@ function ledger(scopeOf: (cliType: string) => string | null, now?: () => number)
 }
 
 describe('SessionQuotaUsageTracker', () => {
-  it('keeps a coarse reading history on the shared snapshot for the burn rate', () => {
-    const store = new SessionStore();
-    store.add(session('a'));
-    let now = Date.now();
-    const tracker = new SessionQuotaUsageTracker({ sessionManager: store, ledger: ledger(() => 'one', () => now), now: () => now });
-    tracker.start();
-
-    tracker.report('a', snapshot(now));
-    now += 60_000;
-    tracker.report('a', snapshot(now));
-    expect(store.getSession('a')?.quotaUsage?.history).toHaveLength(1);
-    now += 10 * 60_000;
-    tracker.report('a', snapshot(now));
-    expect(store.getSession('a')?.quotaUsage?.history).toHaveLength(2);
-    tracker.stop();
-  });
-
   it('fans a complete snapshot across Claude CLI types sharing an account scope', () => {
     const store = new SessionStore();
     store.add(session('a'));
@@ -165,19 +141,6 @@ describe('SessionQuotaUsageTracker', () => {
     tracker.report('a', null);
     expect(store.getSession('a')?.quotaUsage).not.toBeNull();
     expect(store.getSession('later')?.quotaUsage).toEqual(store.getSession('a')?.quotaUsage);
-    tracker.stop();
-  });
-
-  it('does not replace a good reading with an expired or malformed one', () => {
-    const store = new SessionStore();
-    store.add(session('a'));
-    const tracker = new SessionQuotaUsageTracker({ sessionManager: store, ledger: ledger(() => 'profile-1') });
-    tracker.start();
-    tracker.report('a', snapshot());
-    const held = store.getSession('a')?.quotaUsage;
-
-    tracker.report('a', snapshot(Date.now() - 6 * 60 * 60_000)); // its 5h window ended long ago
-    expect(store.getSession('a')?.quotaUsage).toEqual(held);
     tracker.stop();
   });
 

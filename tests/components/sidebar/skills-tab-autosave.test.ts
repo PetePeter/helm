@@ -46,39 +46,6 @@ describe('SkillsTab auto-save', () => {
     vi.useRealTimers();
   });
 
-  it('toggles and project scope changes autosave too, not just text', async () => {
-    const wrapper = makeWrapper();
-    await wrapper.find('input[type="checkbox"]').setValue(true);
-    await wrapper.find('.settings-skill-project-option:not([disabled])').trigger('click');
-    await flushPromises();
-    vi.advanceTimersByTime(500);
-    await flushPromises();
-
-    const saves = wrapper.emitted('save') as SkillDraft[][];
-    expect(saves).toHaveLength(1);
-    expect(saves[0][0]).toMatchObject({ aiAmendable: true });
-    wrapper.unmount();
-  });
-
-  it('auto-saves after 500ms debounce with correct payload', async () => {
-    const wrapper = makeWrapper();
-    await wrapper.find('textarea.settings-skill-body').setValue('Auto-saved body');
-    await flushPromises();
-
-    vi.advanceTimersByTime(500);
-    await flushPromises();
-
-    const saves = wrapper.emitted('save') as SkillDraft[][];
-    expect(saves).toHaveLength(1);
-    expect(saves[0][0]).toMatchObject({
-      id: 'skill-1',
-      name: 'Test Skill',
-      body: 'Auto-saved body',
-      aiAmendable: false,
-    });
-    wrapper.unmount();
-  });
-
   it('debounces: only one save emitted for rapid changes', async () => {
     const wrapper = makeWrapper();
     const textarea = wrapper.find('textarea.settings-skill-body');

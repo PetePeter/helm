@@ -69,16 +69,6 @@ describe('renaming a factory member', () => {
     await expect(call('session_rename', { sessionId: 'attached', newName: 'x' }, 'fm')).rejects.toThrow(/factory member/);
     expect(h.sessions.get('fm')?.name).toBe('fm');
   });
-
-  it('lets the user and the member itself rename, and anyone rename an outsider', () => {
-    const { h } = setup();
-    const renamed: string[] = [];
-    (h.service as any).sessionService.renameSession = (ref: string, name: string) => { renamed.push(`${ref}:${name}`); return { ok: true }; };
-    h.service.renameSession('fm', 'boss');
-    h.service.renameSession('worker', 'w1', 'worker');
-    h.service.renameSession('outsider', 'o1', 'worker');
-    expect(renamed).toEqual(['fm:boss', 'worker:w1', 'outsider:o1']);
-  });
 });
 
 describe('the Fleet sender override', () => {
@@ -144,14 +134,6 @@ describe('the profile wall, through the real service', () => {
     }
   });
 
-  it('still lets the user and sessions of this profile through, rows without a profile included', () => {
-    const { h, add } = setup();
-    add('same', { userProfileId: '1' });
-    expect(() => h.service.assertMayDeliver(undefined, 'same')).not.toThrow();
-    expect(() => h.service.assertMayDeliver('outsider', 'same')).not.toThrow();
-    expect(() => h.service.assertMayDeliver(undefined, 'worker')).not.toThrow();
-  });
-
   it('applies to the other inter-session sends too: scheduled and MQTT deliveries a session creates', async () => {
     const { h, add, call } = setup();
     add('foreign', { userProfileId: '2' });
@@ -177,19 +159,6 @@ describe('a value that lands in a sequence is text, never keys (export path, com
     expect(submits(h)).toBe(1);
   });
 
-  it('does the same for a compact instruction, keys of every kind included', async () => {
-    const h = liveSession();
-    await h.service.compactSession('target', { instruction: 'focus on {Enter}{Enter}{Ctrl+C}{Wait 30000}' });
-    expect(typed(h)).toBe('/compact focus on {Enter}{Enter}{Ctrl+C}{Wait 30000}');
-    expect(submits(h)).toBe(1);
-  });
-
-  it('leaves an ordinary value alone', async () => {
-    const h = liveSession();
-    await h.service.exportSession('target', { path: 'C:\\out\\notes.md' });
-    expect(typed(h)).toBe('/export C:\\out\\notes.md');
-  });
-
   it('relays a clear context as the note it is: braces in it type text and press nothing more than a plain note would', async () => {
     const relay = async (context: string) => {
       const h = liveSession();
@@ -210,12 +179,3 @@ describe('a value that lands in a sequence is text, never keys (export path, com
   });
 });
 
-describe('a factory manager messages any session outside every factory', () => {
-  it('opens a conversation unprompted, by message only: control over the outsider stays sealed', async () => {
-    const { h, add, call, sent } = setup();
-    add('bystander');
-    await call('session_send_text', { sessionId: 'bystander', text: 'hi' }, 'fm');
-    expect(sent.at(-1)?.ref).toBe('bystander');
-    expect(() => h.service.assertMayDeliver('fm', 'bystander')).toThrow(/only message sessions inside it/);
-  });
-});

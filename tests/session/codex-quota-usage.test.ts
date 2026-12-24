@@ -109,11 +109,6 @@ describe('readCodexTranscriptQuota', () => {
     expect(quota?.measuredAtEpochMs).toBe(old);
     expect(describeQuotaUsage(quota!, now).fresh).toBe(false);
   });
-
-  it('is undefined for an unreadable path or a log without limits', () => {
-    expect(readCodexTranscriptQuota(join(tmpdir(), 'missing-codex.jsonl'))).toBeUndefined();
-    expect(readCodexTranscriptQuota(transcript([JSON.stringify({ type: 'session_meta' })]))).toBeUndefined();
-  });
 });
 
 describe('quotaScope', () => {

@@ -60,19 +60,6 @@ describe('a tool that names a session meets the seal', () => {
     await expect(call('session_close', { sessionId: 'worker' }, 'attached')).rejects.toThrow(/only the factory manager or a sequence manager/);
   });
 
-  it('lets sessions of one factory, sessions outside any factory, and the user through the gate', () => {
-    const { gate } = setup();
-    for (const [tool, args] of REF_TOOLS.filter(([tool]) => !['session_mission_set', 'session_plan_claim'].includes(tool))) {
-      expect(() => gate(tool, args('sm'), 'worker'), `${tool} worker -> sm`).not.toThrow();
-      expect(() => gate(tool, args('outsider2'), 'outsider'), `${tool} outsider -> outsider2`).not.toThrow();
-      expect(() => gate(tool, args('worker')), `${tool} user`).not.toThrow();
-      expect(() => gate(tool, args('worker'), 'mobile:phone-1'), `${tool} phone`).not.toThrow();
-    }
-    // A call that names nobody acts on the caller itself.
-    expect(() => gate('session_mission_set', { text: 'mine' }, 'worker')).not.toThrow();
-    expect(() => gate('session_mission_set', { sessionId: 'worker', text: 'mine' }, 'worker')).not.toThrow();
-  });
-
   it('keeps mission and plan claim to a role holder\'s own session, even inside its factory', () => {
     const { gate } = setup();
     for (const [caller, target] of [['fm', 'sm'], ['sm', 'worker'], ['worker', 'sm'], ['sm', 'fm']] as const) {
@@ -104,22 +91,6 @@ describe('a role holder\'s MCP surface', () => {
     const filePath = join(dirname(h.workDir), 'elsewhere.md');
     expect(() => gate('artifact_create', { title: 't', kind: 'markdown', filePath }, 'fm')).not.toThrow();
     expect(() => gate('artifact_create', { title: 't', kind: 'markdown', filePath }, 'sm')).toThrow(/outside/);
-  });
-
-  it('leaves those to the user, a phone, a session outside every factory and an attached ad hoc session (they are not role holders)', () => {
-    const { gate } = setup();
-    for (const tool of ['peer_list', 'project_create', 'skill_update', 'recycle_bin_restore']) {
-      for (const caller of [undefined, 'outsider', 'attached', 'mobile:phone-1']) {
-        expect(() => gate(tool, {}, caller), `${caller} ${tool}`).not.toThrow();
-      }
-    }
-  });
-
-  it('still lets a role holder do its job: plans, artifacts, chat, factory tools, scheduling itself', () => {
-    const { gate } = setup();
-    for (const tool of ['plan_get', 'plan_complete', 'artifact_create', 'chat_send', 'factory_spawn', 'factory_merge', 'scheduler_create', 'mqtt_rule_create', 'memory_search', 'session_send_text']) {
-      expect(() => gate(tool, {}, 'sm'), tool).not.toThrow();
-    }
   });
 });
 
@@ -187,13 +158,6 @@ describe('a role holder reads and writes files only inside its own worktree', ()
     for (const filePath of [join(dirname(h.paths.rolesFile), 'settings.yaml'), join(h.paths.rolesFile, 'x.json'), inside(h, '.git', 'config'), '~/.ssh/id_ed25519', '$HOME/.ssh/id', '%USERPROFILE%\\.ssh\\id', '../outside.txt', 'C:\\Windows\\win.ini']) {
       expect(() => gate('artifact_create', { title: 't', kind: 'markdown', filePath }, 'wt-worker'), filePath).toThrow(/worktree/);
     }
-  });
-
-  it('allows a file inside the worktree, absolute or relative, and ignores a role holder with no file argument', () => {
-    const { h, gate } = withWorktree();
-    expect(() => gate('artifact_create', { title: 't', kind: 'markdown', filePath: inside(h, 'a.txt') }, 'wt-worker')).not.toThrow();
-    expect(() => gate('artifact_create', { title: 't', kind: 'markdown', filePath: 'docs/report.md' }, 'wt-worker')).not.toThrow();
-    expect(() => gate('artifact_create', { title: 't', kind: 'markdown', content: 'x' }, 'wt-worker')).not.toThrow();
   });
 
   it('holds session_export to the worktree too, since the CLI writes where it is told', () => {

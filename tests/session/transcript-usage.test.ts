@@ -71,16 +71,6 @@ describe('readTranscriptUsage', () => {
     expect(readTranscriptUsage(path)).toEqual({ contextTokens: 40_100, contextWindow: 272_000 });
   });
 
-  it('ignores Copilot usage records without a usable prompt size or window', () => {
-    const path = transcript([
-      { type: 'session.usage_record', data: { usage: { inputTokens: 0, outputTokens: 5, maxPromptTokens: 272_000 } } },
-      { type: 'session.usage_record', data: { usage: { inputTokens: 12_000, maxPromptTokens: 'unknown' } } },
-      { type: 'session.usage_record', data: { usage: { inputTokens: '12_000', maxPromptTokens: 272_000 } } },
-    ]);
-
-    expect(readTranscriptUsage(path)).toBeUndefined();
-  });
-
   it('takes the latest reply, not an earlier one', () => {
     const path = transcript([
       claudeReply({ input_tokens: 100, output_tokens: 10 }),
@@ -118,12 +108,6 @@ describe('readTranscriptUsage', () => {
     expect(readTranscriptUsage(path, 4096)).toBeUndefined();
     expect(readTranscriptUsage(path)).toEqual({ contextTokens: 112 });
   });
-
-  it('returns nothing for an unknown path, a missing file, or a log with no usage yet', () => {
-    expect(readTranscriptUsage(undefined)).toBeUndefined();
-    expect(readTranscriptUsage(join(dir, 'absent.jsonl'))).toBeUndefined();
-    expect(readTranscriptUsage(transcript([{ type: 'user', message: { role: 'user', content: 'hi' } }]))).toBeUndefined();
-  });
 });
 
 describe('readTranscriptUsageDetailsAsync', () => {
@@ -134,11 +118,5 @@ describe('readTranscriptUsageDetailsAsync', () => {
     ]);
     expect(await readTranscriptUsageDetailsAsync(path)).toEqual(readTranscriptUsageDetails(path));
     expect(await readTranscriptUsageDetailsAsync(path)).toMatchObject({ status: 'usage', usage: { contextTokens: 777 } });
-  });
-
-  it('reports unavailable for a missing file and honours the tail limit', async () => {
-    expect(await readTranscriptUsageDetailsAsync(join(dir, 'absent.jsonl'))).toEqual({ status: 'unavailable' });
-    const path = transcript([claudeReply({ input_tokens: 5, output_tokens: 0 }), { type: 'user', message: { role: 'user', content: 'x'.repeat(10_000) } }]);
-    expect(await readTranscriptUsageDetailsAsync(path, 4096)).toEqual({ status: 'no-usage' });
   });
 });

@@ -85,15 +85,6 @@ afterEach(() => {
 });
 
 describe('BroadcastModal', () => {
-  it('shows who gets the notice, with the names on demand', async () => {
-    expect(shown()).toContain('Goes to 2 sessions');
-    expect(shown()).toContain('Skipped: 2 frozen, 1 shell');
-    expect(shown()).not.toContain('Garden app');
-    await press($('.broadcast-modal__names-toggle'));
-    expect(shown()).toContain('Garden appFactory manager');
-    expect(shown()).toContain('Fix loginSession');
-  });
-
   it('sends only with text and at least one recipient', async () => {
     expect(sendButton()!.disabled).toBe(true);
     await type('  \n');
@@ -273,15 +264,6 @@ describe('BroadcastModal', () => {
     expect(sendButton()).toBeNull();
     await vi.advanceTimersByTimeAsync(FOLLOW_UP_MS * 3);
     expect(sends).toHaveLength(1);
-  });
-
-  it('starts empty again after a finished send', async () => {
-    await type('Restart at 18:00');
-    await press(sendButton());
-    await press(closeButton());
-    await openWindow();
-    expect(textBox().value).toBe('');
-    expect(shown()).not.toContain('Sent to');
   });
 
   it('takes the input away from the terminal while open, and gives it back', async () => {

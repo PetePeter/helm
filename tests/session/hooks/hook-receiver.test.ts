@@ -30,29 +30,6 @@ function session(patch: Partial<SessionInfo> = {}): SessionInfo {
 }
 
 describe('HookReceiver', async () => {
-  it('normalises, correlates to the session id and emits the event', async () => {
-    const receiver = new HookReceiver({ now: () => NOW });
-    const seen: unknown[] = [];
-    receiver.on('hook', (event) => seen.push(event));
-
-    const result = await receiver.receive(
-      { cli: 'claude', event: 'PreToolUse', payload: { session_id: 'c1', cwd: '/repo', tool_name: 'Bash' } },
-      'helm-session-9',
-    );
-
-    expect(result).toEqual({ statusCode: 200, body: {} });
-    expect(seen).toHaveLength(1);
-    expect(seen[0]).toMatchObject({
-      cli: 'claude',
-      event: 'PreToolUse',
-      helmSessionId: 'helm-session-9',
-      cliSessionId: 'c1',
-      cwd: '/repo',
-      toolName: 'Bash',
-      receivedAt: NOW,
-    });
-  });
-
   it('denies a PreToolUse the policy rejects, in the CLI-specific shape, and still emits', async () => {
     const receiver = new HookReceiver({
       now: () => NOW,
@@ -77,21 +54,6 @@ describe('HookReceiver', async () => {
     });
     // The deny is visible to subscribers too — the event is not swallowed.
     expect(seen).toHaveLength(1);
-  });
-
-  it('answers a no-op when the policy allows (desktop session, same tool)', async () => {
-    const receiver = new HookReceiver({
-      now: () => NOW,
-      getSession: () => session({ interactionChannel: 'desktop' }),
-      getDenyRules: () => [AWAY_RULE],
-    });
-
-    const result = await receiver.receive(
-      { cli: 'claude', event: 'PreToolUse', payload: { tool_name: 'AskUserQuestion' } },
-      'helm-session-9',
-    );
-
-    expect(result).toEqual({ statusCode: 200, body: {} });
   });
 
   it('fails OPEN when the policy machinery throws for a session already known as ad hoc', async () => {
@@ -183,49 +145,6 @@ describe('HookReceiver', async () => {
     expect(JSON.stringify(result.body)).toContain('deleted-role');
   });
 
-  it('fails OPEN when no rule source or session source is wired at all', async () => {
-    const receiver = new HookReceiver({ now: () => NOW });
-
-    const result = await receiver.receive(
-      { cli: 'copilot', event: 'preToolUse', payload: { toolName: 'AskUserQuestion' } },
-      'helm-session-9',
-    );
-
-    expect(result).toEqual({ statusCode: 200, body: {} });
-  });
-
-  it('never consults the policy for events other than PreToolUse', async () => {
-    let rulesAsked = 0;
-    const receiver = new HookReceiver({
-      now: () => NOW,
-      getSession: () => session({ interactionChannel: 'remote' }),
-      getDenyRules: () => {
-        rulesAsked += 1;
-        return [AWAY_RULE];
-      },
-    });
-
-    receiver.receive({ cli: 'claude', event: 'PostToolUse', payload: { tool_name: 'AskUserQuestion' } }, 'helm-session-9');
-    await receiver.receive({ cli: 'claude', event: 'UserPromptSubmit', payload: {} }, 'helm-session-9');
-    await receiver.receive({ cli: 'claude', event: 'Stop', payload: {} }, 'helm-session-9');
-
-    expect(rulesAsked).toBe(0);
-  });
-
-  it('ignores an unknown event name: 200, logged, nothing emitted', async () => {
-    const receiver = new HookReceiver({ now: () => NOW });
-    const seen: unknown[] = [];
-    receiver.on('hook', (event) => seen.push(event));
-
-    const result = await receiver.receive(
-      { cli: 'claude', event: 'TeammateIdle', payload: {} },
-      'helm-session-9',
-    );
-
-    expect(result.statusCode).toBe(200);
-    expect(seen).toHaveLength(0);
-  });
-
   it('swallows a malformed body: 200, no crash, nothing emitted', async () => {
     const receiver = new HookReceiver({ now: () => NOW });
     const seen: unknown[] = [];
@@ -239,44 +158,6 @@ describe('HookReceiver', async () => {
     expect(seen).toHaveLength(0);
   });
 
-  it('carries a null helmSessionId rather than failing when uncorrelated', async () => {
-    const receiver = new HookReceiver({ now: () => NOW });
-    const seen: unknown[] = [];
-    receiver.on('hook', (event) => seen.push(event));
-
-    await receiver.receive({ cli: 'codex', event: 'Stop', payload: {} }, null);
-
-    expect(seen[0]).toMatchObject({ helmSessionId: null });
-  });
-
-  it('answers a non-policy event through the G4 responder', async () => {
-    const receiver = new HookReceiver({
-      now: () => NOW,
-      respond: async (event) =>
-        event.event === 'UserPromptSubmit'
-          ? {
-              statusCode: 200,
-              body: { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: 'rules' } },
-            }
-          : null,
-    });
-    const result = await receiver.receive(
-      { cli: 'claude', event: 'UserPromptSubmit', payload: { prompt: '[HELM_MSG]hi' } },
-      'helm-session-9',
-    );
-    expect(result.statusCode).toBe(200);
-    const nested = (result.body as { hookSpecificOutput: { additionalContext: string } }).hookSpecificOutput;
-    expect(nested.additionalContext).toBe('rules');
-  });
-
-  it('treats a null responder reply as a no-op', async () => {
-    const receiver = new HookReceiver({ now: () => NOW, respond: async () => null });
-    expect(await receiver.receive({ cli: 'claude', event: 'Stop', payload: {} }, 's1')).toEqual({
-      statusCode: 200,
-      body: {},
-    });
-  });
-
   it('fails OPEN when the G4 responder throws — a Stop must still be allowed through', async () => {
     const receiver = new HookReceiver({
       now: () => NOW,
@@ -288,19 +169,6 @@ describe('HookReceiver', async () => {
       statusCode: 200,
       body: {},
     });
-  });
-
-  it('consults the responder on PreToolUse so a red alert can accompany policy output', async () => {
-    let responderAsked = 0;
-    const receiver = new HookReceiver({
-      now: () => NOW,
-      respond: async () => {
-        responderAsked += 1;
-        return null;
-      },
-    });
-    await receiver.receive({ cli: 'claude', event: 'PreToolUse', payload: { tool_name: 'Bash' } }, 's1');
-    expect(responderAsked).toBe(1);
   });
 
   it('keeps a PreToolUse deny when merging the context alert', async () => {

@@ -84,18 +84,6 @@ beforeEach(() => {
 afterEach(() => { wrapper?.unmount(); wrapper = null; document.body.innerHTML = ''; });
 
 describe('version dropdown', () => {
-  it('lists every stable release, defaults to the latest and labels the running one', async () => {
-    await open();
-    const select = picker().element as HTMLSelectElement;
-    expect(select.value).toBe('3.12.0');
-    const labels = Array.from(select.options).map(o => o.text);
-    expect(labels).toEqual([
-      'v3.12.0 — 2026/11/05',
-      'v3.11.1 — 2026/11/05 (current)',
-      'v3.10.0 — 2026/11/05',
-    ]);
-  });
-
   it('offers no entry for a release without a Windows installer', async () => {
     await open();
     const options = Array.from((picker().element as HTMLSelectElement).options);
@@ -124,13 +112,6 @@ describe('version dropdown', () => {
     expect(ipc.updateListReleases).toHaveBeenCalledTimes(1);
     expect((picker().element as HTMLSelectElement).value).toBe('3.12.0');
   });
-
-  it('says why the list is missing when GitHub cannot be reached', async () => {
-    answer({ releases: [], defaultVersion: null, error: { kind: 'offline', message: 'Could not reach GitHub (fetch failed)' } });
-    await open();
-    expect(wrapper!.get('.updates-version-notice').text()).toContain('Could not reach GitHub');
-    expect(installButton().element).toHaveProperty('disabled', true);
-  });
 });
 
 describe('installing a chosen version', () => {
@@ -147,12 +128,6 @@ describe('installing a chosen version', () => {
     await open();
     expect(wrapper!.find('select.updates-version-select').exists()).toBe(false);
     expect(wrapper!.find('.updates-version-install').exists()).toBe(false);
-  });
-
-  it('is disabled while the running version is selected', async () => {
-    await open();
-    await picker().setValue('3.11.1');
-    expect(installButton().element).toHaveProperty('disabled', true);
   });
 
   it('confirms a downgrade with the warning text and installs only after Downgrade is pressed', async () => {

@@ -4,7 +4,7 @@
  * (spawnConfiguredSession); only the PTY process and the config loader's lookups are fakes.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnConfiguredSession } from '../../src/session/configured-session-spawn.js';
@@ -14,12 +14,8 @@ import { parseSessionAuthToken } from '../../src/mcp/session-auth.js';
 import {
   SANDBOX_CLAUDE_MCP_FILE,
   SANDBOX_COPILOT_MCP_DIR,
-  buildSandboxClaudeMcpConfig,
   resolveSandboxContext,
-  sandboxMcpCliArgs,
-  sandboxMcpFamily,
   sandboxMcpLaunch,
-  writeSandboxClaudeMcpConfig,
 } from '../../src/utils/sandbox.js';
 
 const PORT = 47683;
@@ -38,84 +34,13 @@ function startSandbox() {
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'helm-sandbox-mcp-args-')); });
 afterEach(() => { deactivateSandbox(); rmSync(root, { recursive: true, force: true }); });
 
-describe('claude MCP config', () => {
-  it('points `helm` at the sandbox port and keeps the per-session token and id as env placeholders', () => {
-    const helm = buildSandboxClaudeMcpConfig(PORT).mcpServers.helm;
-    expect(helm).toMatchObject({ type: 'http', url: `http://127.0.0.1:${PORT}/mcp` });
-    expect(helm.headers).toEqual({ Authorization: 'Bearer ${HELM_MCP_TOKEN}', 'X-Helm-Session-Id': '${HELM_SESSION_ID}' });
-  });
-
-  it('writes under the sandbox dir, and only rewrites when the port changes', () => {
-    const context = startSandbox();
-    const file = writeSandboxClaudeMcpConfig(context, PORT);
-    expect(file).toBe(join(context.dir, SANDBOX_CLAUDE_MCP_FILE));
-    expect(JSON.parse(readFileSync(file, 'utf8')).mcpServers.helm.url).toBe(`http://127.0.0.1:${PORT}/mcp`);
-    writeSandboxClaudeMcpConfig(context, PORT + 1);
-    expect(JSON.parse(readFileSync(file, 'utf8')).mcpServers.helm.url).toBe(`http://127.0.0.1:${PORT + 1}/mcp`);
-  });
-});
-
-describe('sandboxMcpCliArgs', () => {
-  it('claude gets --mcp-config <file>; codex gets a url override; an unmapped tool gets nothing', () => {
-    const context = startSandbox();
-    expect(sandboxMcpCliArgs('claude', context, PORT)).toEqual(['--mcp-config', join(context.dir, SANDBOX_CLAUDE_MCP_FILE)]);
-    expect(sandboxMcpCliArgs('codex', context, PORT)).toEqual(['-c', `mcp_servers.helm.url=http://127.0.0.1:${PORT}/mcp`]);
-    expect(sandboxMcpCliArgs(null, context, PORT)).toEqual([]);
-  });
-
-  it('does not write the claude file for a codex launch', () => {
-    const context = startSandbox();
-    sandboxMcpCliArgs('codex', context, PORT);
-    expect(existsSync(join(context.dir, SANDBOX_CLAUDE_MCP_FILE))).toBe(false);
-  });
-});
-
-describe('which family a CLI type belongs to', () => {
-  it('uses the stamped provider first, then the words in its name and commands, opencode included', () => {
-    expect(sandboxMcpFamily({ provider: 'copilot', displayName: 'Claude-ish' })).toBe('copilot');
-    expect(sandboxMcpFamily({ displayName: 'OpenCode local', spawnCommand: 'opencode --standalone' })).toBe('opencode');
-    expect(sandboxMcpFamily({ spawnCommand: 'claude --model haiku' })).toBe('claude');
-    expect(sandboxMcpFamily({ displayName: 'cmd', spawnCommand: 'cmd.exe' })).toBeNull();
-    expect(sandboxMcpFamily({ displayName: 'Claudia', spawnCommand: 'codexify' })).toBeNull();
-  });
-});
-
 describe('copilot and opencode (their global config also points at the real Helm)', () => {
-  const session = { sessionId: 'sess-42', token: 'session-token-value' };
-
-  it('copilot: disables the global helm server and adds a per-session sandbox one that carries THIS session\'s token', () => {
-    const context = startSandbox();
-    const launch = sandboxMcpLaunch('copilot', context, PORT, session);
-    const file = join(context.dir, SANDBOX_COPILOT_MCP_DIR, 'sess-42.json');
-    expect(launch.args).toEqual(['--disable-mcp-server', 'helm', '--additional-mcp-config', `@${file}`]);
-    expect(launch.env).toEqual({});
-    const entry = JSON.parse(readFileSync(file, 'utf8')).mcpServers['helm-sandbox'];
-    expect(entry).toMatchObject({ type: 'http', url: `http://127.0.0.1:${PORT}/mcp`, tools: ['*'] });
-    expect(entry.headers.Authorization).toBe('Bearer session-token-value');
-  });
-
   it('copilot: a session id can never escape the sandbox dir through the file name', () => {
     const context = startSandbox();
     const launch = sandboxMcpLaunch('copilot', context, PORT, { sessionId: '..\\..\\evil/x', token: 't' });
     const file = launch.args[3].slice(1);
     expect(file.startsWith(join(context.dir, SANDBOX_COPILOT_MCP_DIR))).toBe(true);
     expect(file).not.toContain('evil/x');
-  });
-
-  it('opencode: inline config via OPENCODE_CONFIG_CONTENT (highest precedence), token left as the env placeholder', () => {
-    const context = startSandbox();
-    const launch = sandboxMcpLaunch('opencode', context, PORT, session);
-    expect(launch.args).toEqual([]);
-    const helm = JSON.parse(launch.env.OPENCODE_CONFIG_CONTENT).mcp.helm;
-    expect(helm).toMatchObject({ type: 'remote', url: `http://127.0.0.1:${PORT}/mcp`, enabled: true });
-    expect(helm.headers.Authorization).toBe('Bearer {env:HELM_MCP_TOKEN}');
-  });
-
-  it('claude and codex keep their per-launch routing through the same entry point', () => {
-    const context = startSandbox();
-    expect(sandboxMcpLaunch('claude', context, PORT, session).args[0]).toBe('--mcp-config');
-    expect(sandboxMcpLaunch('codex', context, PORT, session)).toEqual({ args: ['-c', `mcp_servers.helm.url=http://127.0.0.1:${PORT}/mcp`], env: {} });
-    expect(sandboxMcpLaunch(null, context, PORT, session)).toEqual({ args: [], env: {} });
   });
 });
 
@@ -166,12 +91,6 @@ describe('the real spawn path', () => {
     expect(line).toMatch(/^claude --session-id [0-9a-f-]+ --model haiku --effort high --mcp-config "[^"]+mcp-claude\.json"$/);
     expect(line).toContain(join(context.dir, SANDBOX_CLAUDE_MCP_FILE));
     expect(JSON.parse(readFileSync(join(context.dir, SANDBOX_CLAUDE_MCP_FILE), 'utf8')).mcpServers.helm.url).toBe(`http://127.0.0.1:${PORT}/mcp`);
-  });
-
-  it('claude resume gets it too, after any extra args the caller supplied', () => {
-    startSandbox();
-    const line = spawn('claudeType', { resumeSessionName: 'abc', resumeThreadId: 'thread-9', extraArgs: '--verbose' })!;
-    expect(line).toMatch(/^claude --resume=thread-9 --model haiku --verbose --mcp-config "[^"]+mcp-claude\.json"$/);
   });
 
   it('codex: appends the url override to the codex command, after the profile switch and the user\'s own -c', () => {

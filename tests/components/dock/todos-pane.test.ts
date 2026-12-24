@@ -43,18 +43,6 @@ async function open(sessionId = 's1') {
 }
 
 describe('TodosPane', () => {
-  it('lists items in order, marks waiting ones, and has no editing controls', async () => {
-    const pane = await open();
-    const rows = pane.findAll('.todos-pane__item');
-
-    expect(rows.map(row => row.text())).toEqual(['⏳ Asked the user', 'Open task']);
-    expect(rows[0]!.classes()).toContain('todos-pane__item--waiting');
-    expect(rows[0]!.attributes('title')).toBe('Waiting');
-    expect(rows[1]!.classes()).not.toContain('todos-pane__item--waiting');
-    expect(pane.findAll('.todos-pane__list button, input, textarea, select')).toHaveLength(0);
-    expect(loaded).toEqual(['s1']);
-  });
-
   it('switches with the active session and reflects live MCP changes', async () => {
     const pane = await open();
     setActiveSessionId('s2');

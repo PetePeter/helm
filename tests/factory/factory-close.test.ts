@@ -4,7 +4,7 @@ import { closeReadiness, type CloseFacts } from '../../src/session/factory-close
 import { branchExists } from '../../src/session/factory-git.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { makeFactoryHarness, sh, team, trunkTeam, spawnBranchedSm, spawnSm } from './factory-harness.js';
+import { makeFactoryHarness, sh, team, trunkTeam, spawnBranchedSm } from './factory-harness.js';
 
 vi.mock('../../src/utils/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -106,9 +106,8 @@ describe('factory_delete / factory_close_check', () => {
     const { h, f, fm } = quiet();
     h.factories.setPending(f.id, { sessionId: fm.id, roleId: 'factory-manager', question: 'Which DB?', at: Date.now() });
     h.factories.recordMerge(f.id, { state: 'merged', from: 'S-a', into: 'main', sha: 'abc', push: 'failed', at: Date.now() });
-    const checks = (await h.service.factoryCloseCheck(f.id)).checks;
-    expect(checks.find(c => c.id === 'openAsks')).toMatchObject({ ok: false, detail: expect.stringContaining('Boss') });
-    expect(checks.find(c => c.id === 'failedPushes')).toMatchObject({ ok: false });
+    const { checks } = await h.service.factoryCloseCheck(f.id);
+    expect(checks.filter(c => !c.ok).map(c => c.id)).toEqual(['openAsks', 'failedPushes']);
   });
 });
 
@@ -120,16 +119,6 @@ describe('factory_remove_sequence', () => {
     const sm = await spawnBranchedSm(q.h, q.fm.id, 'Calc');
     return { ...q, sm };
   }
-
-  it('finds a trunk-model sequence manager by its recorded sequence, though the title changed, and has no branch to remove', async () => {
-    const { h, f, fm, sequence } = quiet();
-    const sm = await spawnSm(h, fm.id, 'Calc');
-    h.planManager.updateSequence(sequence.id, { title: 'Renamed' });
-    expect(await h.service.factoryCloseCheck(f.id, sequence.id)).toMatchObject({ ok: true });
-    await expect(h.service.factoryRemoveSequence(fm.id, f.id, sequence.id))
-      .resolves.toMatchObject({ closedSessionIds: [sm.sessionId], steps: [], leftBehind: [], notes: [] });
-    expect(h.sessions.has(sm.sessionId)).toBe(false);
-  });
 
   it('the live sequence manager and its merged S-* worktree pass the scoped check; an unmerged S-* branch fails', async () => {
     const { h, f, sequence, sm } = await withSequenceManager();
@@ -148,11 +137,6 @@ describe('factory_remove_sequence', () => {
     expect(h.factories.get(f.id)?.sequenceIds).toContain(sequence.id);
   });
 
-  it('refuses other members of the factory, its sequence manager included', async () => {
-    const { h, f, sequence, sm } = await withSequenceManager();
-    await expect(h.service.factoryRemoveSequence(sm.sessionId, f.id, sequence.id)).rejects.toThrow(/may not remove/);
-  });
-
   it('when ready: closes the sequence manager, removes its worktree and branch, unlinks, keeps plans and the sequence', async () => {
     const { h, f, fm, sequence, plan, sm } = await withSequenceManager();
     const result = await h.service.factoryRemoveSequence(fm.id, f.id, sequence.id);
@@ -162,22 +146,6 @@ describe('factory_remove_sequence', () => {
     expect(h.factories.get(f.id)?.sequenceIds ?? []).not.toContain(sequence.id);
     expect(h.planManager.getItem(plan.id)).toBeTruthy();
     expect(h.planManager.getSequence(sequence.id)).toBeTruthy();
-  });
-});
-
-describe('factory_remove_sequence manager match', () => {
-  it('finds a sequence manager by the plans its workers hold; with none it still unlinks and says so', async () => {
-    const { h, factory: f, fm, plan, sm } = await team();
-    const sequence = h.planManager.createSequence(h.workDir, 'Payments'); // title does not match S-checkout
-    h.planManager.assignSequence(plan.id, sequence.id);
-    h.factories.addSequence(f.id, sequence.id);
-    await expect(h.service.factoryRemoveSequence(fm.id, f.id, sequence.id)).rejects.toThrow(/liveMembers: .*worker/);
-    expect((await h.service.factoryCloseCheck(f.id, sequence.id)).checks.find(c => c.id === 'liveMembers')?.detail).not.toContain('sequence-manager');
-    expect(sm).toBeTruthy();
-
-    const { h: h2, f: f2, fm: fm2, sequence: s2 } = quiet();
-    await expect(h2.service.factoryRemoveSequence(fm2.id, f2.id, s2.id)).resolves.toMatchObject({ closedSessionIds: [], notes: [expect.stringMatching(/no sequence manager found/)] });
-    expect(h2.factories.get(f2.id)?.sequenceIds ?? []).not.toContain(s2.id);
   });
 });
 

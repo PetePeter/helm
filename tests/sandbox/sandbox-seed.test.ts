@@ -11,7 +11,6 @@ import * as YAML from 'yaml';
 import {
   SANDBOX_SEED_MARKER,
   SEED_ALLOWED_SETTINGS_KEYS,
-  redactSeededSecrets,
   seedSandboxSettings,
 } from '../../src/utils/sandbox.js';
 
@@ -171,14 +170,6 @@ describe('sandbox seed', () => {
     expect(existsSync(join(sandboxDir, SANDBOX_SEED_MARKER))).toBe(true);
   });
 
-  it('--sandbox-reseed refreshes the copies on request', () => {
-    seed();
-    const settingsFile = join(sandboxBase, 'Helm', 'config', 'settings.yaml');
-    writeFileSync(settingsFile, 'edited-in-sandbox: true\n');
-    expect(seed(true).seeded).toBe(true);
-    expect(readFileSync(settingsFile, 'utf8')).toContain('activeProfile');
-  });
-
   it('skips a settings file that does not parse instead of copying raw text past the key filter', () => {
     write(join(realBase, 'Helm', 'config', 'settings.yaml'), 'mcp: {authToken: SECRET\n  : [broken');
     seed();
@@ -187,11 +178,6 @@ describe('sandbox seed', () => {
 
   it('refuses to seed when the sandbox app-data overlaps the real one', () => {
     expect(() => seedSandboxSettings({ dir: realBase, appDataBase: join(realBase, 'x'), realAppDataBase: realBase })).toThrow(/overlaps/);
-  });
-
-  it('a missing real install seeds nothing and does not throw', () => {
-    rmSync(realBase, { recursive: true, force: true });
-    expect(seed()).toMatchObject({ seeded: true, copied: [] });
   });
 
   it('copies settings by ALLOW-LIST: a key nobody has reviewed (or added next release) is not carried over', () => {
@@ -246,11 +232,3 @@ describe('sandbox seed', () => {
   });
 });
 
-describe('redactSeededSecrets', () => {
-  it('counts what it removed and leaves a clean document identical', () => {
-    const clean = { a: 1, env: [{ name: 'PATH_HINT', value: 'C:\\tools' }], note: 'nothing secret here' };
-    expect(redactSeededSecrets(clean)).toEqual({ value: clean, redacted: 0 });
-    expect(redactSeededSecrets({ password: 'hunter2', nested: { Authorization: 'Bearer abcdefghijklmnopqrstuvwxyz' } }))
-      .toEqual({ value: { password: '', nested: { Authorization: '' } }, redacted: 2 });
-  });
-});

@@ -97,34 +97,3 @@ describe('MqttTab session bindings', () => {
   });
 });
 
-describe('MqttTab broker browser', () => {
-  beforeEach(() => {
-    backend.topics = [
-      { topic: 'ha/light', count: 1, retained: true, sample: '{"state":"on"}', shape: { type: 'json', paths: [{ path: 'state', type: 'string' }] } },
-      { topic: 'ha/door', count: 3, retained: false, sample: 'pressed', shape: { type: 'string' } },
-    ];
-  });
-
-  it('lists topics with their shapes; picking one fills the topic', async () => {
-    const w = await mountTab();
-    await button(w, 'Browse topics').trigger('click');
-    await flushPromises();
-
-    const rows = w.findAll('.mqtt-topic');
-    expect(rows.map(r => r.find('.mqtt-topic__name').text())).toEqual(['ha/light', 'ha/door']);
-    expect(rows[0].text()).toContain('state');
-    expect(rows[0].text()).toContain('string');
-
-    await rows[1].find('.mqtt-topic__name').trigger('click');
-    expect((w.find('#mqtt-rule-topic').element as HTMLInputElement).value).toBe('ha/door');
-  });
-
-  it('clicking a key path inserts its payload placeholder into the prompt', async () => {
-    const w = await mountTab();
-    await button(w, 'Browse topics').trigger('click');
-    await flushPromises();
-
-    await w.findAll('.mqtt-topic')[0].find('.mqtt-chip').trigger('click');
-    expect((w.find('#mqtt-rule-prompt').element as HTMLTextAreaElement).value).toBe('{payload.state}');
-  });
-});

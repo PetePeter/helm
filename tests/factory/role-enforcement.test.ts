@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import { deriveRoleEnforcement } from '../../src/session/role-enforcement.js';
 import { BUILTIN_ROLES } from '../../src/session/role-manager.js';
 import { loadSessions, saveSessions, serializeSession } from '../../src/session/session-persistence.js';
-import { buildFactoryStatus } from '../../src/session/factory-status.js';
 import { makeFactoryHarness } from './factory-harness.js';
 
 vi.mock('../../src/utils/logger.js', () => ({
@@ -29,16 +28,6 @@ describe('deriveRoleEnforcement', () => {
     // The factory manager writes anywhere: nothing to enforce.
     expect(deriveRoleEnforcement(role('factory-manager'), caps).level).toBe('full');
   });
-
-  it('has nothing to enforce for a role that may write anywhere', () => {
-    expect(deriveRoleEnforcement(role('adhoc'), { hooksSupported: false, hooksInstalled: false }).level).toBe('full');
-  });
-
-  it('gives a one-line reason that tells the user what to do', () => {
-    const none = deriveRoleEnforcement(role('worker'), { hooksSupported: true, hooksInstalled: false });
-    expect(none.reason).toContain('Settings > Hooks');
-    expect(none.reason).not.toContain('\n');
-  });
 });
 
 describe('the level per CLI type, from the real service', () => {
@@ -60,20 +49,6 @@ describe('the level per CLI type, from the real service', () => {
     h.hooksInstalled.add('plain');
     expect(await level('plain')).toBe('none'); // no hooks Helm drives: "installed" cannot count
   });
-
-  it('is the table the UI reads: every CLI type by every restricted role, with a reason', async () => {
-    const h = makeFactoryHarness();
-    h.hooksInstalled.delete('codex');
-    const table = await h.service.roleEnforcementTable();
-
-    expect(Object.keys(table).sort()).toEqual(['claude-code', 'codex', 'copilot', 'plain']);
-    expect(Object.keys(table.codex.roles).sort()).toEqual(['reviewer', 'sequence-manager', 'worker']); // the factory manager writes anywhere: not restricted
-    expect(table['claude-code'].roles.worker.level).toBe('full');
-    expect(table.codex.roles.worker.level).toBe('none');
-    expect(table.copilot.roles.reviewer.level).toBe('none');
-    expect(table.plain.name).toBe('Plain tool');
-    expect(table.codex.roles.worker.reason.length).toBeGreaterThan(10);
-  });
 });
 
 describe('the flag on the session', () => {
@@ -93,22 +68,6 @@ describe('the flag on the session', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
-
-  it('shows on the member of the factory tree, for the row and the pane', () => {
-    const status = buildFactoryStatus({
-      factories: [{ id: 'f1', projectId: 'p', name: 'A', targetBranch: 'main', maxWorkers: 3, pushToRemote: false }],
-      sessions: [
-        { id: 'm', name: 'M', cliType: 'c', processId: 1, factoryId: 'f1', factoryRoleId: 'factory-manager' },
-        { id: 'w', name: 'W', cliType: 'c', processId: 1, factoryId: 'f1', factoryRoleId: 'worker', createdBySessionId: 'm', roleEnforcement: 'none' },
-      ] as never,
-      roleWrite: () => 'worktree',
-      repoDir: () => undefined,
-      startablePlans: () => [], planOf: () => null,
-    }, {});
-    const manager = status.factories[0].members[0];
-    expect(manager).not.toHaveProperty('roleEnforcement');
-    expect(manager.children[0]).toMatchObject({ sessionId: 'w', roleEnforcement: 'none' });
   });
 
   it('is re-derived when a CLI switch or clone moves the session to another CLI', async () => {

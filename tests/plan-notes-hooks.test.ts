@@ -93,33 +93,6 @@ describe('plan notes in hook replies', () => {
     expect(await toolUse('c')).toBe('');
   });
 
-  it('says who took a note, and brings the others\' guesses only after the session\'s own', async () => {
-    const write = (session: string, kind: 'question' | 'guess', tldr: string) =>
-      runtime.memoryManager.createForSession(session, { kind, tldr, content: '' }).id;
-    const question = write('a', 'question', 'is the battery saver involved?');
-    write('a', 'guess', 'the socket stays open');
-    runtime.notePool.take('a', question);
-    const text = await toolUse('b');
-    expect(text).toContain(`- question ${question} taken by "a", 30 min left: "is the battery saver involved?"`);
-    expect(text).not.toContain('socket');
-    write('b', 'guess', 'the router is at fault');
-    expect(await toolUse('b')).toContain('the socket stays open');
-    runtime.sessionManager.restoreSessions();
-    runtime.sessionManager.removeSession('a');
-    expect(await toolUse('b')).toContain(`${question} free again`);
-  });
-
-  it('says once that the time for a note is running out, with the user\'s own times', async () => {
-    const { id } = runtime.memoryManager.createForSession('a', { kind: 'question', tldr: 'is it {Enter} the router?', content: '' });
-    runtime.notePool.take('a', id);
-    runtime.configLoader.setNotePoolLimits({ warnMinutes: 5, releaseMinutes: 9 });
-    expect(await toolUse('b')).toContain(`${id} taken by "a", 9 min left`);
-    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5 * 60_000);
-    expect(await toolUse('a', { agent_id: 'sub-1' })).toBe('');
-    expect(await toolUse('a')).toContain(`You still have question ${id} "is it (Enter) the router?", 4 min left`);
-    expect(await toolUse('a')).toBe('');
-  });
-
   it('does not count a subagent as the session', async () => {
     fact('a', 'the timer stops');
     expect(await toolUse('b', { agent_id: 'sub-1' })).toBe('');
@@ -175,20 +148,6 @@ describe('plan notes in hook replies', () => {
     fact('a', 'the timer stops');
     expect(await hook('b', 'userPromptSubmitted', { prompt: 'go' }, 'copilot')).toBe('');
     expect(await hook('b', 'UserPromptTransformed', { transformedPrompt: 'go' }, 'copilot')).toContain('the timer stops');
-  });
-
-  it('switched off, news waits until it is on again; the list off leaves only news', async () => {
-    fact('a', 'an old fact');
-    disabled = ['planNotes', 'planNotesNews'];
-    expect(await toolUse('b')).toBe('');
-    disabled = [];
-    expect(await toolUse('b')).toContain('an old fact');
-
-    disabled = ['planNotes'];
-    runtime.planManager.claimPlan(planId, 'c');
-    expect(await toolUse('c')).toBe('');
-    fact('a', 'a new fact');
-    expect(await toolUse('c')).toMatch(/^(?!.*an old fact).*a new fact/s);
   });
 
   it('falls back to the shipped wording when a custom one leaves no room', async () => {

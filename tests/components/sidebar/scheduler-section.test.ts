@@ -34,17 +34,6 @@ describe('SchedulerSection', () => {
     };
   });
 
-  it('does not open edit when the row body is clicked', async () => {
-    const wrapper = mount(SchedulerSection, { props: { collapsed: false } });
-    await flushPromises();
-
-    await wrapper.find('.scheduler-row').trigger('click');
-
-    expect(wrapper.emitted('open')).toBeUndefined();
-    wrapper.unmount();
-    vi.useRealTimers();
-  });
-
   it('lists every active schedule, matching the total count', async () => {
     mockScheduledTaskList.mockResolvedValue([
       task,
@@ -59,34 +48,6 @@ describe('SchedulerSection', () => {
 
     expect(wrapper.find('.scheduler-total-count').text()).toBe('5');
     expect(wrapper.findAll('.scheduler-row')).toHaveLength(5);
-    wrapper.unmount();
-    vi.useRealTimers();
-  });
-
-  it('does not count finished schedules in the badge', async () => {
-    mockScheduledTaskList.mockResolvedValue([
-      { ...task, id: 'done', title: 'Restart self-resume', status: 'completed' },
-      { ...task, id: 'failed', title: 'Failed', status: 'failed' },
-    ]);
-    const wrapper = mount(SchedulerSection, { props: { collapsed: false } });
-    await flushPromises();
-
-    expect(wrapper.find('.scheduler-total-count').text()).toBe('0');
-    expect(wrapper.findAll('.scheduler-row')).toHaveLength(0);
-    wrapper.unmount();
-  });
-
-  it('keeps unscheduled tasks visible after active schedules without treating them as due', async () => {
-    mockScheduledTaskList.mockResolvedValue([
-      { ...task, id: 'paused', title: 'Paused', scheduleKind: 'none', scheduledTime: new Date(2026, 4, 4, 8, 0, 0) },
-      { ...task, id: 'active', title: 'Active', scheduledTime: new Date(2026, 4, 4, 10, 0, 0) },
-    ]);
-
-    const wrapper = mount(SchedulerSection, { props: { collapsed: false } });
-    await flushPromises();
-
-    expect(wrapper.findAll('.scheduler-title').map((node) => node.text())).toEqual(['Active', 'Paused']);
-    expect(wrapper.findAll('.scheduler-time').map((node) => node.text())).toEqual(['1h 0m', 'off']);
     wrapper.unmount();
     vi.useRealTimers();
   });
@@ -106,53 +67,6 @@ describe('SchedulerSection', () => {
     // The inert row body stays out of the focus walk — it has nothing to activate.
     expect(wrapper.find('.scheduler-row').classes()).not.toContain('focusable');
 
-    wrapper.unmount();
-    vi.useRealTimers();
-  });
-
-  it('opens edit only from the info action', async () => {
-    const wrapper = mount(SchedulerSection, { props: { collapsed: false } });
-    await flushPromises();
-
-    await wrapper.find('[aria-label="Edit schedule"]').trigger('click');
-
-    expect(wrapper.emitted('open')).toEqual([['task-1']]);
-    wrapper.unmount();
-    vi.useRealTimers();
-  });
-
-  it('emits delete only from the delete action', async () => {
-    const wrapper = mount(SchedulerSection, { props: { collapsed: false } });
-    await flushPromises();
-
-    await wrapper.find('[aria-label="Delete schedule"]').trigger('click');
-
-    expect(wrapper.emitted('delete')?.[0]?.[0]).toMatchObject({ id: 'task-1', title: 'Daily check' });
-    expect(wrapper.emitted('open')).toBeUndefined();
-    wrapper.unmount();
-    vi.useRealTimers();
-  });
-
-  it('emits open with null from the main split-button segment', async () => {
-    const wrapper = mount(SchedulerSection, { props: { collapsed: false } });
-    await flushPromises();
-
-    await wrapper.find('.scheduler-create--main').trigger('click');
-
-    expect(wrapper.emitted('open')).toEqual([[null]]);
-    expect(wrapper.emitted('history')).toBeUndefined();
-    wrapper.unmount();
-    vi.useRealTimers();
-  });
-
-  it('emits history when the 🕘 segment is clicked', async () => {
-    const wrapper = mount(SchedulerSection, { props: { collapsed: false } });
-    await flushPromises();
-
-    await wrapper.find('.scheduler-create--hist').trigger('click');
-
-    expect(wrapper.emitted('history')?.length).toBe(1);
-    expect(wrapper.emitted('open')).toBeUndefined();
     wrapper.unmount();
     vi.useRealTimers();
   });

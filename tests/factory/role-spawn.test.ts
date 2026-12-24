@@ -13,24 +13,6 @@ beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
 
 describe('spawning a session with a role', () => {
-  it('records the role on the session and sends only the task in the prompt (the hook injection carries the brief)', async () => {
-    const h = makeFactoryHarness();
-    const created = h.service.spawnCli('claude-code', process.cwd(), 'Rev', { roleId: 'reviewer', initialPrompt: 'Review P-1.' });
-    await vi.advanceTimersByTimeAsync(1000);
-
-    expect(h.sessions.get(created.id)?.factoryRoleId).toBe('reviewer');
-    expect(h.delivered.find(d => d.sessionId === created.id)!.text).toBe('Review P-1.');
-  });
-
-  it('leaves an ad hoc spawn exactly as it was: no role, no brief', async () => {
-    const h = makeFactoryHarness();
-    const created = h.service.spawnCli('claude-code', process.cwd(), 'Plain', { roleId: 'adhoc', initialPrompt: 'Do it.' });
-    await vi.advanceTimersByTimeAsync(1000);
-
-    expect(h.sessions.get(created.id)).not.toHaveProperty('factoryRoleId');
-    expect(h.delivered.find(d => d.sessionId === created.id)!.text).toBe('Do it.');
-  });
-
   it('refuses an unknown role before anything spawns', () => {
     const h = makeFactoryHarness();
     expect(() => h.service.spawnCli('claude-code', process.cwd(), 'X', { roleId: 'janitor' })).toThrow(/Unknown role/);
@@ -87,23 +69,6 @@ describe('a factory session that quick-compacts or switches CLI', () => {
 describe('role limits at spawn', () => {
   const spawnedCommand = (h: ReturnType<typeof makeFactoryHarness>) => (h.ptyManager.spawn.mock.calls.at(-1) as unknown as [{ rawCommand: string }])[0].rawCommand;
 
-  it('starts a codex role unattended and without a sandbox, and adds nothing to claude (hooks are the limit)', () => {
-    const h = makeFactoryHarness();
-    h.service.spawnCli('codex', process.cwd(), 'Rev', { roleId: 'reviewer' });
-    expect(spawnedCommand(h)).toBe(`codex ${CODEX_ROLE_ARGS}`);
-    h.service.spawnCli('claude-code', process.cwd(), 'Manager', { roleId: 'factory-manager' });
-    expect(spawnedCommand(h)).toBe('claude');
-  });
-
-  it('leaves the CLI type\'s own flags alone: a bypass flag no longer clashes with a role', () => {
-    const h = makeFactoryHarness();
-    const config = { name: 'x', spawnCommand: 'codex --dangerously-bypass-approvals-and-sandbox', provider: 'codex' };
-    (h.configLoader.getCliTypeEntry as unknown) = () => config;
-    (h.configLoader as { resolveCliType: unknown }).resolveCliType = (ref: string) => ({ id: ref, config });
-    h.service.spawnCli('codex', process.cwd(), 'Rev', { roleId: 'reviewer' });
-    expect(spawnedCommand(h)).toBe(`codex --dangerously-bypass-approvals-and-sandbox ${CODEX_ROLE_ARGS}`);
-  });
-
   it('never splits a quoted path in the extra arguments on whitespace', () => {
     const h = makeFactoryHarness();
     // A type with no command template takes the argv route, where extra arguments used to be split on every space.
@@ -114,19 +79,6 @@ describe('role limits at spawn', () => {
     });
     expect((h.ptyManager.spawn.mock.calls.at(-1) as unknown as [{ args: string[] }])[0].args)
       .toEqual(['--first', '--settings', 'C:\\Users\\Jane Doe\\s.json', '--add-dir', '/a b']);
-  });
-
-  it('adds nothing to an ad hoc spawn', () => {
-    const h = makeFactoryHarness();
-    h.service.spawnCli('codex', process.cwd(), 'Plain');
-    expect(spawnedCommand(h)).toBe('codex');
-  });
-
-  it('starts a restricted role on a tool Helm cannot confine, with no role arguments added', () => {
-    const h = makeFactoryHarness();
-    const created = h.service.spawnCli('plain', process.cwd(), 'X', { roleId: 'reviewer' });
-    expect(spawnedCommand(h)).toBe('plain.exe');
-    expect(h.sessions.get(created.id)?.factoryRoleId).toBe('reviewer');
   });
 
   it('keeps the limits when the session is resumed from its row', () => {

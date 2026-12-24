@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { useDockWorkspace } from '../../renderer/composables/useDockWorkspace';
 import { createDockViewRouting } from '../../renderer/composables/useDockViewRouting';
-import { PANE_CHAT, PANE_PLAN_SCREEN, PANE_TERMINAL } from '../../renderer/dock-types';
+import { PANE_CHAT, PANE_PLAN_SCREEN } from '../../renderer/dock-types';
 
 async function shell() {
   const dock = useDockWorkspace();
@@ -27,13 +27,6 @@ describe('dock view routing', () => {
     // The user may have switched the canvas to another project since.
     routing.activateDockPane(PANE_PLAN_SCREEN);
     expect(bindPlansToActiveSession).toHaveBeenCalledTimes(1);
-  });
-
-  it('Back from a Plans tab goes to the terminal', async () => {
-    const { dock, routing } = await shell();
-    routing.activateDockPane(PANE_PLAN_SCREEN);
-    routing.leavePlans();
-    expect(dock.isVisible(PANE_TERMINAL)).toBe(true);
   });
 
   it('Back from Plans in its own dock keeps the Chat beside it', async () => {

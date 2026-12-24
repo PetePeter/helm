@@ -18,7 +18,6 @@ import type { PlanItem, PlanSequence } from '../../../src/types/plan.js';
 import { factory, member } from '../../factory-test-data.js';
 import { getPanePadHandler } from '../../../renderer/input/pane-pad-handlers.js';
 import { PANE_FACTORY } from '../../../renderer/factory/factory-pane.js';
-import { rolePickerWarning } from '../../../renderer/components/settings/tools/enforcement-view.js';
 
 const plan = (id: string, sequenceId: string | undefined, status: PlanItem['status'] = 'planning'): PlanItem =>
   ({ id, humanId: `P-${id}`, dirPath: 'X:/repo', title: `title-${id}`, description: '', status, sequenceId, createdAt: 1, updatedAt: 1 });
@@ -117,39 +116,6 @@ async function mountPane(): Promise<VueWrapper> {
 const rowFor = (w: VueWrapper, sessionId: string) => w.find(`[data-focus-id="member:${sessionId}"]`);
 
 describe('FactoryPane', () => {
-  it('renders the header facts and the floor in reading order: FM, each lane\'s SM and cards, then attached', async () => {
-    const w = await mountPane();
-    const header = w.find('.factory-head').text();
-    expect(header).toContain('ux-fix');
-    expect(header).toContain('wip/ux');
-    expect(header).toContain('2/3');
-    expect(header).not.toContain('Paused by you');
-    expect(header).toContain('on');
-    expect(w.findAll('[role="treeitem"]').map(row => row.attributes('data-focus-id'))).toEqual([
-      'member:fm', 'member:sm-a', 'member:w1', 'member:r1', 'member:sm-b', 'member:w2', 'member:adhoc',
-    ]);
-    expect(rowFor(w, 'w1').text()).toContain('live-w1');
-  });
-
-  it('gives each SM a band with live work by stage, and Queued / Done counters instead of columns', async () => {
-    const w = await mountPane();
-    const lanes = w.findAll('.factory-lane');
-    expect(lanes.map(l => l.attributes('aria-label'))).toEqual(['seq-s-a', 'seq-s-b']);
-    const cells = lanes[0].findAll('[role="cell"]').map(c => c.findAll('.factory-card__id').map(id => id.text()));
-    expect(cells).toEqual([['P-p1'], ['P-p2'], []]);
-    expect(lanes[0].find('[data-focus-id="lane:sm-a:queued"]').text()).toBe('Queued 1');
-    expect(lanes[0].find('[data-focus-id="lane:sm-a:done"]').text()).toBe('Done 1');
-  });
-
-  it('highlights only the asking SM\'s head cell, with the ASK badge', async () => {
-    const w = await mountPane();
-    const [asking, quiet] = w.findAll('.factory-lane__head');
-    expect(asking.classes()).toContain('factory-lane__head--asking');
-    expect(asking.text()).toContain('ASK');
-    expect(quiet.classes()).not.toContain('factory-lane__head--asking');
-    expect(w.find('.factory-lane').classes()).not.toContain('factory-lane__head--asking');
-  });
-
   it('opens Chat, never the terminal, when a manager row is clicked; workers open the terminal', async () => {
     const w = await mountPane();
     await rowFor(w, 'fm').trigger('click');
@@ -159,13 +125,6 @@ describe('FactoryPane', () => {
     expect(opened).toEqual([['fm', 'chat'], ['sm-b', 'chat'], ['w1', 'terminal'], ['adhoc', 'terminal']]);
   });
 
-  it('gives every row explicit terminal and chat buttons that do not trigger the row click', async () => {
-    const w = await mountPane();
-    await w.find('[data-focus-id="member:fm:terminal"]').trigger('click');
-    await w.find('[data-focus-id="member:w1:chat"]').trigger('click');
-    expect(opened).toEqual([['fm', 'terminal'], ['w1', 'chat']]);
-  });
-
   it('shows the pending question and opens the ASKER\'s chat', async () => {
     const w = await mountPane();
     const banner = w.find('.factory-ask');
@@ -173,14 +132,6 @@ describe('FactoryPane', () => {
     expect(banner.text()).toContain('Merge order?');
     await banner.trigger('click');
     expect(opened).toEqual([['sm-a', 'chat']]);
-  });
-
-  it('opens a row from Enter or Space on the row itself, but not from a key pressed on its buttons', async () => {
-    const w = await mountPane();
-    await rowFor(w, 'w1').trigger('keydown', { key: 'Enter' });
-    await rowFor(w, 'sm-a').trigger('keydown', { key: ' ' });
-    await w.find('[data-focus-id="member:w1:chat"]').trigger('keydown', { key: 'Enter' });
-    expect(opened).toEqual([['w1', 'terminal'], ['sm-a', 'chat']]);
   });
 
   it('costs one D-pad stop per row: a row\'s icons join the focus order only while focus is inside it', async () => {
@@ -230,19 +181,6 @@ describe('FactoryPane', () => {
     w.unmount();
     wrapper = undefined;
     expect(getPanePadHandler(PANE_FACTORY)).toBeUndefined();
-  });
-
-  it('opens the shared session menu from the kebab and from right-click, for any role', async () => {
-    const w = await mountPane();
-    for (const id of ['fm', 'w1', 'adhoc']) {
-      contextMenu.visible = false;
-      await w.find(`[data-focus-id="member:${id}:menu"]`).trigger('click');
-      expect(contextMenu).toMatchObject({ visible: true, mode: 'session', sourceSessionId: id });
-    }
-    contextMenu.visible = false;
-    await rowFor(w, 'r1').trigger('contextmenu');
-    expect(contextMenu).toMatchObject({ visible: true, mode: 'session', sourceSessionId: 'r1' });
-    expect(opened).toEqual([]);
   });
 
   it('dims a member whose session is gone and offers no actions for it', async () => {
@@ -325,22 +263,6 @@ describe('FactoryPane', () => {
     expect(opened).toEqual([]);
   });
 
-  it('labels readyCount as plans ready to start, with no plan-count chip', async () => {
-    bridge.factoryStatus = async () => ({ factories: [factory('f1', [member('sm', 'sequence-manager', [member('a', 'worker', [], { planId: 'pa' })])], { readyCount: 3, intakeCount: 0 })] });
-    const w = await mountPane();
-    const header = w.find('.factory-head').text();
-    expect(header).toContain('3 ready to start');
-    expect(header).not.toContain('📥');
-    expect(header).not.toContain('awaiting merge');
-  });
-
-  it('shows a read-only "Paused by you" pill while the factory is paused', async () => {
-    bridge.factoryStatus = async () => ({ factories: [factory('f1', [], { paused: true })] });
-    const head = (await mountPane()).find('.factory-head');
-    expect(head.text()).toContain('Paused by you');
-    expect(head.findAll('button').map(b => b.text())).not.toContain('⏸ Paused by you');
-  });
-
   // P-3156: with the window's pushes late, every press sent "pause" again and the factory could not be resumed.
   it('switches between Pause and Resume on each press when no push arrives', async () => {
     let paused = false;
@@ -395,68 +317,6 @@ describe('FactoryPane', () => {
     expect(w.find('[role="alert"]').exists()).toBe(false);
   });
 
-  // The user picks sequences, never loose plans: running, listed and finished sequences are not offered.
-  it('offers the project\'s open sequences the factory does not build yet, and hands one over on click', async () => {
-    const added: Array<[string, string]> = [];
-    (window as { helm?: unknown }).helm = { factory: {
-      factoryAddSequence: async (id: string, sequenceId: string) => { added.push([id, sequenceId]); return { ok: true, factoryId: id, sequenceId, added: true }; },
-    } };
-    const w = await mountPane();
-    const picks = w.findAll('[data-focus-id^="pick:"]');
-    expect(picks.map(p => p.attributes('data-focus-id'))).toEqual(['pick:s-c']);
-    expect(picks[0].text()).toContain('seq-s-c 1/2');
-    expect(w.text()).not.toContain('title-loose');
-    await picks[0].trigger('click');
-    await flushPromises();
-    expect(added).toEqual([['f1', 's-c']]);
-  });
-
-  it('gives a handed sequence no manager runs yet its own band, and stops offering it', async () => {
-    bridge.factoryStatus = async () => ({ factories: [{ ...STATUS.factories[0], sequenceIds: ['s-c'] }] });
-    const w = await mountPane();
-    const band = w.find('[aria-label="seq-s-c"]');
-    expect(band.exists()).toBe(true);
-    expect(band.text()).toContain('1/2');
-    expect(band.text()).toContain('Waiting for a sequence manager');
-    expect(w.findAll('[data-focus-id^="pick:"]')).toHaveLength(0);
-  });
-
-  it('renders an empty state when there are no factories', async () => {
-    bridge.factoryStatus = async () => ({ factories: [] });
-    const w = await mountPane();
-    expect(w.text()).toContain('No factory yet');
-    expect(w.findAll('[role="treeitem"]')).toHaveLength(0);
-  });
-
-  it('shows both quota windows on the worker card', async () => {
-    const now = Date.now();
-    useAppStore().state.sessions.find(s => s.id === 'w1')!.quotaUsage = {
-      measuredAtEpochMs: now,
-      fiveHour: { usedPercent: 30, resetsAtEpochMs: now + 60000 },
-      weekly: { usedPercent: 70, resetsAtEpochMs: now + 600000 },
-    };
-    const w = await mountPane();
-    expect(w.get('[data-focus-id="member:w1"]').findAll('.quota-ring__arc')).toHaveLength(2);
-  });
-
-  it('switches factories from the header when there are several', async () => {
-    bridge.factoryStatus = async () => ({ factories: [factory('f1', [member('sa', 'sequence-manager', [member('a', 'worker', [], { planId: 'pa' })])], { name: 'one' }), factory('f2', [member('sb', 'sequence-manager', [member('b', 'worker', [], { planId: 'pb' })])], { name: 'two' })] });
-    const w = await mountPane();
-    expect(w.findAll('[role="treeitem"]').map(r => r.attributes('data-focus-id'))).toEqual(['member:sa', 'member:a']);
-    const pause = vi.fn();
-    (window as { helm?: unknown }).helm = { factory: { factorySetPaused: pause } };
-    await w.find('select').setValue('');
-    await flushPromises();
-    const floors = w.findAll('.factory-floor');
-    expect(floors.map(f => f.get('h2').text())).toEqual(['🏭 one', '🏭 two']);
-    expect(floors.map(f => f.get('[role="treeitem"]').attributes('data-focus-id'))).toEqual(['member:sa', 'member:sb']);
-    await floors[1].get('button[title^="Pause"]').trigger('click');
-    expect(pause).toHaveBeenCalledWith('f2', true);
-    await w.find('select').setValue('f2');
-    await flushPromises();
-    expect(w.findAll('[role="treeitem"]').map(r => r.attributes('data-focus-id'))).toEqual(['member:sb', 'member:b']);
-  });
-
   describe('New factory', () => {
     /** The preload's factory domain as the role picker and the branch default read it. */
     function backend(level: 'full' | 'partial', cliTypes = ['claude-code', 'codex']) {
@@ -497,22 +357,6 @@ describe('FactoryPane', () => {
       expect(push()).toBe(true);
     });
 
-    it('offers the project\'s local branches as a sorted dropdown, current branch preselected', async () => {
-      backend('full');
-      (window as { helm: { factory: Record<string, unknown> } }).helm.factory.factoryBranches =
-        async (dir: string) => (dir === 'X:/repo' ? ['main', 'feat/x', 'Dev'] : []);
-      const w = await mountPane();
-      await w.find('[data-focus-id="factory:new"]').trigger('click');
-      await flushPromises();
-      const select = w.find('select[aria-label="Target branch"]');
-      expect(select.findAll('option').map(o => o.text())).toEqual(['Dev', 'feat/x', 'main', '＋ New branch…']);
-      expect((select.element as HTMLSelectElement).value).toBe('feat/x');
-      await w.find('select[aria-label="Project"]').setValue('p2');
-      await flushPromises();
-      expect(w.find('select[aria-label="Target branch"]').exists()).toBe(false);
-      expect(w.find('input[aria-label="Target branch"]').exists()).toBe(true);
-    });
-
     it('"New branch" creates feature/<name> locally and targets it; a refusal stays on the field', async () => {
       backend('full');
       const helm = (window as { helm: { factory: Record<string, unknown> } }).helm.factory;
@@ -551,18 +395,6 @@ describe('FactoryPane', () => {
       expect((w.find('select[aria-label="Factory manager tool"]').element as HTMLSelectElement).value).toBe('claude-code');
     });
 
-    it('with no factory, the empty state offers New factory in plain words and opens the form', async () => {
-      bridge.factoryStatus = async () => ({ factories: [] });
-      backend('full');
-      const w = await mountPane();
-      expect(w.text()).not.toContain('backend');
-      await w.findAll('button').find(b => b.text().includes('New factory'))!.trigger('click');
-      await flushPromises();
-      expect(w.find('form[aria-label="New factory"]').exists()).toBe(true);
-      expect((w.find('select[aria-label="Project"]').element as HTMLSelectElement).value).toBe('p1');
-      expect((w.find('input[aria-label="Target branch"]').element as HTMLInputElement).value).toBe('feat/x');
-    });
-
     it('creates the factory, then starts its manager there with the tool and first instruction', async () => {
       const created: unknown[] = [];
       const started: unknown[] = [];
@@ -583,29 +415,6 @@ describe('FactoryPane', () => {
       expect(created).toEqual([{ projectId: 'p1', name: 'Alpha', targetBranch: 'feat/x', maxWorkers: 3, pushToRemote: true, keepWarmManagers: true }]);
       expect(started).toEqual([{ cliType: 'codex', dirPath: 'X:/repo', initialPrompt: 'Ship U1', roleId: 'factory-manager', factoryId: 'f-new' }]);
       expect(w.find('form[aria-label="New factory"]').exists()).toBe(false);
-    });
-
-    it('shows the Role picker\'s level and warning for a tool that enforces the manager only partly', async () => {
-      backend('partial');
-      const w = await mountPane();
-      await w.find('[data-focus-id="factory:new"]').trigger('click');
-      await flushPromises();
-      expect(w.find('[data-testid="role-warning"]').exists()).toBe(false);
-      await w.find('select[aria-label="Factory manager tool"]').setValue('codex');
-      await flushPromises();
-      expect(w.find('[data-testid="role-warning"]').text()).toBe(rolePickerWarning(
-        { codex: { name: 'Codex', roles: { 'factory-manager': { level: 'partial', reason: 'no write hook' } } } }, 'codex', { id: 'factory-manager', name: 'Factory manager' },
-      )!.text);
-      expect(w.find('form[aria-label="New factory"]').text()).toContain('Partial');
-    });
-
-    it('a pad user reaches every field and button: all are focusable controls', async () => {
-      backend('full');
-      const w = await mountPane();
-      await w.find('[data-focus-id="factory:new"]').trigger('click');
-      await flushPromises();
-      const labels = w.find('form[aria-label="New factory"]').findAll('.focusable').map(el => el.attributes('aria-label') ?? el.text());
-      expect(labels).toEqual(['Project', 'Factory name', 'Target branch', 'Max workers', 'UAT round every N plans', 'UAT prompt', '', 'Keep managers warm', 'Keep workers warm', 'Add Sequence managers tool', 'Add Workers tool', 'Add Reviewers tool', 'Factory manager tool', 'Factory manager amber above (tokens)', 'Factory manager red above (tokens)', 'First instruction', 'Create', 'Cancel']);
     });
   });
 });

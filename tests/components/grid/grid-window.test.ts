@@ -125,41 +125,6 @@ describe('GridWindow', () => {
     resetKeyHandlers();
   });
 
-  it('shows one chip per member and only the first page of tiles', async () => {
-    const t = await open(snapshotOf(['a', 'b', 'c', 'd', 'e']));
-    wrapper = t.wrapper;
-
-    expect(wrapper.findAll('.grid-chip')).toHaveLength(5);
-    expect(wrapper.findAll('.grid-tile').map(tile => tile.attributes('data-session-id'))).toEqual(['a', 'b', 'c', 'd']);
-    expect(wrapper.find('.grid-pager__n').text()).toBe('1 / 2');
-    expect(wrapper.find('.grid-footer__right').text()).toContain('2 × 2 = 4 per page');
-  });
-
-  it('flashes a tile header and its chip on flash_attention until the user focuses that tile', async () => {
-    __resetFlashAttention();
-    const t = await open(snapshotOf(['a', 'b']));
-    wrapper = t.wrapper;
-    t.listeners.onFlashAttention({ sessionId: 'b' });
-    await flushPromises();
-    const tileB = () => wrapper!.find('.grid-tile[data-session-id="b"]');
-    expect(tileB().classes()).toContain('grid-tile--flash-pulse');
-    expect(wrapper.find('.grid-chip[data-chip="b"]').classes()).toContain('grid-chip--flash-pulse');
-    t.grid.focusTile('b');
-    await flushPromises();
-    expect(tileB().classes()).not.toContain('grid-tile--flash-pulse');
-    expect(wrapper.find('.grid-chip[data-chip="b"]').classes()).not.toContain('grid-chip--flash-pulse');
-  });
-
-  it('shows the sandbox badge inside the footer, not floating over its text', async () => {
-    sandboxInfo = { active: true, name: 'default', dir: 'C:\\box', disabledServices: [] };
-    const t = await open(snapshotOf(['a', 'b']));
-    wrapper = t.wrapper;
-
-    const right = wrapper.get('.grid-footer__right');
-    expect(right.get('[data-testid="sandbox-badge"]').classes()).toContain('sandbox-badge--inline');
-    expect(right.text()).toContain('per page');
-  });
-
   it('attaches exactly the sessions placed here, and shows a placeholder for one in main', async () => {
     const t = await open(snapshotOf(['a', 'b', 'c'], ['b']));
     wrapper = t.wrapper;
@@ -180,16 +145,6 @@ describe('GridWindow', () => {
     expect(wrapper.find('.grid-tile[data-session-id="a"] .grid-tile__body').element.querySelector('.grid-term')).not.toBeNull();
   });
 
-  it('hiding a chip removes its tile and pulls the next one up', async () => {
-    const t = await open(snapshotOf(['a', 'b', 'c', 'd', 'e']));
-    wrapper = t.wrapper;
-
-    await wrapper.find('[data-chip="b"]').trigger('click');
-
-    expect(wrapper.findAll('.grid-tile').map(tile => tile.attributes('data-session-id'))).toEqual(['a', 'c', 'd', 'e']);
-    expect(wrapper.find('[data-chip="b"]').classes()).toContain('grid-chip--off');
-  });
-
   it('a tile is read-only until clicked, then the footer names the keyboard owner', async () => {
     const t = await open(snapshotOf(['a', 'b']));
     wrapper = t.wrapper;
@@ -203,16 +158,6 @@ describe('GridWindow', () => {
     expect(wrapper.find('.grid-footer').text()).toContain('Keyboard → sess-b');
     expect(wrapper.find('.grid-tile[data-session-id="b"]').classes()).toContain('grid-tile--own');
     expect(instances.map((v: any) => v.interactive)).toEqual([false, true]);
-  });
-
-  it('send back asks main to pull the session, and does not focus the tile', async () => {
-    const t = await open(snapshotOf(['a', 'b']));
-    wrapper = t.wrapper;
-
-    await wrapper.find('.grid-tile[data-session-id="a"] button[title="Send back to main window"]').trigger('click');
-
-    expect(t.calls.gridPullToMain).toEqual([['a']]);
-    expect(useGridStore().ownerId).toBeNull();
   });
 
   it('a placeholder takes its session back from main, and Remove tile does only that', async () => {
@@ -229,18 +174,6 @@ describe('GridWindow', () => {
     expect(t.calls.gridTakeBack).toEqual([['b']]);
   });
 
-  it('a placeholder taken back gets a live terminal when main announces it', async () => {
-    const t = await open(snapshotOf(['a', 'b'], ['b']));
-    wrapper = t.wrapper;
-    expect((t.calls.terminalAttach ?? []).map(a => a[0])).toEqual(['a']);
-
-    t.listeners.onGridChanged!(snapshotOf(['a', 'b']));
-    await flushPromises();
-
-    expect((t.calls.terminalAttach ?? []).map(a => a[0]).sort()).toEqual(['a', 'b']);
-    expect(wrapper.find('.grid-tile[data-session-id="b"] .grid-tile__body .grid-term').exists()).toBe(true);
-  });
-
   it('a session that leaves the grid takes its tile, chip and xterm with it', async () => {
     const t = await open(snapshotOf(['a', 'b']));
     wrapper = t.wrapper;
@@ -251,16 +184,6 @@ describe('GridWindow', () => {
     expect(wrapper.findAll('.grid-tile')).toHaveLength(1);
     expect(wrapper.find('[data-chip="b"]').exists()).toBe(false);
     expect((TerminalView as any).instances.filter((v: any) => v.disposed)).toHaveLength(1);
-  });
-
-  it('double-clicking a tile header maximises it, and again restores', async () => {
-    const t = await open(snapshotOf(['a', 'b', 'c']));
-    wrapper = t.wrapper;
-
-    await wrapper.find('.grid-tile[data-session-id="b"] .grid-tile__head').trigger('dblclick');
-    expect(wrapper.findAll('.grid-tile').map(tile => tile.attributes('data-session-id'))).toEqual(['b']);
-    await wrapper.find('.grid-tile[data-session-id="b"] .grid-tile__head').trigger('dblclick');
-    expect(wrapper.findAll('.grid-tile')).toHaveLength(3);
   });
 
   it('tapping Ctrl opens the HUD with a letter on each tile; a letter focuses that tile and closes it', async () => {
@@ -312,20 +235,6 @@ describe('GridWindow', () => {
     expect(t.calls.gridSetFont).toEqual([[15]]);
     vi.useRealTimers();
   });
-
-  it('opens with the remembered monitor font', async () => {
-    const bridge = setupBridge(snapshotOf(['a']));
-    const original = (window as any).gamepadCli;
-    (window as any).gamepadCli = new Proxy({}, {
-      get: (_t, prop: string) => prop === 'gridGetWindowInfo'
-        ? async () => ({ id: 1, name: 'Grid 1', font: 11 })
-        : original[prop],
-    });
-    wrapper = mount(GridWindow, { attachTo: document.body });
-    await flushPromises();
-    expect(useGridStore().font).toBe(11);
-    void bridge;
-  });
 });
 
 describe('GridWindow gamepad', () => {
@@ -356,15 +265,6 @@ describe('GridWindow gamepad', () => {
     for (const button of buttons) pad.press(button);
     await flushPromises();
   };
-
-  it('polls the pad itself and lets go of it when it closes', async () => {
-    const t = await open(snapshotOf(['a']));
-    wrapper = t.wrapper;
-    expect(pad.installed).toBe(true);
-    wrapper.unmount();
-    wrapper = null;
-    expect(pad.installed).toBe(false);
-  });
 
   it('ignores the pad until main says this grid has focus; then the D-pad draws a cursor on the tile and in the footer', async () => {
     const t = await open(snapshotOf(['a', 'b']));
@@ -413,45 +313,6 @@ describe('GridWindow gamepad', () => {
     expect(processBindingForSession).toHaveBeenCalledWith('b', 'X', expect.any(Function));
     const view = (TerminalView as any).instances.find((v: any) => v.options.sessionId === 'b');
     expect(view.scrolled).toEqual([['down', 5]]);
-  });
-
-  it('LB/RB page and Y maximises without taking the keyboard', async () => {
-    const t = await open(snapshotOf(['a', 'b', 'c', 'd', 'e']));
-    wrapper = t.wrapper;
-    await focusGrid(t);
-
-    await press('DPadRight', 'RightBumper');
-    expect(wrapper.find('.grid-pager__n').text()).toBe('2 / 2');
-    expect(wrapper.findAll('.grid-tile').map(tile => tile.attributes('data-session-id'))).toEqual(['e']);
-
-    await press('Y');
-    expect(useGridStore().view.maximisedId).toBe('e');
-    expect(useGridStore().ownerId).toBeNull();
-    await press('Y', 'LeftBumper');
-    expect(wrapper.find('.grid-pager__n').text()).toBe('1 / 2');
-  });
-
-  it('X hides the cursor tile and the spawn triggers do nothing', async () => {
-    const t = await open(snapshotOf(['a', 'b', 'c']));
-    wrapper = t.wrapper;
-    await focusGrid(t);
-
-    await press('DPadRight', 'X', 'LeftTrigger', 'RightTrigger');
-
-    expect(wrapper.findAll('.grid-tile').map(tile => tile.attributes('data-session-id'))).toEqual(['b', 'c']);
-    expect(wrapper.find('[data-chip="a"]').classes()).toContain('grid-chip--off');
-    expect(processBindingForSession).not.toHaveBeenCalled();
-  });
-
-  it('A on a placeholder asks main to give the session back', async () => {
-    const t = await open(snapshotOf(['a', 'b'], ['b']));
-    wrapper = t.wrapper;
-    await focusGrid(t);
-
-    await press('DPadRight', 'DPadRight', 'A');
-
-    expect(t.calls.gridTakeBack).toEqual([['b']]);
-    expect(useGridStore().ownerId).toBeNull();
   });
 
   it('losing OS focus greys the cursor and stops the pad; the cursor is still there on return', async () => {

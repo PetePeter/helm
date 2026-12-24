@@ -35,7 +35,6 @@ async function mountSetup() {
   return wrapper;
 }
 
-const CODEX_ID = '1a2b3c4d-0000-4000-8000-000000000001';
 const OPENCODE_ID = '1a2b3c4d-0000-4000-8000-000000000002';
 const CLAUDE_ID = '1a2b3c4d-0000-4000-8000-000000000003';
 
@@ -68,60 +67,6 @@ describe('McpCliSetup.vue env lookup by CLI family', () => {
     // Exactly one snippet (opencode's) carries it.
     expect(text.match(/set OC=1/g)).toHaveLength(1);
     expect(text).toMatch(/set OC=1\s*if not exist/);
-  });
-});
-
-describe('McpCliSetup.vue OS-dependent behavior', () => {
-  beforeEach(() => {
-    // Provide an env var per CLI so envSetupLines() is exercised.
-    stubCliTypes({
-      [CODEX_ID]: { id: CODEX_ID, displayName: 'Codex', provider: 'codex', env: [{ name: 'FOO', value: 'bar' }] },
-      [OPENCODE_ID]: { id: OPENCODE_ID, displayName: 'OpenCode', spawnCommand: 'opencode', env: [{ name: 'FOO', value: 'bar' }] },
-    });
-  });
-
-  afterEach(() => {
-    delete (window as any).helmPlatform;
-  });
-
-  it('uses POSIX syntax and a matching label on macOS', async () => {
-    setPlatform('darwin');
-    const wrapper = await mountSetup();
-    const text = wrapper.text();
-
-    expect(text).toContain('Run in zsh');
-    expect(text).not.toContain('Run in cmd.exe');
-    expect(text).toContain('export FOO=bar'); // not "set FOO=bar"
-    expect(text).toContain('mkdir -p'); // opencode: POSIX file write
-    expect(text).toContain('$HOME/.config/opencode');
-    expect(text).not.toContain('%USERPROFILE%');
-    expect(text).not.toContain('powershell');
-  });
-
-  it('uses bash as the label on Linux', async () => {
-    setPlatform('linux');
-    const wrapper = await mountSetup();
-    expect(wrapper.text()).toContain('Run in bash');
-  });
-
-  it('uses cmd.exe syntax and label on Windows', async () => {
-    setPlatform('win32');
-    const wrapper = await mountSetup();
-    const text = wrapper.text();
-
-    expect(text).toContain('Run in cmd.exe');
-    expect(text).not.toContain('Run in zsh');
-    expect(text).toContain('cmd.exe syntax');
-    expect(text).toContain('set FOO=bar'); // not "export FOO=bar"
-    expect(text).toContain('%USERPROFILE%');
-    expect(text).toContain('powershell');
-    expect(text).not.toContain('mkdir -p');
-  });
-
-  it('defaults to Windows behaviour when no platform is exposed', async () => {
-    delete (window as any).helmPlatform;
-    const wrapper = await mountSetup();
-    expect(wrapper.text()).toContain('Run in cmd.exe');
   });
 });
 

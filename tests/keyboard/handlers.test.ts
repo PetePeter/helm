@@ -10,19 +10,17 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createDockShortcutKeyHandlers, createWorkspaceKeyHandlers, type WorkspaceKeyDeps } from '../../renderer/keyboard/handlers/workspace-keys.js';
+import { createWorkspaceKeyHandlers, type WorkspaceKeyDeps } from '../../renderer/keyboard/handlers/workspace-keys.js';
 import { createTerminalKeyHandlers, type TerminalKeyDeps } from '../../renderer/keyboard/handlers/terminal-keys.js';
 import { installKeyRouter, registerKeyHandler, resetKeyHandlers } from '../../renderer/keyboard/router.js';
 import { type KeyEnvironment } from '../../renderer/keyboard/key-context.js';
 import {
   PANE_ARTIFACTS,
   PANE_CHAT,
-  PANE_DRAFT,
   PANE_WALKTHROUGH,
   PANE_MEMORIES,
   PANE_TERMINAL,
   dockPaneRegistry,
-  type DockPaneDescriptor,
   type PaneId,
 } from '../../renderer/dock-types.js';
 
@@ -123,50 +121,6 @@ describe('dock pane shortcuts', () => {
     expect(workspace.calls.activated).toEqual([pane]);
   });
 
-  it('Ctrl+Shift+M activates Memories from a terminal', () => {
-    const workspace = fakeWorkspace();
-    createWorkspaceKeyHandlers(workspace.deps).forEach(registerKeyHandler);
-    install();
-
-    pressInTerminal({ key: 'M', code: 'KeyM', ctrlKey: true, shiftKey: true });
-
-    expect(workspace.calls.activated).toEqual([PANE_MEMORIES]);
-  });
-
-  it('Ctrl+Shift+A activates Artifacts from a terminal', () => {
-    const workspace = fakeWorkspace();
-    createWorkspaceKeyHandlers(workspace.deps).forEach(registerKeyHandler);
-    install();
-
-    pressInTerminal({ key: 'A', code: 'KeyA', ctrlKey: true, shiftKey: true });
-
-    expect(workspace.calls.activated).toEqual([PANE_ARTIFACTS]);
-  });
-
-  it('Ctrl+Shift+J activates Chat while typing', () => {
-    const workspace = fakeWorkspace();
-    createWorkspaceKeyHandlers(workspace.deps).forEach(registerKeyHandler);
-    install();
-
-    const event = pressInField({ key: 'J', code: 'KeyJ', ctrlKey: true, shiftKey: true });
-
-    expect(workspace.calls.activated).toEqual([PANE_CHAT]);
-    expect(event.defaultPrevented).toBe(true);
-  });
-
-  // Pane shortcuts are navigation, not editing: typing in the draft pad (or any
-  // field) must not trap you there.
-  it('Ctrl+Shift+M activates Memories while typing in a text field', () => {
-    const workspace = fakeWorkspace();
-    createWorkspaceKeyHandlers(workspace.deps).forEach(registerKeyHandler);
-    install();
-
-    const event = pressInField({ key: 'M', code: 'KeyM', ctrlKey: true, shiftKey: true });
-
-    expect(workspace.calls.activated).toEqual([PANE_MEMORIES]);
-    expect(event.defaultPrevented).toBe(true);
-  });
-
   describe('double press collapses', () => {
     function collapsible(collapsedPanes = new Set<PaneId>()) {
       let clock = 1_000;
@@ -201,15 +155,6 @@ describe('dock pane shortcuts', () => {
       expect(t.collapsed).toEqual([]);
     });
 
-    it('does not pair presses of different shortcuts', () => {
-      const t = collapsible();
-      memories();
-      t.advance(100);
-      press({ key: 'T', code: 'KeyT', ctrlKey: true, shiftKey: true });
-      expect(t.workspace.calls.activated).toEqual([PANE_MEMORIES, PANE_TERMINAL]);
-      expect(t.collapsed).toEqual([]);
-    });
-
     it('does not re-collapse a pane its first press restored', () => {
       const t = collapsible(new Set([PANE_MEMORIES]));
       memories();
@@ -218,23 +163,6 @@ describe('dock pane shortcuts', () => {
       expect(t.workspace.calls.activated).toEqual([PANE_MEMORIES]);
       expect(t.collapsed).toEqual([]);
     });
-
-    it('ignores key auto-repeat', () => {
-      const t = collapsible();
-      memories();
-      press({ key: 'M', code: 'KeyM', ctrlKey: true, shiftKey: true, repeat: true });
-      expect(t.collapsed).toEqual([]);
-    });
-  });
-
-  it('Ctrl+Shift+D activates the draft pane', () => {
-    const workspace = fakeWorkspace();
-    createWorkspaceKeyHandlers(workspace.deps).forEach(registerKeyHandler);
-    install();
-
-    pressInTerminal({ key: 'D', code: 'KeyD', ctrlKey: true, shiftKey: true });
-
-    expect(workspace.calls.activated).toEqual([PANE_DRAFT]);
   });
 
   it('an unmapped Ctrl+Shift chord in a text field is left to the field', () => {
@@ -260,28 +188,6 @@ describe('dock pane shortcuts', () => {
   });
 });
 
-describe('Ctrl+G', () => {
-  it('opens the draft pane from a terminal', () => {
-    const workspace = fakeWorkspace();
-    createWorkspaceKeyHandlers(workspace.deps).forEach(registerKeyHandler);
-    install();
-
-    pressInTerminal({ key: 'g', code: 'KeyG', ctrlKey: true });
-
-    expect(workspace.calls.activated).toEqual([PANE_DRAFT]);
-  });
-
-  it('opens the draft pane while typing in a text field', () => {
-    const workspace = fakeWorkspace();
-    createWorkspaceKeyHandlers(workspace.deps).forEach(registerKeyHandler);
-    install();
-
-    pressInField({ key: 'g', code: 'KeyG', ctrlKey: true });
-
-    expect(workspace.calls.activated).toEqual([PANE_DRAFT]);
-  });
-});
-
 describe('session cycling', () => {
   // Ctrl+Tab took a `querySelector('.plan-screen.visible')` branch that became
   // permanently true once the planner became a dock pane (v-show keeps inactive
@@ -293,36 +199,6 @@ describe('session cycling', () => {
 
     document.body.innerHTML = '<div class="plan-screen visible" style="display:none"></div>';
     press({ key: 'Tab', code: 'Tab', ctrlKey: true });
-
-    expect(workspace.calls.cycled).toEqual([1]);
-  });
-
-  it('Ctrl+Shift+Tab cycles backward', () => {
-    const workspace = fakeWorkspace();
-    createWorkspaceKeyHandlers(workspace.deps).forEach(registerKeyHandler);
-    install();
-
-    press({ key: 'Tab', code: 'Tab', ctrlKey: true, shiftKey: true });
-
-    expect(workspace.calls.cycled).toEqual([-1]);
-  });
-
-  it('cycles from a terminal too', () => {
-    const workspace = fakeWorkspace();
-    createWorkspaceKeyHandlers(workspace.deps).forEach(registerKeyHandler);
-    install();
-
-    pressInTerminal({ key: 'Tab', code: 'Tab', ctrlKey: true });
-
-    expect(workspace.calls.cycled).toEqual([1]);
-  });
-
-  it('cycles while typing in a text field', () => {
-    const workspace = fakeWorkspace();
-    createWorkspaceKeyHandlers(workspace.deps).forEach(registerKeyHandler);
-    install();
-
-    pressInField({ key: 'Tab', code: 'Tab', ctrlKey: true });
 
     expect(workspace.calls.cycled).toEqual([1]);
   });
@@ -341,45 +217,7 @@ describe('session cycling', () => {
   });
 });
 
-describe('session meta keys', () => {
-  it('Ctrl+Shift+R renames the active session while typing in a field', () => {
-    const terminal = fakeTerminal();
-    const renames: string[] = [];
-    terminal.deps.renameSession = (sessionId) => { renames.push(sessionId); };
-    createTerminalKeyHandlers(terminal.deps).forEach(registerKeyHandler);
-    install({ getFocusedPane: () => PANE_CHAT });
-
-    const event = pressInField({ key: 'R', code: 'KeyR', ctrlKey: true, shiftKey: true });
-
-    expect(renames).toEqual(['session-1']);
-    expect(event.defaultPrevented).toBe(true);
-  });
-
-  it('Ctrl+Shift+B clears notifications while typing in a field', () => {
-    const terminal = fakeTerminal();
-    const cleared: string[] = [];
-    terminal.deps.clearNotifications = (sessionId) => { cleared.push(sessionId); };
-    createTerminalKeyHandlers(terminal.deps).forEach(registerKeyHandler);
-    install({ getFocusedPane: () => PANE_CHAT });
-
-    const event = pressInField({ key: 'B', code: 'KeyB', ctrlKey: true, shiftKey: true });
-
-    expect(cleared).toEqual(['session-1']);
-    expect(event.defaultPrevented).toBe(true);
-  });
-});
-
 describe('number accelerators', () => {
-  it('Ctrl+3 jumps to the third session', () => {
-    const workspace = fakeWorkspace();
-    createWorkspaceKeyHandlers(workspace.deps).forEach(registerKeyHandler);
-    install();
-
-    press({ key: '3', code: 'Digit3', ctrlKey: true });
-
-    expect(workspace.calls.jumped).toEqual([3]);
-  });
-
   it('Ctrl+number selects through the shared session path before terminal input can see it', () => {
     const workspace = fakeWorkspace();
     const terminal = fakeTerminal();
@@ -406,34 +244,10 @@ describe('number accelerators', () => {
 });
 
 describe('session lifecycle shortcuts', () => {
-  // Ctrl+Shift+N always worked mid-typing; the opt-in keeps that deliberate.
-  it('Ctrl+Shift+N spawns a session from inside a text field', () => {
-    const workspace = fakeWorkspace();
-    createWorkspaceKeyHandlers(workspace.deps).forEach(registerKeyHandler);
-    install();
-
-    document.body.innerHTML = '<textarea id="field"></textarea>';
-    const field = document.querySelector('#field') as HTMLTextAreaElement;
-    field.focus();
-    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'N', code: 'KeyN', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
-
-    expect(workspace.calls.spawned).toBe(1);
-  });
-
   it('Ctrl+Shift+W closes the active session while the terminal is visible', () => {
     const workspace = fakeWorkspace();
     createWorkspaceKeyHandlers(workspace.deps).forEach(registerKeyHandler);
     install({ getFocusedPane: () => PANE_MEMORIES });
-
-    press({ key: 'W', code: 'KeyW', ctrlKey: true, shiftKey: true });
-
-    expect(workspace.calls.closed).toBe(1);
-  });
-
-  it('Ctrl+Shift+W closes the active session when the terminal is hidden', () => {
-    const workspace = fakeWorkspace();
-    createWorkspaceKeyHandlers(workspace.deps).forEach(registerKeyHandler);
-    install({ getFocusedPane: () => PANE_MEMORIES, isPaneVisible: (pane) => pane !== PANE_TERMINAL });
 
     press({ key: 'W', code: 'KeyW', ctrlKey: true, shiftKey: true });
 

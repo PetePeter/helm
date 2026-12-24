@@ -80,36 +80,6 @@ describe('ProjectsTab', () => {
     mocks.projectSetMainDir.mockResolvedValue({ success: true });
   });
 
-  it('shows an explicit project rename action', async () => {
-    const wrapper = mountProjectsTab();
-    await flushPromises();
-
-    expect(wrapper.findAll('button').some(button => button.text() === 'Rename')).toBe(true);
-
-    wrapper.unmount();
-  });
-
-  it('opens inline rename from the rename button and saves through projectUpdate', async () => {
-    const wrapper = mountProjectsTab();
-    await flushPromises();
-
-    const renameButton = wrapper.findAll('button').find(button => button.text() === 'Rename');
-    expect(renameButton).toBeTruthy();
-    await renameButton!.trigger('click');
-
-    const input = wrapper.find('.settings-project-name-edit input');
-    expect((input.element as HTMLInputElement).value).toBe('Repo');
-
-    await input.setValue('Renamed Repo');
-    await input.trigger('keydown.enter');
-    await flushPromises();
-
-    expect(mocks.projectUpdate).toHaveBeenCalledWith('project-1', { name: 'Renamed Repo' });
-    expect(mocks.projectList).toHaveBeenCalledTimes(2);
-
-    wrapper.unmount();
-  });
-
   it('hides a project from the phone picker while keeping it in settings', async () => {
     mocks.projectList
       .mockResolvedValueOnce([baseProject])

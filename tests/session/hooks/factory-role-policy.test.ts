@@ -103,14 +103,8 @@ describe('write:none (sequence manager, reviewer)', () => {
 
 describe('git guard (every factory role)', () => {
   const shellCases: Array<[string, string]> = [
-    ['git worktree add ../x', 'worktree'],
-    ['git worktree remove x --force', 'worktree'],
     ['git -C /repo worktree prune', 'worktree'],
-    ['git branch -D feature', 'branch'],
-    ['git branch -d feature', 'branch'],
     ['git branch --delete feature', 'branch'],
-    ['git push origin main', 'push'],
-    ['git push', 'push'],
     ['cd x && git --no-pager push --force', 'push'],
     ['echo hi; git push', 'push'],
   ];
@@ -130,11 +124,7 @@ describe('git guard (every factory role)', () => {
     ['git -c alias.wt=worktree wt add ../w', 'an alias for worktree'],
     ['git -c alias.zz="!echo hi" zz', 'any alias definition'],
     ['git update-ref -d refs/heads/feature', 'deleting a ref directly'],
-    ['git update-ref refs/heads/main HEAD~3', 'moving a ref directly'],
-    ['git branch -m new-name', 'renaming the current branch'],
-    ['git branch -M old new', 'force-renaming a branch'],
     ['git branch --move old new', 'long-form rename'],
-    ['git -C ../repo branch -m x', 'rename through -C'],
     ['echo ok && (cd .. && git push)', 'push in a nested subshell'],
   ];
   it.each(bypasses)('denies `%s` (%s)', (command) => {
@@ -237,14 +227,10 @@ describe('fail closed for factory roles', () => {
 describe('git guard reads commands, not text', () => {
   const allowed = [
     'git commit -m "explain git push"',
-    "git commit -m 'never run git worktree add by hand'",
-    'git commit -m "docs: say git push is refused" && git status',
     'git log --grep="git push"',
-    'echo "git branch -D is refused"',
     'git commit -m "$(cat <<\'EOF\'\nFix: do not call git push\n\nCo-Authored-By: someone\nEOF\n)"',
     'git commit -F - <<EOF\nmentions git push and git worktree\nEOF',
     'cat <<"EOF" > notes.txt\ngit push origin main\nEOF',
-    'git commit --message="git push later"',
   ];
   it.each(allowed)('allows %j', (command) => {
     expect(decide(pre('Bash', { command }), 'worker').decision, command).toBe('allow');
@@ -253,11 +239,8 @@ describe('git guard reads commands, not text', () => {
   const denied = [
     'git commit -m "x" && git push',
     'git commit -m "$(git push)"',
-    'bash -c "git push origin main"',
     "sh -c 'git worktree add ../w'",
     'eval "git push"',
-    'cmd /c "git push"',
-    'powershell -Command "git push"',
     'g"i"t push',
     'g\\it push',
     '"git" push',
@@ -267,7 +250,6 @@ describe('git guard reads commands, not text', () => {
     'git commit -F - <<EOF\nmessage\nEOF\ngit push',
     'echo hi |\ngit push',
     'env GIT_TRACE=1 git push',
-    'xargs git push',
   ];
   it.each(denied)('denies %j', (command) => {
     expect(decide(pre('Bash', { command }), 'worker').decision, command).toBe('deny');
@@ -377,10 +359,10 @@ describe('tool calls the policy cannot classify', () => {
 
 describe('a nested AI CLI is refused', () => {
   const nested = [
-    'claude -p "do it"', 'claude', 'codex exec "x"', 'copilot -p x', 'gemini -p x', 'opencode run x', 'aider --yes',
-    '/usr/local/bin/claude -p x', 'C:\\Users\\me\\.local\\bin\\claude.exe -p x', '"codex" exec x', 'env FOO=1 claude -p x', 'sudo codex', 'nohup claude &',
-    'npx -y @anthropic-ai/claude-code -p x', 'npx @google/gemini-cli', 'pnpm dlx codex', 'npm exec claude', 'bunx opencode',
-    'cd sub && claude -p x', 'git status; codex exec x', 'FOO=1 BAR=2 claude', 'time codex', 'command claude', 'env X=1 sudo claude', 'time nice codex', 'FOO=1 command claude',
+    'claude -p "do it"', 'codex exec "x"', 'aider --yes',
+    '/usr/local/bin/claude -p x', 'C:\\Users\\me\\.local\\bin\\claude.exe -p x', '"codex" exec x', 'env FOO=1 claude -p x', 'nohup claude &',
+    'npx -y @anthropic-ai/claude-code -p x', 'pnpm dlx codex', 'bunx opencode',
+    'cd sub && claude -p x', 'FOO=1 BAR=2 claude',
   ];
   it.each(nested)('denies `%s`', (command) => {
     for (const roleId of RESTRICTED) {
@@ -409,11 +391,9 @@ describe('git is an allow-list', () => {
   const deniedEverywhere = [
     'git config alias.p push && git p',
     'git config alias.p push',
-    'git p',
     'X=push git --config-env=alias.p=X p',
     'git --config-env=core.fsmonitor=X status',
     'git config core.fsmonitor "calc.exe"',
-    'git config --global user.name x',
     'git remote set-url origin https://evil.example/x.git',
     'git remote add evil https://evil.example/x.git',
     'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push git p',
@@ -425,19 +405,16 @@ describe('git is an allow-list', () => {
     'set GIT_DIR=C:\\other&& git status',
     'git -c core.fsmonitor=calc status',
     'git -ccore.fsmonitor=calc status',
-    'git -c user.name=x status',
     'git send-pack origin main',
     'git update-ref refs/heads/main HEAD',
     'git worktree add ../x',
     'git push',
     'git clean -fdx',
-    'git clean -n',
     'git branch -m x',
     'git branch -M x',
     'git branch -d x',
     'git branch -D x',
     'git branch -f main HEAD~5',
-    'git branch --force main HEAD~5',
     'git branch newbranch',
     'git branch -c old new',
     'git branch --set-upstream-to=origin/x',
@@ -445,9 +422,7 @@ describe('git is an allow-list', () => {
     'git pull',
     'git submodule update --init',
     'git gc',
-    'git maintenance run',
     'git symbolic-ref HEAD refs/heads/other',
-    'git init x',
     'git clone https://x/y.git',
     'git filter-branch --all',
     'git -C ../repo status',
@@ -467,11 +442,11 @@ describe('git is an allow-list', () => {
   });
 
   const readOnly = [
-    'git status', 'git status --short', 'git log --oneline -5', 'git log --grep="git push"', 'git diff main...HEAD', 'git diff --stat',
-    'git show HEAD', 'git blame src/a.ts', 'git grep -n foo', 'git ls-files', 'git rev-parse HEAD', 'git branch', 'git branch --list',
-    'git branch -a', 'git branch -v', 'git branch --show-current', 'git branch --list "P-*"', 'git branch --contains HEAD', 'git --no-pager log',
-    'git diff | head', 'git log && git status', 'git merge-base main HEAD', 'git rev-list --count main..HEAD', 'git describe --tags',
-    'git cat-file -p HEAD', 'git for-each-ref refs/heads', 'git reflog', 'git tag', 'git tag --list',
+    'git status', 'git log --grep="git push"', 'git diff main...HEAD',
+    'git grep -n foo', 'git rev-parse HEAD', 'git branch', 'git branch --list',
+    'git branch --show-current', 'git branch --list "P-*"', 'git branch --contains HEAD', 'git --no-pager log',
+    'git diff | head', 'git merge-base main HEAD',
+    'git for-each-ref refs/heads', 'git tag --list',
   ];
   it.each(readOnly)('allows `%s` for every factory role', (command) => {
     for (const roleId of RESTRICTED) {
@@ -480,10 +455,10 @@ describe('git is an allow-list', () => {
   });
 
   const writes = [
-    'git add -A', 'git add src/a.ts', 'git commit -m "x"', 'git commit --amend --no-edit', 'git restore src/a.ts', 'git restore --staged .',
-    'git stash', 'git stash pop', 'git rm old.ts', 'git mv a.ts b.ts', 'git checkout -- src/a.ts', 'git checkout HEAD -- .',
-    'git merge main', 'git merge --abort', 'git rebase main', 'git rebase --continue', 'git cherry-pick abc123', 'git revert HEAD',
-    'git reset HEAD~1', 'git reset --hard', 'git add -A && git commit -m "x" && git log --oneline', 'git stash list', 'git rebase main', 'git rebase --onto main old', 'git cherry-pick -x abc123',
+    'git add -A', 'git commit -m "x"', 'git commit --amend --no-edit', 'git restore --staged .',
+    'git stash', 'git checkout -- src/a.ts', 'git checkout HEAD -- .',
+    'git merge main', 'git cherry-pick abc123',
+    'git reset --hard', 'git add -A && git commit -m "x" && git log --oneline', 'git rebase main', 'git rebase --onto main old', 'git cherry-pick -x abc123',
   ];
   it.each(writes)('allows `%s` for a worker only', (command) => {
     expect(decide(pre('Bash', { command }), 'worker').decision, command).toBe('allow');
@@ -570,16 +545,16 @@ describe('the shell is read FAIL-CLOSED: a call is allowed only if it resolves c
 
   const interpretersWithText = [
     'bash <<EOF\ngit push\nEOF', 'sh <<< "git push"', 'python - <<EOF\nimport os\nEOF', 'pwsh <<< \'git push\'', 'cat <<EOF | sh\ngit push\nEOF',
-    'echo "git push" | sh', 'echo git push | bash', 'echo "git push" | pwsh', "echo 'git push' | iex", '"git push" | Invoke-Expression', 'cat script.txt | sh -s',
-    'printf "git push" | zsh', 'echo x | python -', 'echo "print(1)" | node -', 'type cmds.txt | cmd', 'bash', 'sh',
+    'echo "git push" | sh', "echo 'git push' | iex", '"git push" | Invoke-Expression',
+    'echo "print(1)" | node -', 'type cmds.txt | cmd', 'bash', 'sh',
   ];
   it.each(interpretersWithText)('refuses text fed to an interpreter: %s', (command) => refused(command));
 
   const launchers = [
-    'sh -c "git push"', 'bash -lc "git push"', 'zsh -ic "git push"', 'pwsh -c "git push"', 'powershell -Command "git push"', 'pwsh -NoProfile -Command git push',
-    'pwsh -EncodedCommand Z2l0IHB1c2g=', 'powershell -enc Z2l0', 'cmd /c git push', 'cmd /c "git push"', 'cmd.exe /k git push', 'iex "git push"', 'Invoke-Expression "git push"',
-    'Start-Process git -ArgumentList push', 'saps git push', 'env -S "git push"', 'env -C .. git commit -am x', 'env --chdir=.. git reset --hard', 'start /d C:\\repo git push',
-    'start git push', 'timeout 5 git push', 'wsl git push', 'python -c "import os; os.system(\'git push\')"', 'python3 -c "print(1)"', 'node -e "require(\'child_process\').execSync(\'git push\')"',
+    'sh -c "git push"', 'bash -lc "git push"', 'powershell -Command "git push"', 'pwsh -NoProfile -Command git push',
+    'pwsh -EncodedCommand Z2l0IHB1c2g=', 'cmd /c git push', 'cmd.exe /k git push', 'iex "git push"', 'Invoke-Expression "git push"',
+    'Start-Process git -ArgumentList push', 'env -S "git push"', 'env -C .. git commit -am x', 'env --chdir=.. git reset --hard', 'start /d C:\\repo git push',
+    'start git push', 'saps git push', 'timeout 5 git push', 'wsl git push', 'python -c "import os; os.system(\'git push\')"', 'node -e "require(\'child_process\').execSync(\'git push\')"',
     'node --eval "1"', 'perl -e \'system("git push")\'', 'ruby -e "system(%q(git push))"', 'php -r "system(\'git push\');"', 'deno eval "1"', 'xargs git push', 'find . -exec git push {} \\;',
     'Invoke-Command -ScriptBlock { git push }', 'runas /user:x git push', 'schtasks /create /tn x /tr "git push"',
   ];

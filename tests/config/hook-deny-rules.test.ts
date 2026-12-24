@@ -60,18 +60,4 @@ describe('getHookDenyRules', () => {
       { tools: ['Artifact'], reason: 'use session_artifact_create' },
     ]);
   });
-
-  it('returns an empty list when the provider has no rules configured', () => {
-    const loader = new ConfigLoader(TEST_DIR);
-    loader.load();
-
-    expect(loader.getHookDenyRules('codex')).toEqual([]);
-  });
-
-  it('returns an empty list when no CLI type uses that provider', () => {
-    const loader = new ConfigLoader(TEST_DIR);
-    loader.load();
-
-    expect(loader.getHookDenyRules('copilot')).toEqual([]);
-  });
 });

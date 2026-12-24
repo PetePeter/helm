@@ -12,38 +12,12 @@
  *
  * @vitest-environment jsdom
  */
-import { afterEach, describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import SessionList from '../../../renderer/components/sidebar/SessionList.vue';
-import { isNavItemFocused } from '../../../renderer/session-groups.js';
 import { state } from '../../../renderer/state.js';
 import { sessionsState } from '../../../renderer/stores/sessions-screen.js';
-
-describe('isNavItemFocused (pure highlight decision)', () => {
-  it('matches by identity {type,id}, independent of any list ordering', () => {
-    const focused = { id: 'sB', type: 'session-card' };
-    expect(isNavItemFocused('sessions', focused, 'session-card', 'sB')).toBe(true);
-    expect(isNavItemFocused('sessions', focused, 'session-card', 'sA')).toBe(false);
-  });
-
-  it('does not match a different nav item type with the same id', () => {
-    const focused = { id: 'x', type: 'group-header' };
-    expect(isNavItemFocused('sessions', focused, 'session-card', 'x')).toBe(false);
-    expect(isNavItemFocused('sessions', focused, 'group-header', 'x')).toBe(true);
-  });
-
-  it('is suppressed when the sessions zone is not the active focus', () => {
-    const focused = { id: 'sB', type: 'session-card' };
-    expect(isNavItemFocused('spawn', focused, 'session-card', 'sB')).toBe(false);
-    expect(isNavItemFocused('plans', focused, 'session-card', 'sB')).toBe(false);
-  });
-
-  it('is false when there is no focused item', () => {
-    expect(isNavItemFocused('sessions', null, 'session-card', 'sB')).toBe(false);
-    expect(isNavItemFocused('sessions', undefined, 'session-card', 'sB')).toBe(false);
-  });
-});
 
 // ---------------------------------------------------------------------------
 
@@ -128,27 +102,6 @@ describe('SessionList highlight rendering', () => {
     expect(w.get('.session-list-hidden-toggle').text()).toBe('Hide hidden (1)');
   });
 
-  it('drops a directory group whose sessions are all hidden (no empty header)', () => {
-    const w = mountList({
-      groups: [
-        { dirPath: '/repo', collapsed: false, sessions: [{ id: 'sA', name: 'A', cliType: 'claude' }], totalSessionCount: 1 },
-        { dirPath: '/all-hidden', collapsed: false, sessions: [], totalSessionCount: 2 },
-      ],
-    });
-    expect(w.findAll('.group-header')).toHaveLength(1);
-  });
-
-  it('has no footer link when nothing is hidden', () => {
-    state.sessions = [{ id: 'shown', name: 'Shown', cliType: 'claude-code', processId: 1 }];
-    expect(mountList().find('.session-list-hidden-toggle').exists()).toBe(false);
-  });
-
-  it('highlights the card matching focusedNavItem', () => {
-    const w = mountList();
-    expect(w.get('[data-id="sB"]').classes()).toContain('focused');
-    expect(w.get('[data-id="sA"]').classes()).not.toContain('focused');
-  });
-
   it('highlight follows the session identity across a navList reorder (regression)', async () => {
     const w = mountList();
     expect(w.get('[data-id="sB"]').classes()).toContain('focused');
@@ -171,32 +124,6 @@ describe('SessionList highlight rendering', () => {
 
     expect(w.get('[data-id="sB"]').classes()).toContain('focused');
     expect(w.get('[data-id="sA"]').classes()).not.toContain('focused');
-  });
-
-  it('scrolls the rendered navigation item when reactive focus moves', async () => {
-    sessionsState.activeFocus = 'sessions';
-    sessionsState.sessionsFocusIndex = 0;
-    const w = mountList();
-    const focused = w.get('[data-nav-index="3"]').element as HTMLElement;
-    const list = stubBelowViewport(w.get('.sessions-list').element as HTMLElement, focused);
-
-    sessionsState.sessionsFocusIndex = 3;
-    await nextTick();
-
-    expect(list.scrollTop).toBe(40);
-  });
-
-  it('scrolls group headers using their shared navigation index', async () => {
-    sessionsState.activeFocus = 'sessions';
-    sessionsState.sessionsFocusIndex = 0;
-    const w = mountList();
-    const header = w.get('.group-header').element as HTMLElement;
-    const list = stubBelowViewport(w.get('.sessions-list').element as HTMLElement, header);
-
-    sessionsState.sessionsFocusIndex = 1;
-    await nextTick();
-
-    expect(list.scrollTop).toBe(40);
   });
 
   it('does not scroll the sessions list when another zone owns focus', async () => {

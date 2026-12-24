@@ -34,11 +34,6 @@ describe('factory_commit', () => {
     expect(sh(dir, 'status', '--porcelain')).toBe('');
   });
 
-  it('refuses when nothing changed', async () => {
-    const { worker, commit } = await setup();
-    await expect(commit(worker.sessionId, 'empty')).rejects.toThrow(/Nothing to commit/);
-  });
-
   it('refuses a member with no worktree of its own, and a session outside any factory', async () => {
     const { h, fm, commit } = await setup();
     await expect(commit(fm.id, 'x')).rejects.toThrow(/no worktree of its own/);

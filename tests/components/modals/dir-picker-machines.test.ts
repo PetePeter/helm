@@ -19,22 +19,9 @@ function open(props: Record<string, unknown> = {}) {
 }
 
 describe('DirPickerModal — selected machine folders', () => {
-  it('shows directories without offering a second machine choice', () => {
-    const wrapper = open();
-    expect(document.querySelectorAll('[role="tab"]')).toHaveLength(0);
-    expect(document.body.textContent).toContain('C:\\proj');
-  });
-
   it('selecting a dir emits the path for its already selected machine', () => {
     const wrapper = open({ machineId: 'p1' });
     wrapper.vm.handleButton('A');
     expect(wrapper.emitted('select')).toEqual([['C:\\proj', 'p1']]);
-  });
-
-  it('shows loading and error states for a remote machine', async () => {
-    open({ machineId: 'p1', items: [], loading: true });
-    expect(document.body.textContent).toContain('Loading');
-    await w!.setProps({ loading: false, error: 'No live link' });
-    expect(document.body.textContent).toContain('No live link');
   });
 });

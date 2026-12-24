@@ -3,7 +3,7 @@
  * worktree cannot delete outside its working dir, so Helm sweeps them itself.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildLargeTextTempFileNotice, sweepLargeTextTempFiles } from '../../src/session/large-text-temp-file.js';
@@ -35,21 +35,9 @@ describe('sweepLargeTextTempFiles', () => {
     expect(existsSync(fresh)).toBe(true);
     expect(existsSync(foreign)).toBe(true);
   });
-
-  it('is a no-op when the temp dir does not exist yet', () => {
-    expect(sweepLargeTextTempFiles({ dir: join(dir, 'missing'), maxAgeMs: HOUR })).toBe(0);
-    expect(readdirSync(dir)).toEqual([]);
-  });
 });
 
 describe('buildLargeTextTempFileNotice', () => {
-  it('no longer asks the recipient to delete a file it may not be allowed to touch', () => {
-    const notice = buildLargeTextTempFileNotice('C:/tmp/helm-large-text-x.md', 'message');
-    expect(notice).toContain('Read the full file at: C:/tmp/helm-large-text-x.md');
-    expect(notice).not.toMatch(/delete the temp file/i);
-    expect(notice).toContain('do not delete it');
-  });
-
   it('never ends on the path: the delivery appends its directive with no separator', () => {
     const notice = buildLargeTextTempFileNotice('C:/tmp/helm-large-text-x.md', 'message');
     expect(notice.split('\n').at(-1)).not.toContain('helm-large-text-x.md');

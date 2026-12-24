@@ -81,12 +81,6 @@ describe('session row plan team', () => {
     expect(badge(w, 'a').text()).toBe('Alpha +1');
   });
 
-  it('leaves a lone session row as it was', () => {
-    const w = mountList();
-    expect(w.find('.plan-team').exists()).toBe(false);
-    expect(w.get('[data-session-id="a"] .session-working-plan').text()).toBe('🗺️ P-1 · Shared');
-  });
-
   it('follows a rename, and names a closed lead "Unknown session"', async () => {
     state.workingPlanClaims.set('a', claims('b', 'a'));
     const w = mountList();

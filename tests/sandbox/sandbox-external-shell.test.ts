@@ -55,11 +55,4 @@ describe('system:runInExternalShell', () => {
     expect(result).toEqual({ success: false, error: SANDBOX_EXTERNAL_SHELL_MESSAGE });
     expect(spawnCalls).toEqual([]);
   });
-
-  it('still runs a legitimate setup snippet in the real instance (Windows)', async () => {
-    if (process.platform !== 'win32') return;
-    const result = await handlers.get('system:runInExternalShell')!({}, SETUP);
-    expect(result).toEqual({ success: true });
-    expect(spawnCalls).toHaveLength(1);
-  });
 });

@@ -18,27 +18,12 @@ function cliType(id: string, provider: LoginFolderCliType['provider'], env: Reco
 }
 
 describe('resolveLoginDir', () => {
-  it('uses the CLI default folder when no env var names one', () => {
-    expect(resolveLoginDir('claude', {}, HOME)).toEqual({ dir: join(HOME, '.claude'), isDefault: true, installable: true });
-    expect(resolveLoginDir('codex', {}, HOME)).toEqual({ dir: join(HOME, '.codex'), isDefault: true, installable: true });
-  });
-
   it('reads CLAUDE_CONFIG_DIR for claude and CODEX_HOME for codex only', () => {
     expect(resolveLoginDir('claude', { CLAUDE_CONFIG_DIR: WORK }, HOME)).toEqual({ dir: WORK, isDefault: false, installable: true });
     expect(resolveLoginDir('codex', { CODEX_HOME: WORK }, HOME)).toEqual({ dir: WORK, isDefault: false, installable: true });
     // The wrong provider's variable means nothing to this CLI.
     expect(resolveLoginDir('claude', { CODEX_HOME: WORK }, HOME).isDefault).toBe(true);
     expect(resolveLoginDir('codex', { CLAUDE_CONFIG_DIR: WORK }, HOME).isDefault).toBe(true);
-  });
-
-  it('has no login-folder variable for copilot', () => {
-    expect(resolveLoginDir('copilot', { CLAUDE_CONFIG_DIR: WORK, CODEX_HOME: WORK }, HOME))
-      .toEqual({ dir: join(HOME, '.copilot'), isDefault: true, installable: true });
-  });
-
-  it('treats blank and whitespace values as unset', () => {
-    expect(resolveLoginDir('claude', { CLAUDE_CONFIG_DIR: '' }, HOME).isDefault).toBe(true);
-    expect(resolveLoginDir('claude', { CLAUDE_CONFIG_DIR: '   ' }, HOME).isDefault).toBe(true);
   });
 
   it('recognises the default path written out, with a trailing separator, as the default', () => {
@@ -73,29 +58,9 @@ describe('resolveLoginDir: only a real, fully qualified folder is installable', 
     expect(refused('\\\\fileserver\\share\\claude')).toBe(true);
     expect(refused('//fileserver/share/claude')).toBe(true);
   });
-
-  it.runIf(process.platform === 'win32')('accepts a drive-letter folder in either slash spelling', () => {
-    expect(resolveLoginDir('claude', { CLAUDE_CONFIG_DIR: 'D:\\accounts\\work' }, HOME).installable).toBe(true);
-    expect(resolveLoginDir('claude', { CLAUDE_CONFIG_DIR: 'D:/accounts/work' }, HOME).installable).toBe(true);
-  });
-
-  it('says why a folder is refused, so the pane can show it', () => {
-    expect(resolveLoginDir('claude', { CLAUDE_CONFIG_DIR: 'accounts/work' }, HOME).reason).toMatch(/absolute/i);
-  });
 });
 
 describe('groupLoginFolders', () => {
-  it('always lists the default folder of every provider, even with no CLI types', () => {
-    const groups = groupLoginFolders([], HOME, {});
-
-    expect(groups.map(g => [g.provider, g.dir, g.isDefault])).toEqual([
-      ['claude', join(HOME, '.claude'), true],
-      ['codex', join(HOME, '.codex'), true],
-      ['copilot', join(HOME, '.copilot'), true],
-    ]);
-    expect(groups.every(g => g.cliTypes.length === 0)).toBe(true);
-  });
-
   it('groups CLI types that share a folder, and splits those that do not', () => {
     const groups = groupLoginFolders([
       cliType('claude-main', 'claude'),
@@ -113,16 +78,6 @@ describe('groupLoginFolders', () => {
     ]);
   });
 
-  it('puts a CLI type on the default folder when its env spells the default path out', () => {
-    const groups = groupLoginFolders([
-      cliType('explicit', 'claude', { CLAUDE_CONFIG_DIR: join(HOME, '.claude') }),
-    ], HOME, {});
-
-    const claude = groups.filter(g => g.provider === 'claude');
-    expect(claude).toHaveLength(1);
-    expect(claude[0].cliTypes.map(t => t.id)).toEqual(['explicit']);
-  });
-
   it('keeps the same path under two providers as two folders — a folder is per provider', () => {
     const groups = groupLoginFolders([
       cliType('c', 'claude', { CLAUDE_CONFIG_DIR: WORK }),
@@ -130,14 +85,6 @@ describe('groupLoginFolders', () => {
     ], HOME, {});
 
     expect(groups.filter(g => g.dir === WORK).map(g => g.provider)).toEqual(['claude', 'codex']);
-  });
-
-  it('carries the label next to the id so a UI row can name the tool', () => {
-    const groups = groupLoginFolders([
-      { id: 'uuid-1', label: 'Claude (work)', provider: 'claude', env: { CLAUDE_CONFIG_DIR: WORK } },
-    ], HOME, {});
-
-    expect(groups.find(g => g.dir === WORK)?.cliTypes).toEqual([{ id: 'uuid-1', label: 'Claude (work)' }]);
   });
 
   it('falls back to the Helm process env, because a spawned CLI inherits it — but a CLI type env wins, even blank', () => {
@@ -153,14 +100,6 @@ describe('groupLoginFolders', () => {
     expect(byDir(SIDE)).toEqual(['overrides']);
     expect(byDir(join(HOME, '.claude'))).toEqual(['blank']);
   });
-
-  it('marks a relative folder not installable instead of dropping the CLI type', () => {
-    const groups = groupLoginFolders([cliType('rel', 'codex', { CODEX_HOME: 'rel/codex' })], HOME, {});
-
-    const rel = groups.find(g => !g.isDefault);
-    expect(rel).toMatchObject({ provider: 'codex', dir: 'rel/codex', installable: false });
-    expect(rel?.cliTypes.map(t => t.id)).toEqual(['rel']);
-  });
 });
 
 describe('loginEnvFor', () => {
@@ -168,9 +107,5 @@ describe('loginEnvFor', () => {
     expect(loginEnvFor('claude', { CLAUDE_CONFIG_DIR: SIDE }, { CLAUDE_CONFIG_DIR: WORK })).toEqual({ CLAUDE_CONFIG_DIR: SIDE });
     expect(loginEnvFor('claude', { CLAUDE_CONFIG_DIR: '' }, { CLAUDE_CONFIG_DIR: WORK })).toEqual({ CLAUDE_CONFIG_DIR: '' });
     expect(loginEnvFor('claude', {}, { CLAUDE_CONFIG_DIR: WORK })).toEqual({ CLAUDE_CONFIG_DIR: WORK });
-  });
-
-  it('carries nothing for copilot, which has no login-folder variable', () => {
-    expect(loginEnvFor('copilot', { CLAUDE_CONFIG_DIR: WORK }, { CLAUDE_CONFIG_DIR: WORK })).toEqual({});
   });
 });

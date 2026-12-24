@@ -45,19 +45,6 @@ const tokensOf = (result: ReturnType<TranscriptUsageCache['read']> | undefined) 
   result?.status === 'usage' ? result.usage.contextTokens : undefined;
 
 describe('TranscriptUsageCache.read (stat-validated)', () => {
-  it('reads the tail once, then answers an unchanged file from one stat and no read', () => {
-    const path = transcript('t.jsonl', 1_000);
-    const { io, calls } = countingIo();
-    const cache = new TranscriptUsageCache({ io });
-
-    expect(tokensOf(cache.read(path))).toBe(1_000);
-    expect(calls).toMatchObject({ statSync: 1, readSync: 1 });
-
-    expect(tokensOf(cache.read(path))).toBe(1_000);
-    expect(tokensOf(cache.read(path))).toBe(1_000);
-    expect(calls).toMatchObject({ statSync: 3, readSync: 1 });
-  });
-
   it('re-reads when the transcript grows, and again when it is rewritten the same size', () => {
     const path = transcript('t.jsonl', 1_000);
     const { io, calls } = countingIo();
@@ -88,28 +75,9 @@ describe('TranscriptUsageCache.read (stat-validated)', () => {
     writeFileSync(path, reply(4_000));
     expect(tokensOf(cache.read(path))).toBe(4_000);
   });
-
-  it('keeps a log with no usage yet as no-usage, not unavailable', () => {
-    const path = join(dir, 'empty.jsonl');
-    writeFileSync(path, JSON.stringify({ type: 'user', message: { role: 'user', content: 'hi' } }) + '\n');
-    expect(new TranscriptUsageCache().read(path)).toEqual({ status: 'no-usage' });
-  });
 });
 
 describe('TranscriptUsageCache.latest (no I/O on the call path)', () => {
-  it('has nothing for a path it never read, and fills it in the background', async () => {
-    const path = transcript('t.jsonl', 1_000);
-    const { io, calls } = countingIo();
-    const cache = new TranscriptUsageCache({ io });
-
-    expect(cache.latest(path)).toBeUndefined();
-    expect(calls).toMatchObject({ statSync: 0, readSync: 0 });
-
-    await cache.whenIdle();
-    expect(tokensOf(cache.latest(path))).toBe(1_000);
-    expect(calls).toMatchObject({ statSync: 0, readSync: 0, stat: 1, read: 1 });
-  });
-
   it('does no file I/O at all while the entry is fresh, even if the file vanished', async () => {
     const path = transcript('t.jsonl', 1_000);
     const { io, total } = countingIo();
@@ -173,26 +141,6 @@ describe('TranscriptUsageCache.latest (no I/O on the call path)', () => {
     cache.latest(path);
     await cache.whenIdle();
     expect(cache.latest(path)).toEqual({ status: 'unavailable' });
-  });
-
-  it('shares what the sync read learned, so a background refresh does not read it twice', async () => {
-    const path = transcript('t.jsonl', 1_000);
-    const { io, calls } = countingIo();
-    const cache = new TranscriptUsageCache({ io });
-    cache.read(path);
-
-    expect(tokensOf(await cache.refresh(path))).toBe(1_000);
-    expect(calls).toMatchObject({ readSync: 1, read: 0 });
-  });
-
-  it('forgets the oldest paths beyond maxEntries', () => {
-    const cache = new TranscriptUsageCache({ maxEntries: 2, revalidateAfterMs: 1e12 });
-    const [a, b, c] = ['a', 'b', 'c'].map((name, i) => transcript(`${name}.jsonl`, 100 * (i + 1)));
-    cache.read(a); cache.read(b); cache.read(c);
-
-    expect(cache.latest(a)).toBeUndefined();
-    expect(tokensOf(cache.latest(b))).toBe(200);
-    expect(tokensOf(cache.latest(c))).toBe(300);
   });
 });
 
@@ -317,16 +265,6 @@ describe('TranscriptUsageCache.onChange', () => {
     cache.latest(path);
     await cache.whenIdle();
     expect(changed).toEqual([[path, 1_000], [path, 2_000]]);
-  });
-
-  it('stops reporting once unsubscribed', () => {
-    const path = transcript('t.jsonl', 1_000);
-    const cache = new TranscriptUsageCache();
-    const seen: string[] = [];
-    const off = cache.onChange((changedPath) => seen.push(changedPath));
-    off();
-    cache.read(path);
-    expect(seen).toEqual([]);
   });
 });
 

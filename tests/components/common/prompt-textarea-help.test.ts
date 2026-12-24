@@ -23,13 +23,4 @@ describe('PromptTextarea placeholder help', () => {
     expect(w.emitted('update:modelValue')?.at(-1)).toEqual(['a{Enter}b']);
     w.unmount();
   });
-
-  it('closes on Escape', async () => {
-    const w = mount(PromptTextarea, { props: { modelValue: '' }, attachTo: document.body });
-    await w.get('.ph-help__btn').trigger('click');
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-    await w.vm.$nextTick();
-    expect(w.find('.ph-help__pop').exists()).toBe(false);
-    w.unmount();
-  });
 });

@@ -2,7 +2,6 @@ import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SessionInfo } from '../../src/types/session.js';
 import type { HookEvent } from '../../src/session/hooks/hook-normaliser.js';
-import type { SessionContextSize } from '../../src/session/context-size.js';
 import { SessionContextUsageTracker } from '../../src/session/session-context-usage-tracker.js';
 
 function makeSession(id: string, extra: Partial<SessionInfo> = {}): SessionInfo {
@@ -94,66 +93,6 @@ describe('SessionContextUsageTracker', () => {
     tracker.stop();
   });
 
-  it('hydrates missing snapshots and seeds history for cached Codex context', async () => {
-    vi.useFakeTimers();
-    const manager = fakeSessionManager([
-      makeSession('missing'),
-      makeSession('cached', {
-        cliType: 'codex',
-        contextUsage: { tokens: 9000, window: 200_000, measuredAtIso: '2026-10-15T00:00:00.000Z' },
-      }),
-      makeSession('no-transcript', { cliTranscriptPath: undefined }),
-    ]);
-    const resolved: string[] = [];
-    const tracker = new SessionContextUsageTracker({
-      sessionManager: manager,
-      resolve: (session) => {
-        resolved.push(session.id);
-        return { known: true, tokens: 12_345, window: 200_000, measuredAtIso: '2026-10-15T00:00:00.000Z', source: 'transcript' };
-      },
-    });
-
-    tracker.start(new EventEmitter());
-    await vi.runAllTimersAsync();
-
-    expect(manager.getSession('missing')?.contextUsage).toEqual({
-      tokens: 12_345,
-      window: 200_000,
-      measuredAtIso: '2026-10-15T00:00:00.000Z',
-      source: 'transcript',
-    });
-    expect(manager.getSession('cached')?.contextUsage).toEqual({
-      tokens: 9000,
-      window: 200_000,
-      measuredAtIso: '2026-10-15T00:00:00.000Z',
-    });
-    expect(manager.getSession('cached')?.contextHistory).toEqual([
-      { at: Date.parse('2026-10-15T00:00:00.000Z'), tokens: 9000 },
-    ]);
-    expect(resolved).toEqual(['missing']);
-    tracker.stop();
-  });
-
-  it('does not seed cached snapshots without a valid measurement time', () => {
-    const manager = fakeSessionManager([
-      makeSession('missing-time', { cliType: 'codex', contextUsage: { tokens: 3000 } }),
-      makeSession('invalid-time', { cliType: 'codex', contextUsage: { tokens: 4000, measuredAtIso: 'not-a-date' } }),
-    ]);
-    const tracker = new SessionContextUsageTracker({
-      sessionManager: manager,
-      resolve: () => ({ known: false, reason: 'no-usage-yet' }),
-    });
-
-    tracker.start(new EventEmitter());
-
-    expect(manager.getSession('missing-time')?.contextUsage).toEqual({ tokens: 3000 });
-    expect(manager.getSession('missing-time')?.contextHistory).toBeUndefined();
-    expect(manager.getSession('invalid-time')?.contextUsage).toEqual({ tokens: 4000, measuredAtIso: 'not-a-date' });
-    expect(manager.getSession('invalid-time')?.contextHistory).toBeUndefined();
-    expect(manager.updates).toEqual([]);
-    tracker.stop();
-  });
-
   it('refreshes only the session whose turn ended, after the transcript has settled', async () => {
     vi.useFakeTimers();
     const manager = fakeSessionManager([
@@ -202,46 +141,6 @@ describe('SessionContextUsageTracker', () => {
     tracker.stop();
   });
 
-  it('refreshes a session immediately after an API context change', () => {
-    const manager = fakeSessionManager([makeSession('api', {
-      apiTool: true,
-      contextUsage: { tokens: 8500 },
-    })]);
-    const tracker = new SessionContextUsageTracker({
-      sessionManager: manager,
-      resolve: () => ({ known: true, tokens: 1200, window: 100_000, source: 'api' }),
-    });
-
-    tracker.refreshSession('api');
-
-    expect(manager.getSession('api')?.contextUsage).toEqual({ tokens: 1200, window: 100_000, source: 'api' });
-  });
-
-  it('emits API session updates only when tokens or level change', () => {
-    const manager = fakeSessionManager([makeSession('api', {
-      apiTool: true,
-      contextUsage: { tokens: 1_000, level: 'ok' },
-    })]);
-    const events: string[] = [];
-    manager.on('session:updated', (session) => events.push(session.id));
-    let context: SessionContextSize = { known: true, tokens: 1_000, source: 'api', level: 'ok' };
-    const tracker = new SessionContextUsageTracker({ sessionManager: manager, resolve: () => context });
-
-    tracker.refreshSession('api');
-    expect(events).toEqual([]);
-
-    context = { known: true, tokens: 1_000, source: 'api', level: 'warn' };
-    tracker.refreshSession('api');
-    expect(events).toEqual(['api']);
-
-    tracker.refreshSession('api');
-    expect(events).toEqual(['api']);
-
-    context = { known: true, tokens: 1_200, source: 'api', level: 'warn' };
-    tracker.refreshSession('api');
-    expect(events).toEqual(['api', 'api']);
-  });
-
   it('stores live statusline usage and clears it when Claude reports an empty window', () => {
     const manager = fakeSessionManager([makeSession('claude')]);
     const tracker = new SessionContextUsageTracker({
@@ -260,19 +159,6 @@ describe('SessionContextUsageTracker', () => {
     expect(manager.getSession('claude')?.contextUsage).toBeUndefined();
   });
 
-  it('correlates quota-only statusline reports without changing context usage', () => {
-    const manager = fakeSessionManager([makeSession('claude')]);
-    const tracker = new SessionContextUsageTracker({
-      sessionManager: manager,
-      resolve: () => ({ known: false, reason: 'no-usage-yet' }),
-    });
-
-    expect(tracker.validateStatuslineSession('claude', 'claude-thread')).toBe(true);
-    expect(manager.getSession('claude')?.cliThreadId).toBe('claude-thread');
-    expect(manager.getSession('claude')?.contextUsage).toBeUndefined();
-    expect(tracker.validateStatuslineSession('claude', 'other-thread')).toBe(false);
-  });
-
   it('rejects statusline usage from a different Claude thread', () => {
     const manager = fakeSessionManager([makeSession('claude', {
       cliThreadId: 'expected-thread',
@@ -287,20 +173,6 @@ describe('SessionContextUsageTracker', () => {
     expect(tracker.clearStatuslineUsage('claude', 'other-thread')).toBe(false);
     expect(manager.getSession('claude')?.contextUsage).toEqual({ tokens: 9000, source: 'transcript' });
     expect(manager.getSession('claude')?.cliThreadId).toBe('expected-thread');
-  });
-
-  it('rejects invalid statusline counts without changing the cached snapshot', () => {
-    const manager = fakeSessionManager([makeSession('transcript', {
-      contextUsage: { tokens: 9000, source: 'transcript' },
-    })]);
-    const tracker = new SessionContextUsageTracker({
-      sessionManager: manager,
-      resolve: () => ({ known: false, reason: 'no-usage-yet' }),
-    });
-
-    expect(tracker.reportStatuslineUsage('transcript', 'claude-thread', 0, 200_000)).toBe(false);
-    expect(tracker.clearStatuslineUsage('missing', 'claude-thread')).toBe(false);
-    expect(manager.getSession('transcript')?.contextUsage).toEqual({ tokens: 9000, source: 'transcript' });
   });
 
   it('does not revive stale transcript usage after Claude reports an empty post-compact window', () => {

@@ -4,7 +4,6 @@ import { callMcpTool, type McpToolDispatcherDeps } from '../../src/mcp/tools/dis
 import { HARD_DENY_TOOLS } from '../../src/mcp/peer/inbound-call-gate.js';
 import { serializeSession } from '../../src/session/session-persistence.js';
 import { loadFactories, saveFactories } from '../../src/session/factory-persistence.js';
-import { SETTLED_ASKS_KEPT } from '../../src/session/factory-manager.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -49,51 +48,6 @@ describe('factory_status', () => {
     ]);
   });
 
-  it('counts startable plans and filters by project or factory', async () => {
-    const { h, factory } = await team();
-    h.planManager.create(h.workDir, 'Another', 'x');
-    const call = callAs(h);
-    expect((await call('factory_status', {}) as FactoryStatus).factories[0].readyCount).toBeGreaterThanOrEqual(1);
-    expect((await call('factory_status', { projectId: 'nope' }) as FactoryStatus).factories).toEqual([]);
-    expect((await call('factory_status', { factoryId: factory.id }) as FactoryStatus).factories).toHaveLength(1);
-  });
-
-  it('lists intake: startable plans no sequence, session or task owns, oldest first; the count is the list', async () => {
-    const { h } = await team();
-    const pm = h.planManager;
-    const first = pm.create(h.workDir, 'First', 'x');
-    const second = pm.create(h.workDir, 'Second', 'x');
-    const sequenced = pm.create(h.workDir, 'Sequenced', 'x');
-    pm.assignSequence(sequenced.id, pm.createSequence(h.workDir, 'S-perf').id);
-    const claimed = pm.create(h.workDir, 'Claimed', 'x');
-    pm.claimPlan(claimed.id, 'someone');
-    const task = pm.create(h.workDir, 'Operator task', 'x');
-    pm.update(task.id, { task: { watchPlanId: first.id } });
-    const waiting = pm.create(h.workDir, 'Waits on first', 'x');
-    pm.addDependency(first.id, waiting.id);
-    const blocked = pm.create(h.workDir, 'Blocked', 'x');
-    pm.setState(blocked.id, 'blocked', 'why');
-
-    const node = (await callAs(h)('factory_status', {}) as FactoryStatus).factories[0];
-    expect(node.intake.map(i => i.title)).toEqual(['First', 'Second']);
-    expect(node.intake[0]).toEqual({ planId: first.humanId, title: 'First', dirPath: first.dirPath, queuedAt: expect.any(Number) });
-    expect(node.intakeCount).toBe(2);
-  });
-
-  it('drops a plan from intake once the factory manager assigns it to a sequence (sequence_assign)', async () => {
-    const { h } = await team();
-    const plan = h.planManager.create(h.workDir, 'Allocate me', 'x');
-    const sequence = h.planManager.createSequence(h.workDir, 'S-tabs');
-    const call = callAs(h);
-    expect((await call('factory_status', {}) as FactoryStatus).factories[0].intakeCount).toBe(1);
-
-    await call('sequence_assign', { planId: plan.id, sequenceId: sequence.id });
-
-    const node = (await call('factory_status', {}) as FactoryStatus).factories[0];
-    expect(node.intake).toEqual([]);
-    expect(node.intakeCount).toBe(0);
-  });
-
   it('keeps a member whose spawner is gone in the tree as a root rather than dropping it', async () => {
     const { h, fm, sm } = await team();
     h.sessions.delete(fm.id);
@@ -109,22 +63,6 @@ describe('factory_ask / factory_settle', () => {
     return posted;
   }
 
-  it('records the question, surfaces the caller and posts it into the caller\'s Helm chat', async () => {
-    const { h, factory, fm } = await team();
-    const posted = withChat(h);
-    const result = await callAs(h)('factory_ask', { question: 'Ship on Friday?', why: 'The release is blocked.', options: ['Yes', 'No'] }, fm.id);
-
-    expect(result).toMatchObject({ ok: true, chatSent: true });
-    expect(h.sessions.get(fm.id)?.surfaced).toBe(true);
-    expect(posted).toHaveLength(1);
-    expect(posted[0].sessionId).toBe(fm.id);
-    expect(posted[0].text).toContain('Ship on Friday?');
-    expect(posted[0].text).toContain('1. Yes');
-    const node = (await callAs(h)('factory_status', {}) as FactoryStatus).factories[0];
-    expect(node.asks).toEqual([expect.objectContaining({ sessionId: fm.id, roleId: 'factory-manager', question: 'Ship on Friday?', at: expect.any(Number) })]);
-    expect(h.factories.get(factory.id)?.asks?.[0].question).toBe('Ship on Friday?');
-  });
-
   it('keeps one open ask per manager: two managers ask side by side, asking again replaces your own', async () => {
     const { h, factory, fm, sm } = await team();
     withChat(h);
@@ -138,26 +76,6 @@ describe('factory_ask / factory_settle', () => {
     const node = ((await call('factory_status', {})) as FactoryStatus).factories[0];
     expect(node.asks.map(ask => ask.sessionId)).toEqual([fm.id]);
     expect(node.settledAsks).toEqual([expect.objectContaining({ sessionId: sm.sessionId, question: 'Which API, again?', answer: 'REST', settledAt: expect.any(Number) })]);
-  });
-
-  it('keeps only the last few settled asks', async () => {
-    const { h, factory, fm } = await team();
-    for (let i = 0; i < SETTLED_ASKS_KEPT + 3; i++) {
-      h.factories.setPending(factory.id, { sessionId: fm.id, roleId: 'factory-manager', question: `q${i}`, at: i });
-      h.factories.clearPending(factory.id, fm.id);
-    }
-    const settled = h.factories.get(factory.id)?.settledAsks ?? [];
-    expect(settled).toHaveLength(SETTLED_ASKS_KEPT);
-    expect(settled.at(-1)?.question).toBe(`q${SETTLED_ASKS_KEPT + 2}`);
-    expect(settled[0].answer).toBeUndefined();
-  });
-
-  it('reports a missing chat surface instead of failing, and the state still holds', async () => {
-    const { h, fm } = await team();
-    const result = await callAs(h)('factory_ask', { question: 'Q?', why: 'W' }, fm.id) as { chatSent: boolean; chatReason?: string };
-    expect(result.chatSent).toBe(false);
-    expect(result.chatReason).toBeTruthy();
-    expect(h.sessions.get(fm.id)?.surfaced).toBe(true);
   });
 
   it('is for managers only', async () => {

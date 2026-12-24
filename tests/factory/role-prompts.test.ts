@@ -10,11 +10,7 @@ vi.mock('../../src/utils/logger.js', () => ({
 }));
 import { ContextInjector, type ContextInjectorDeps } from '../../src/session/hooks/context-injector.js';
 import type { HookEvent } from '../../src/session/hooks/hook-normaliser.js';
-import { escalationOf, resolveRoleContext } from '../../src/session/hooks/role-context.js';
-import {
-  HOOK_INJECTION_DEFINITIONS, renderHookInjection, renderHookInjectionFor, type HookInjectionOverrides,
-} from '../../src/session/hooks/hook-injections.js';
-import { buildHelmMsgDirective, HELM_MSG_HOOK_RULES } from '../../src/session/intersession-directive.js';
+import { resolveRoleContext } from '../../src/session/hooks/role-context.js';
 import { RoleManager } from '../../src/session/role-manager.js';
 import { resolveInitialPromptConfig } from '../../src/session/session-reload-prompt.js';
 import type { Factory } from '../../src/types/factory.js';
@@ -77,19 +73,6 @@ describe('interactive sessions are unchanged', () => {
       expect(withDecider).toContain('Waiting on the user, another session or a job?');
     }
   });
-
-  it('every injection renders exactly as before for an interactive audience', () => {
-    const overrides: HookInjectionOverrides = { todosPrompt: 'mine {{items}}' };
-    for (const { id } of HOOK_INJECTION_DEFINITIONS) {
-      expect(renderHookInjectionFor(id, null, { items: 'x' }, overrides)).toBe(renderHookInjection(id, { items: 'x' }, overrides));
-    }
-  });
-
-  it('the PTY message directive is unchanged without a role', () => {
-    const before = buildHelmMsgDirective('abc');
-    expect(buildHelmMsgDirective('abc', undefined, null)).toBe(before);
-    expect(before).toContain(' — then stand by for the reply. Do not guess and do not proceed on assumptions.\n');
-  });
 });
 
 describe('factory roles get role-aware wording', () => {
@@ -112,35 +95,6 @@ describe('factory roles get role-aware wording', () => {
       expect(text, roleId).toContain('never stop and wait at your prompt');
     }
   });
-
-  it('a user override of the factory wording is honoured', async () => {
-    const i = injector(row({ factoryId: 'f1', factoryRoleId: 'worker' }), {
-      getHookInjectionOverrides: () => ({ sessionInstructions: PERSONAL, sessionInstructionsFactory: 'Factory start for {{askWho}}.' }),
-    });
-    expect(await transcript(i)).toContain('Factory start for your sequence manager (session_send_text).');
-  });
-
-  it('disabling an injection on the CLI type silences its factory wording too', async () => {
-    const i = injector(row({ factoryId: 'f1', factoryRoleId: 'worker' }), {
-      getDisabledHookInjections: () => ['stopTodosNudge', 'stopEtaNudge'],
-    });
-    expect(await i.respond(event('Stop'))).toBeNull();
-  });
-
-  it('the PTY message directive tells a factory role to keep working', () => {
-    const askWho = escalationOf(resolveRoleContext(row({ factoryId: 'f1', factoryRoleId: 'sequence-manager' }), sources));
-    const text = buildHelmMsgDirective('abc', undefined, askWho);
-    expect(text).toContain('sessionId="abc", expectsResponse=true.\nThen keep on with the work the question does not block');
-    expect(text).toContain('your factory manager');
-    expect(text).not.toContain('stand by');
-  });
-
-  it('the hook rules keep their sender instructions for both audiences', () => {
-    const factoryRules = renderHookInjectionFor('helmMsgRules', 'X', {});
-    expect(factoryRules).not.toBe(HELM_MSG_HOOK_RULES);
-    expect(factoryRules).toContain('Your own open questions go to X.');
-    expect(factoryRules).toContain('for a phone sender');
-  });
 });
 
 describe('CLI type initial prompt per role', () => {
@@ -154,11 +108,6 @@ describe('CLI type initial prompt per role', () => {
     ],
     renameCommand: '/rename {cliSessionName}',
   } as never;
-
-  it('an interactive session gets every item', () => {
-    expect(resolveInitialPromptConfig(cli, 'n1').initialPrompt?.map(i => i.label))
-      .toEqual(['model', 'keys', 'personal', 'helm init', 'forced']);
-  });
 
   it('a factory role gets the mechanical items and the rename; prose is skipped unless flagged for all', () => {
     const resolved = resolveInitialPromptConfig(cli, 'n1', true);

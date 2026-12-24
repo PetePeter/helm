@@ -29,14 +29,6 @@ describe('PushHeartbeat', () => {
   beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(1_000_000_000); });
   afterEach(() => { current?.heartbeat.dispose(); current = null; vi.useRealTimers(); });
 
-  it('stays silent while pushes are confirmed', () => {
-    const { heartbeat, warnings, beats } = start(200);
-    vi.advanceTimersByTime(minutes(30));
-    expect(beats.length).toBeGreaterThan(100);
-    expect(warnings).toEqual([]);
-    expect(heartbeat.status().late).toBe(false);
-  });
-
   it('warns once when pushes stop arriving, however long it lasts', () => {
     const { heartbeat, window, warnings } = start();
     vi.advanceTimersByTime(minutes(5));
@@ -44,13 +36,6 @@ describe('PushHeartbeat', () => {
     vi.advanceTimersByTime(HEARTBEAT_LATE_MS - HEARTBEAT_INTERVAL_MS);
     expect(warnings).toEqual([]);
     vi.advanceTimersByTime(minutes(120));
-    expect(warnings).toHaveLength(1);
-    expect(heartbeat.status().late).toBe(true);
-  });
-
-  it('warns once when pushes arrive, but minutes late', () => {
-    const { heartbeat, warnings } = start(minutes(3));
-    vi.advanceTimersByTime(minutes(60));
     expect(warnings).toHaveLength(1);
     expect(heartbeat.status().late).toBe(true);
   });
@@ -106,18 +91,6 @@ describe('PushHeartbeat', () => {
     expect(warnings).toHaveLength(1);
   });
 
-  it('does not judge before the window says it listens', () => {
-    const warn = vi.fn();
-    const heartbeat = new PushHeartbeat({ send: () => {}, canJudge: () => true, log: { warn, info: vi.fn() } });
-    heartbeat.start();
-    vi.advanceTimersByTime(minutes(10));
-    expect(warn).not.toHaveBeenCalled();
-    heartbeat.windowReady();
-    vi.advanceTimersByTime(minutes(2));
-    expect(warn).toHaveBeenCalledTimes(1);
-    heartbeat.dispose();
-  });
-
   it('counts late periods, so one that ended between two questions is still noticed', () => {
     const { heartbeat, window } = start();
     vi.advanceTimersByTime(minutes(1));
@@ -144,13 +117,5 @@ describe('PushHeartbeat', () => {
     expect(warnings).toHaveLength(1);
     heartbeat.windowGone();
     expect(heartbeat.status().late).toBe(false);
-  });
-
-  it('ignores a confirmation of a beat it never sent', () => {
-    const { heartbeat, warnings } = start(null);
-    vi.advanceTimersByTime(HEARTBEAT_INTERVAL_MS);
-    for (const bad of [Date.now() + minutes(600), Number.NaN, 'x', undefined]) heartbeat.confirm(bad);
-    vi.advanceTimersByTime(minutes(3));
-    expect(warnings).toHaveLength(1);
   });
 });

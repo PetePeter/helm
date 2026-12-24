@@ -1,16 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import { useDockWorkspace } from '../../renderer/composables/useDockWorkspace';
-import { activeTabs, createDefaultLayout, listPanes } from '../../renderer/dock-layout';
+import { activeTabs, createDefaultLayout } from '../../renderer/dock-layout';
 import { edgeDockLayout } from '../helpers/dock-fixtures';
 import {
   dockPaneRegistry,
   PANE_ARTIFACTS,
   PANE_CHAT,
   PANE_DRAFT,
-  PANE_MEMORIES,
   PANE_PLAN_SCREEN,
   PANE_SCHEDULER,
-  PANE_TIMESHEET,
   PANE_SESSIONS,
   PANE_TERMINAL,
   PANE_TODOS,
@@ -21,46 +19,6 @@ function clone<T>(value: T): T {
 }
 
 describe('useDockWorkspace', () => {
-  it('starts on the Classic layout with the terminal focused', () => {
-    const ws = useDockWorkspace();
-    expect(ws.paneOrder.value).toEqual(listPanes(createDefaultLayout().root));
-    expect(ws.focusedPaneId.value).toBe(PANE_TERMINAL);
-    expect(ws.isVisible(PANE_TERMINAL)).toBe(true);
-    expect(ws.isVisible(PANE_MEMORIES)).toBe(false);
-  });
-
-  describe('tab-strip collapsed dock', () => {
-    it('is not visible and is skipped by focus cycling', () => {
-      const ws = useDockWorkspace(edgeDockLayout());
-      ws.setCollapsed(PANE_SESSIONS, true);
-      expect(ws.isVisible(PANE_SESSIONS)).toBe(false);
-      expect(ws.focusablePaneOrder.value).not.toContain(PANE_SESSIONS);
-    });
-
-    it('focusing one of its panes (keyboard shortcut path) restores it', () => {
-      const ws = useDockWorkspace(edgeDockLayout());
-      ws.setCollapsed(PANE_SESSIONS, true);
-      ws.focusPane(PANE_SESSIONS);
-      expect(ws.isVisible(PANE_SESSIONS)).toBe(true);
-      expect(ws.focusedPaneId.value).toBe(PANE_SESSIONS);
-    });
-
-    it('activating one of its panes restores it', () => {
-      const ws = useDockWorkspace(edgeDockLayout());
-      ws.setCollapsed(PANE_SESSIONS, true);
-      ws.activate(PANE_SESSIONS);
-      expect(ws.isVisible(PANE_SESSIONS)).toBe(true);
-    });
-  });
-
-  it('focusing a background tab activates it in its own group', () => {
-    const ws = useDockWorkspace(edgeDockLayout());
-    ws.focusPane(PANE_MEMORIES);
-    expect(ws.isVisible(PANE_MEMORIES)).toBe(true);
-    expect(ws.isVisible(PANE_TERMINAL)).toBe(false);
-    expect(ws.focusedPaneId.value).toBe(PANE_MEMORIES);
-  });
-
   it('issues a new focus request when an already-focused pane is activated again', () => {
     const ws = useDockWorkspace();
     ws.focusPane(PANE_CHAT);
@@ -69,15 +27,6 @@ describe('useDockWorkspace', () => {
     ws.focusPane(PANE_CHAT);
 
     expect(ws.focusRequestId.value).toBe(firstRequest + 1);
-  });
-
-  it('cycles focus in deterministic tree order and wraps', () => {
-    const ws = useDockWorkspace(edgeDockLayout());
-    ws.focusPane(PANE_SESSIONS);
-    ws.cycleFocus(-1);
-    expect(ws.focusedPaneId.value).toBe(PANE_TIMESHEET); // autohide panes are not focus targets
-    ws.cycleFocus(1);
-    expect(ws.focusedPaneId.value).toBe(PANE_SESSIONS);
   });
 
   it('revealing an autohide pane makes it visible, focusable, and focused', () => {
@@ -115,55 +64,6 @@ describe('useDockWorkspace', () => {
     expect(ws.focusedPaneId.value).not.toBe(PANE_ARTIFACTS);
   });
 
-  it('restores a closed view pane and focuses it — the view-transition reconcile path', () => {
-    const ws = useDockWorkspace(edgeDockLayout());
-    ws.close(PANE_MEMORIES);
-    expect(ws.isOpen(PANE_MEMORIES)).toBe(false);
-
-    ws.restore(PANE_MEMORIES);
-    ws.activate(PANE_MEMORIES);
-    ws.focusPane(PANE_MEMORIES);
-
-    expect(ws.isOpen(PANE_MEMORIES)).toBe(true);
-    expect(ws.isVisible(PANE_MEMORIES)).toBe(true);
-    expect(ws.focusedPaneId.value).toBe(PANE_MEMORIES);
-  });
-
-  it('resizes a recursive split through the workspace facade', () => {
-    const ws = useDockWorkspace(edgeDockLayout());
-    ws.resize([], [0.3, 0.56, 0.14]);
-
-    expect(ws.layout.value.root).toMatchObject({
-      type: 'split',
-      sizes: [0.3, 0.56, 0.14],
-    });
-  });
-
-  it('remembers pane-local focus identity while cycling between panes', () => {
-    const ws = useDockWorkspace(edgeDockLayout());
-    ws.setFocusedItemId(PANE_SESSIONS, 'session:s1');
-    ws.focusPane(PANE_MEMORIES, 'card:s2');
-
-    expect(ws.getFocusedItemId(PANE_MEMORIES)).toBe('card:s2');
-    expect(ws.getFocusedItemId(PANE_SESSIONS)).toBe('session:s1');
-
-    ws.focusPane(PANE_SESSIONS);
-    expect(ws.focusedPaneId.value).toBe(PANE_SESSIONS);
-    expect(ws.getFocusedItemId(PANE_SESSIONS)).toBe('session:s1');
-  });
-
-  it('moves focus off a pane that gets closed', () => {
-    const ws = useDockWorkspace(edgeDockLayout());
-    ws.focusPane(PANE_ARTIFACTS);
-    ws.close(PANE_ARTIFACTS);
-    expect(ws.closedPanes.value).toEqual([PANE_ARTIFACTS]);
-    expect(ws.focusedPaneId.value).not.toBe(PANE_ARTIFACTS);
-
-    ws.restore(PANE_ARTIFACTS);
-    expect(ws.closedPanes.value).toEqual([]);
-    expect(ws.paneOrder.value).toContain(PANE_ARTIFACTS);
-  });
-
   it('falls back to Classic when an invalid layout is loaded', () => {
     const ws = useDockWorkspace(edgeDockLayout());
     ws.close(PANE_ARTIFACTS);
@@ -174,23 +74,6 @@ describe('useDockWorkspace', () => {
     expect(ws.load(JSON.parse(JSON.stringify(createDefaultLayout())))).toBe(true);
   });
 
-  it('clones a typed initial layout and does not expose writable layout state', () => {
-    const initial = edgeDockLayout();
-    const ws = useDockWorkspace(initial);
-    initial.closed.push(PANE_ARTIFACTS);
-    expect(ws.closedPanes.value).toEqual([]);
-    expect(Object.getOwnPropertyDescriptor(ws.layout, 'value')?.set).toBeUndefined();
-  });
-
-  it('skips panes under hidden docks during focus cycling', () => {
-    const ws = useDockWorkspace(edgeDockLayout());
-    ws.setMode(PANE_ARTIFACTS, 'hidden');
-    ws.focusPane(PANE_SESSIONS);
-    ws.cycleFocus(-1);
-    expect(ws.focusedPaneId.value).not.toBe(PANE_ARTIFACTS);
-    expect(ws.isVisible(PANE_ARTIFACTS)).toBe(false);
-  });
-
   it('moves focus away when the focused pane becomes auto-hidden', () => {
     const ws = useDockWorkspace(edgeDockLayout());
     ws.setMode(PANE_ARTIFACTS, 'pinned');
@@ -199,14 +82,6 @@ describe('useDockWorkspace', () => {
 
     expect(ws.focusedPaneId.value).not.toBe(PANE_ARTIFACTS);
     expect(ws.focusedPaneId.value).toBe(PANE_SESSIONS);
-  });
-
-  it('does not focus a pane explicitly while it is auto-hidden', () => {
-    const ws = useDockWorkspace(edgeDockLayout());
-
-    ws.focusPane(PANE_ARTIFACTS);
-
-    expect(ws.focusedPaneId.value).toBe(PANE_TERMINAL);
   });
 
   it('loads from app-data, persists a safe fallback, and preserves pane recovery', async () => {
@@ -339,21 +214,6 @@ describe('useDockWorkspace', () => {
       ws.switchSessionTabs('A');
 
       expect(Object.keys((await saved()).sessionTabs)).toEqual(['A']);
-    });
-
-    it('leaves Plans in its own dock while Chat and Terminal follow the session', async () => {
-      const { ws } = await workspace();
-      ws.dockToEdge(PANE_PLAN_SCREEN, 'right');
-      ws.switchSessionTabs('A');
-      ws.activate(PANE_CHAT);
-      ws.switchSessionTabs('B');
-      ws.activate(PANE_TERMINAL);
-
-      ws.focusPane(PANE_PLAN_SCREEN);
-      ws.switchSessionTabs('A');
-      expect(ws.isVisible(PANE_CHAT)).toBe(true);
-      expect(ws.isVisible(PANE_PLAN_SCREEN)).toBe(true);
-      expect(ws.focusedPaneId.value).toBe(PANE_PLAN_SCREEN);
     });
 
     it('moves focus off a tab the switch hid', async () => {

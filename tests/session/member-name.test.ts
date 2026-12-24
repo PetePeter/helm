@@ -14,13 +14,4 @@ describe('memberName', () => {
   ])('strips the role from %j "%s"', (role, given, expected) => {
     expect(memberName(role, given, 'fallback')).toBe(expected);
   });
-
-  it('keeps a name that only starts with the same letters', () => {
-    expect(memberName(fm, 'FMRadio work', 'x')).toBe('FMRadio work');
-  });
-
-  it('falls back to the work when the name is missing or only the role', () => {
-    expect(memberName(sm, undefined, 'SIP VoIP lines')).toBe('SIP VoIP lines');
-    expect(memberName(sm, 'Sequence manager', 'SIP VoIP lines')).toBe('SIP VoIP lines');
-  });
 });

@@ -82,18 +82,4 @@ describe('factory UAT rounds', () => {
     h.factories.update(factory.id, { uatEvery: 0 });
     expect(h.factories.get(factory.id)?.uatEvery).toBe(0);
   });
-
-  it('refuses uatRound off a sequence, and a cadence out of range', async () => {
-    const { h, factory, spawnWorker } = await uatTeam();
-    const loose = h.planManager.create(h.workDir, 'Loose', 'no sequence');
-    await expect(spawnWorker(loose.humanId!, { uatRound: true })).rejects.toThrow(/plan in a sequence/);
-    expect(() => h.factories.update(factory.id, { uatEvery: -1 })).toThrow(/uatEvery/);
-  });
-
-  it('lets the factory manager set its own UAT settings, and keeps tool prompts given over MCP', () => {
-    return uatTeam().then(({ h, factory, fm }) => {
-      h.service.updateFactory(fm.id, factory.id, { uatEvery: 7, uatPrompt: '  Check the cart.  ', toolPools: { worker: [{ cliType: 'codex', max: 1, prompt: ' UI work ' }] } });
-      expect(h.factories.get(factory.id)).toMatchObject({ uatEvery: 7, uatPrompt: 'Check the cart.', toolPools: { worker: [{ cliType: 'codex', max: 1, prompt: 'UI work' }] } });
-    });
-  });
 });

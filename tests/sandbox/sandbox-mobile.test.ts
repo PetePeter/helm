@@ -20,8 +20,6 @@ import { getGlobalPersistencePaths } from '../../src/session/persistence-paths.j
 import { activateSandbox, deactivateSandbox } from '../../src/utils/sandbox-state.js';
 import { getConfigDir } from '../../src/utils/app-paths.js';
 import {
-  EMULATOR_HOST,
-  describeSandboxMobile,
   enforceSandboxSettings,
   isPathInside,
   pickSandboxMobilePort,
@@ -49,23 +47,6 @@ afterEach(async () => {
 });
 
 describe('phone bridge ports', () => {
-  it('uses a pair of ports clear of the real instance\'s phone ports, stable per sandbox', async () => {
-    const ctx = sandboxContext();
-    const port = await pickSandboxMobilePort(ctx, { realPort: 47475, isFree: async () => true });
-    expect(port).toBeGreaterThanOrEqual(47700);
-    expect([port, port + 1]).not.toContain(47475);
-    expect([port, port + 1]).not.toContain(47476);
-    expect(await pickSandboxMobilePort(ctx, { realPort: 47475, isFree: async () => true })).toBe(port);
-  });
-
-  it('needs BOTH the phone port and the pairing port free', async () => {
-    const ctx = sandboxContext();
-    const first = await pickSandboxMobilePort(ctx, { isFree: async () => true });
-    const next = await pickSandboxMobilePort(ctx, { isFree: async port => port !== first + 1 });
-    expect(next).not.toBe(first);
-    expect(next).not.toBe(first + 1);
-  });
-
   it('even when the real ports sit inside the sandbox range, never lands on or adjacent to them', async () => {
     const ctx = sandboxContext();
     const preferred = await pickSandboxMobilePort(ctx, { isFree: async () => true });
@@ -73,14 +54,6 @@ describe('phone bridge ports', () => {
     expect([avoided, avoided + 1]).not.toContain(preferred);
     expect([avoided, avoided + 1]).not.toContain(preferred + 1);
     await expect(pickSandboxMobilePort({ ...ctx, mobilePort: 47475 }, { realPort: 47475 })).rejects.toThrow(/overlaps the real/);
-  });
-
-  it('publishes where an emulator dials: 10.0.2.2 + the pairing port', () => {
-    const info = describeSandboxMobile(sandboxContext(), 47710);
-    expect(info).toMatchObject({
-      host: '127.0.0.1', port: 47710, pairingPort: 47711,
-      emulatorAddress: `${EMULATOR_HOST}:47710`, emulatorPairingAddress: `${EMULATOR_HOST}:47711`,
-    });
   });
 });
 

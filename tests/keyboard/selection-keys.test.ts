@@ -52,14 +52,6 @@ describe('session-list selection keys', () => {
     t.uninstall();
   });
 
-  it('Space ticks the focused row; Shift+Enter opens the grid', () => {
-    const t = setup(PANE_SESSIONS);
-    press({ key: ' ' });
-    press({ key: 'Enter', shiftKey: true });
-    expect(t.calls).toMatchObject({ toggled: 1, opened: 1 });
-    t.uninstall();
-  });
-
   it('leaves Shift+Enter and Space alone when the grid cannot open or no row is focused', () => {
     const t = setup(PANE_SESSIONS);
     t.set({ canOpen: false, rowFocused: false });

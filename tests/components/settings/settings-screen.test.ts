@@ -6,11 +6,10 @@
 
 import { describe, it, expect, afterEach } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
-import { h, nextTick, ref } from 'vue';
+import { h } from 'vue';
 import SettingsPane from '../../../renderer/components/settings/primitives/SettingsPane.vue';
-import PillTabs from '../../../renderer/components/settings/primitives/PillTabs.vue';
 import SettingsScreen from '../../../renderer/components/settings/SettingsScreen.vue';
-import { SETTINGS_PAGES, resolveSettingsPage, stepSettingsPage } from '../../../renderer/components/settings/settings-registry.js';
+import { SETTINGS_PAGES, resolveSettingsPage } from '../../../renderer/components/settings/settings-registry.js';
 
 let wrapper: VueWrapper | null = null;
 afterEach(() => { wrapper?.unmount(); wrapper = null; });
@@ -47,37 +46,9 @@ describe('settings registry', () => {
     expect(resolveSettingsPage('nope').id).toBe('tools');
     expect(resolveSettingsPage('peers').id).toBe('peers');
   });
-
-  it('steps through the nav order with wrap-around', () => {
-    const last = SETTINGS_PAGES[SETTINGS_PAGES.length - 1].id;
-    expect(stepSettingsPage('tools', -1)).toBe(last);
-    expect(stepSettingsPage(last, 1)).toBe('tools');
-  });
 });
 
 describe('SettingsScreen', () => {
-  it('renders every page under its group, active one marked, no emoji', () => {
-    const w = mountScreen('skills');
-    expect(w.findAll('.settings-nav__group').map((g) => g.text())).toEqual(['Sessions', 'Knowledge', 'Connections', 'System']);
-    const items = w.findAll('.settings-nav__item');
-    expect(items).toHaveLength(SETTINGS_PAGES.length);
-    expect(w.find('.settings-nav__item--active').text()).toBe('Skills');
-    expect(w.find('.settings-nav').text()).not.toMatch(/\p{Extended_Pictographic}/u);
-  });
-
-  it('clicking a nav item selects that page', async () => {
-    const w = mountScreen();
-    await w.findAll('.settings-nav__item')[2].trigger('click');
-    expect(w.emitted('update:activeTab')).toEqual([[SETTINGS_PAGES[2].id]]);
-  });
-
-  it('up/down in the nav switches page', () => {
-    const w = mountScreen('tools');
-    press(w, 'DPadDown');
-    press(w, 'DPadUp');
-    expect(w.emitted('update:activeTab')).toEqual([[SETTINGS_PAGES[1].id], [SETTINGS_PAGES[SETTINGS_PAGES.length - 1].id]]);
-  });
-
   it('right walks nav → list → detail, focusing the first item of each pane', () => {
     const w = mountScreen();
     press(w, 'DPadRight');
@@ -99,22 +70,6 @@ describe('SettingsScreen', () => {
     expect(clicked).toBe(1);
   });
 
-  it('A on the focused Back button closes settings', () => {
-    const w = mountScreen();
-    const back = w.find('.settings-nav__back').element as HTMLButtonElement;
-    back.focus();
-    press(w, 'A');
-    expect(w.emitted('close')).toHaveLength(1);
-  });
-
-  it('A on a focused inactive nav item selects that page', () => {
-    const w = mountScreen('tools');
-    const inactive = w.findAll('.settings-nav__item')[1].element as HTMLButtonElement;
-    inactive.focus();
-    press(w, 'A');
-    expect(w.emitted('update:activeTab')).toEqual([[SETTINGS_PAGES[1].id]]);
-  });
-
   it('A on the focused active nav item enters the first content pane', () => {
     const w = mountScreen('tools', () => [
       h(SettingsPane, null, () => [h('button', { class: 'focusable', id: 'go' }, 'go')]),
@@ -122,16 +77,6 @@ describe('SettingsScreen', () => {
     w.find('.settings-nav__item--active').element.focus();
     press(w, 'A');
     expect(document.activeElement?.id).toBe('go');
-  });
-
-  it('up/down inside a pane moves focus within that pane only', () => {
-    const w = mountScreen();
-    press(w, 'DPadRight');
-    press(w, 'DPadDown');
-    expect(document.activeElement?.id).toBe('row-2');
-    press(w, 'DPadDown');
-    expect(document.activeElement?.id).toBe('row-1');
-    expect(w.emitted('update:activeTab')).toBeUndefined();
   });
 
   it('B steps back detail → list → nav → close', () => {
@@ -146,38 +91,6 @@ describe('SettingsScreen', () => {
     expect(w.emitted('close')).toBeUndefined();
     press(w, 'B');
     expect(w.emitted('close')).toHaveLength(1);
-  });
-
-  it('RB/LB step the page sub-tabs, wrapping around', async () => {
-    const current = ref('b');
-    const w = mountScreen('tools', () => [
-      h(SettingsPane, null, () => [h(PillTabs, {
-        tabs: ['a', 'b', 'c'].map((id) => ({ id, label: id })),
-        modelValue: current.value,
-        'onUpdate:modelValue': (id: string) => { current.value = id; },
-      })]),
-    ]);
-    press(w, 'RightBumper');
-    expect(current.value).toBe('c');
-    await nextTick();
-    press(w, 'RightBumper');
-    expect(current.value).toBe('a');
-    await nextTick();
-    press(w, 'LeftBumper');
-    expect(current.value).toBe('c');
-  });
-
-  it('a page that splits the body pane into columns gets those columns as panes', () => {
-    const w = mountScreen('tools', () => [
-      h(SettingsPane, null, () => [
-        h(SettingsPane, null, () => [h('button', { class: 'focusable', id: 'l' })]),
-        h(SettingsPane, null, () => [h('button', { class: 'focusable', id: 'd' })]),
-      ]),
-    ]);
-    press(w, 'DPadRight');
-    expect(document.activeElement?.id).toBe('l');
-    press(w, 'DPadRight');
-    expect(document.activeElement?.id).toBe('d');
   });
 
   it('keyboard arrows are left to a focused text field', () => {

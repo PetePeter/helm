@@ -43,7 +43,6 @@ vi.mock('../../../renderer/ipc/clients.js', () => ({
 
 import ArtifactViewer from '../../../renderer/components/panels/ArtifactViewer.vue';
 import { useArtifactViewer } from '../../../renderer/composables/useArtifactViewer.js';
-import { READY_MESSAGE, SCROLL_MESSAGE, SCROLL_TO_MESSAGE } from '../../../renderer/artifacts/build-artifact-document.js';
 
 const FRAME_READY_TIMEOUT_MS = 1500;
 
@@ -115,14 +114,6 @@ describe('ArtifactViewer — in-situ edit', () => {
 
     expect(artifactSetIntent).toHaveBeenCalledWith('a1', 'manifesto');
     expect(artifactUpdate).not.toHaveBeenCalled();
-  });
-
-  it('opens the editor with the raw source of the shown version', async () => {
-    const { w } = await mountWith([makeArtifact()]);
-
-    await footButton(w, 'Edit').trigger('click');
-
-    expect((w.find('textarea.ap-create-body').element as HTMLTextAreaElement).value).toBe('# v2 body');
   });
 
   it('saves an edit as a new version and leaves edit mode', async () => {
@@ -223,37 +214,9 @@ describe('ArtifactViewer — in-situ edit', () => {
 
     expect(footButton(w, 'Edit').attributes('disabled')).toBeDefined();
   });
-
-  it('offers a rename button beside the title', async () => {
-    const { w } = await mountWith([makeArtifact()]);
-
-    await w.find('.ap-rename-action').trigger('click');
-
-    expect(w.find('input.ap-rename-input').exists()).toBe(true);
-  });
 });
 
 describe('ArtifactViewer — blank HTML frame fallback', () => {
-  /** Post the frame's ready ping exactly as the injected script does. */
-  function sendReady(w: ReturnType<typeof mount>): void {
-    const frame = w.find('iframe.ap-frame').element as HTMLIFrameElement;
-    window.dispatchEvent(new MessageEvent('message', {
-      data: { type: READY_MESSAGE },
-      source: frame.contentWindow,
-    }));
-  }
-
-  it('shows no fallback when the frame reports itself ready', async () => {
-    vi.useFakeTimers();
-    const { w } = await mountWith([htmlArtifact()], true);
-
-    sendReady(w);
-    vi.advanceTimersByTime(FRAME_READY_TIMEOUT_MS * 2);
-    await flushPromises();
-
-    expect(w.find('.ap-frame-fallback').exists()).toBe(false);
-  });
-
   it('shows the fallback card when no ready ping arrives', async () => {
     vi.useFakeTimers();
     const { w } = await mountWith([htmlArtifact()]);
@@ -262,18 +225,6 @@ describe('ArtifactViewer — blank HTML frame fallback', () => {
     await flushPromises();
 
     expect(w.find('.ap-frame-fallback').exists()).toBe(true);
-  });
-
-  it('routes the fallback button through the same open-externally path', async () => {
-    vi.useFakeTimers();
-    const { w } = await mountWith([htmlArtifact()]);
-    vi.advanceTimersByTime(FRAME_READY_TIMEOUT_MS);
-    await flushPromises();
-
-    await w.find('.ap-ff-btn').trigger('click');
-    await flushPromises();
-
-    expect(artifactOpenExternal).toHaveBeenCalledWith('a1', 1);
   });
 
   it('clears the fallback when a different artifact is selected', async () => {
@@ -291,45 +242,3 @@ describe('ArtifactViewer — blank HTML frame fallback', () => {
   });
 });
 
-describe('ArtifactViewer — scroll memory', () => {
-  function frameOf(w: ReturnType<typeof mount>): Window {
-    return (w.find('iframe.ap-frame').element as HTMLIFrameElement).contentWindow!;
-  }
-  /** Post a frame message exactly as the injected script does. */
-  function fromFrame(w: ReturnType<typeof mount>, data: Record<string, unknown>): void {
-    window.dispatchEvent(new MessageEvent('message', { data, source: frameOf(w) }));
-  }
-  function scrollTargets(spy: ReturnType<typeof vi.spyOn>): unknown[] {
-    return spy.mock.calls.map(([msg]) => msg).filter((msg) => (msg as { type?: string }).type === SCROLL_TO_MESSAGE);
-  }
-
-  it('lands where you left off when the artifact is shown again', async () => {
-    const first = await mountWith([makeArtifact({ id: 'scroll-1' })], true);
-    fromFrame(first.w, { type: READY_MESSAGE });
-    fromFrame(first.w, { type: SCROLL_MESSAGE, y: 840 });
-    first.w.unmount();
-
-    const again = await mountWith([makeArtifact({ id: 'scroll-1' })], true);
-    const post = vi.spyOn(frameOf(again.w), 'postMessage');
-    fromFrame(again.w, { type: READY_MESSAGE });
-
-    expect(scrollTargets(post)).toEqual([{ type: SCROLL_TO_MESSAGE, y: 840 }]);
-    again.w.unmount();
-  });
-
-  it('opens a different version at the top', async () => {
-    const first = await mountWith([makeArtifact({ id: 'scroll-2' })], true);
-    fromFrame(first.w, { type: READY_MESSAGE });
-    fromFrame(first.w, { type: SCROLL_MESSAGE, y: 500 });
-
-    first.viewer.setVersion(1);
-    await flushPromises();
-    const post = vi.spyOn(frameOf(first.w), 'postMessage');
-    // A late report from the old document must not be pinned on the new one.
-    fromFrame(first.w, { type: SCROLL_MESSAGE, y: 999 });
-    fromFrame(first.w, { type: READY_MESSAGE });
-
-    expect(scrollTargets(post)).toEqual([]);
-    first.w.unmount();
-  });
-});

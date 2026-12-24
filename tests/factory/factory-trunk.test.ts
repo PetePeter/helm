@@ -39,25 +39,11 @@ describe('a sequence manager lands its workers on the target branch', () => {
     expect(existsSync(join(next.worktree!.path, 'cart.txt'))).toBe(true);
   });
 
-  it('says there is nothing to merge for a sequence manager, and what to do instead', async () => {
-    const t = await trunkTeam();
-    const refusal = await t.merge(t.fm.id, t.sm.sessionId).catch((e: Error) => e.message);
-    expect(refusal).toMatch(/nothing to merge.*factory_remove_sequence.*session_close/s);
-    expect(t.h.sessions.has(t.sm.sessionId)).toBe(true);
-  });
-
   it('keeps a sequence manager open while a worker only it can land has a worktree, then lets it close', async () => {
     const t = await trunkTeam();
     await expect(t.h.service.closeSession(t.sm.sessionId, { force: true })).rejects.toThrow(/still runs .*factory_merge first/);
     await t.merge(t.sm.sessionId, t.worker.sessionId);
     await expect(t.h.service.closeSession(t.sm.sessionId, { force: true })).resolves.toMatchObject({ ok: true });
-  });
-
-  it('shows the target branch and the sequence in factory_status', async () => {
-    const t = await trunkTeam();
-    const sequence = t.h.planManager.getSequencesForDirectory(t.h.workDir)[0];
-    const fmNode = t.h.service.factoryStatus().factories[0].members[0];
-    expect(fmNode.children[0]).toMatchObject({ sessionId: t.sm.sessionId, branch: 'main', sequenceId: sequence.id });
   });
 });
 

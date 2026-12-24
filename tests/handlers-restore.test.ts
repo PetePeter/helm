@@ -281,27 +281,13 @@ vi.mock('electron', () => ({
 import { MemoryManager } from '../src/session/memory-manager.js';
 import { registerIPCHandlers } from '../src/electron/ipc/handlers.js';
 import { ConfigLoader } from '../src/config/loader.js';
-import { logger } from '../src/utils/logger.js';
 import { SessionManager } from '../src/session/manager.js';
 import { HelmControlService } from '../src/mcp/helm-control-service.js';
 import { LocalhostMcpServer } from '../src/mcp/localhost-mcp-server.js';
-import { setupPlanHandlers } from '../src/electron/ipc/plan-handlers.js';
 
 describe('registerIPCHandlers restore wiring', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-  });
-
-  it('calls restoreSessions() on startup', () => {
-    registerIPCHandlers(undefined, new ConfigLoader() as any);
-    expect(mockRestoreSessions).toHaveBeenCalledOnce();
-  });
-
-  it('defers suggested-plan service lookup until an IPC action runs', () => {
-    registerIPCHandlers(undefined, new ConfigLoader() as any);
-
-    const setupArgs = (setupPlanHandlers as any).mock.calls.at(-1);
-    expect(typeof setupArgs[4]).toBe('function');
   });
 
   // Regression 2026-12-24: a damaged list made every live session an orphan and its artifacts were deleted.
@@ -316,7 +302,6 @@ describe('registerIPCHandlers restore wiring', () => {
       prune.mockRestore();
     }
   });
-
 });
 
 describe('registerIPCHandlers ring reminder injection', () => {

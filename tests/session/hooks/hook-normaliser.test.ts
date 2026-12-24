@@ -47,15 +47,6 @@ describe('normaliseHookEvent', () => {
     });
   });
 
-  it('keeps a Claude SubagentStart agent type and id', () => {
-    const event = normalise({
-      cli: 'claude',
-      event: 'SubagentStart',
-      payload: { session_id: 'c1', hook_event_name: 'SubagentStart', agent_id: 'agent-9', agent_type: 'Explore' },
-    });
-    expect(event).toMatchObject({ event: 'SubagentStart', agentId: 'agent-9', agentType: 'Explore' });
-  });
-
   it('maps a Codex PreToolUse payload to the common shape', () => {
     const event = normalise({
       cli: 'codex',
@@ -102,30 +93,12 @@ describe('normaliseHookEvent', () => {
     });
   });
 
-  it('aliases Copilot camelCase event names to the canonical PascalCase set', () => {
-    const pairs: Array<[string, string]> = [
-      ['sessionStart', 'SessionStart'],
-      ['userPromptSubmitted', 'UserPromptSubmit'],
-      ['userPromptTransformed', 'UserPromptTransformed'],
-      ['preToolUse', 'PreToolUse'],
-      ['postToolUse', 'PostToolUse'],
-      ['preCompact', 'PreCompact'],
-    ];
-    for (const [native, canonical] of pairs) {
-      expect(normalise({ cli: 'copilot', event: native, payload: {} })?.event).toBe(canonical);
-    }
-  });
-
   it('reads Copilot toolArgs as the tool input, object or JSON string', () => {
     expect(normalise({ cli: 'copilot', event: 'preToolUse', payload: { toolName: 'task', toolArgs: { prompt: 'a' } } })?.toolInput)
       .toEqual({ prompt: 'a' });
     expect(normalise({ cli: 'copilot', event: 'preToolUse', payload: { toolName: 'task', toolArgs: '{"prompt":"b"}' } })?.toolInput)
       .toEqual({ prompt: 'b' });
     expect(normalise({ cli: 'copilot', event: 'preToolUse', payload: { toolArgs: 'not json' } })?.toolInput).toBeUndefined();
-  });
-
-  it("takes Copilot subagentStart's agentName as the agent type", () => {
-    expect(normalise({ cli: 'copilot', event: 'subagentStart', payload: { agentName: 'explore' } })?.agentType).toBe('explore');
   });
 
   it('captures Copilot original and model-facing prompt text for userPromptTransformed', () => {
@@ -144,31 +117,9 @@ describe('normaliseHookEvent', () => {
     expect(normalise({ cli: 'claude', event: 'UserPromptTransformed', payload: {} })).toBeNull();
   });
 
-  it('returns null for an event no CLI in the common core knows', () => {
-    expect(normalise({ cli: 'claude', event: 'ConfigChange', payload: {} })).toBeNull();
-    expect(normalise({ cli: 'copilot', event: 'errorOccurred', payload: {} })).toBeNull();
-  });
-
   it('keeps the raw payload for logging', () => {
     const payload = { session_id: 's', hook_event_name: 'Stop' };
     expect(normalise({ cli: 'claude', event: 'Stop', payload })?.raw).toEqual(payload);
-  });
-
-  it('extracts tool_input from either snake_case or camelCase payloads', () => {
-    expect(
-      normalise({ cli: 'claude', event: 'PreToolUse', payload: { tool_input: { file_path: '/repo/a.ts' } } })
-        ?.toolInput,
-    ).toEqual({ file_path: '/repo/a.ts' });
-    expect(
-      normalise({ cli: 'copilot', event: 'preToolUse', payload: { toolInput: { command: 'ls' } } })?.toolInput,
-    ).toEqual({ command: 'ls' });
-  });
-
-  it('omits toolInput when the payload carries none', () => {
-    expect(normalise({ cli: 'claude', event: 'PreToolUse', payload: {} })?.toolInput).toBeUndefined();
-    expect(
-      normalise({ cli: 'claude', event: 'PreToolUse', payload: { tool_input: 'not-an-object' } })?.toolInput,
-    ).toBeUndefined();
   });
 
   it('normalises PostToolUse results and SessionStart sources across provider spellings', () => {

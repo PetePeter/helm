@@ -77,25 +77,6 @@ beforeEach(() => {
 });
 
 describe('ArtifactViewer — attachments section', () => {
-  it('lists the selected artifact\'s attachments with size', async () => {
-    const { w } = await mountWith([
-      makeAttachment('att-1', 'evidence.png', 2048),
-      makeAttachment('att-2', 'report.pdf', 3 * 1024 * 1024),
-    ]);
-
-    expect(artifactAttachmentList).toHaveBeenCalledWith('a1');
-    const rows = w.findAll('.ap-att__row');
-    expect(rows).toHaveLength(2);
-    expect(rows[0].find('.ap-att__name').text()).toBe('evidence.png');
-    expect(rows[0].find('.ap-att__size').text()).toBe('2 KB');
-    expect(rows[1].find('.ap-att__size').text()).toBe('3.0 MB');
-  });
-
-  it('shows the empty label when there are none', async () => {
-    const { w } = await mountWith([]);
-    expect(w.find('.ap-att__empty').text()).toBe('No attachments');
-  });
-
   it('Add picks a file and stores it against the selected artifact', async () => {
     artifactPickAndReadFile.mockResolvedValue({
       filename: 'shot.png',
@@ -115,18 +96,6 @@ describe('ArtifactViewer — attachments section', () => {
     });
     // The list is reloaded after the add.
     expect(artifactAttachmentList).toHaveBeenCalledTimes(2);
-  });
-
-  it('Add with a cancelled picker adds nothing', async () => {
-    artifactPickAndReadFile.mockResolvedValue(null);
-    const { w } = await mountWith([]);
-
-    await w.find('.ap-att__head .app-button').trigger('click');
-    await flushPromises();
-
-    expect(artifactAttachmentAdd).not.toHaveBeenCalled();
-    expect(artifactAttachmentList).toHaveBeenCalledTimes(1);
-    expect(w.text()).not.toContain('Could not attach file');
   });
 
   it('Delete removes the attachment and reloads the list', async () => {

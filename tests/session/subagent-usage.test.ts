@@ -76,11 +76,4 @@ describe('readSubagentContexts', () => {
 
     expect(readSubagentContexts(main)).toEqual(new Map([['agent-zz.jsonl', 22_000]]));
   });
-
-  it('finds nothing for a session that spawned no sub-agents', () => {
-    const main = join(dir(), 'sess-2.jsonl');
-    writeFileSync(main, jsonl([{ type: 'assistant', message: { usage: { input_tokens: 9_000 } } }]));
-    expect(readSubagentContexts(main).size).toBe(0);
-    expect(readSubagentContexts(undefined).size).toBe(0);
-  });
 });

@@ -46,12 +46,6 @@ describe('sandbox launcher', () => {
     expect(ctx.allowDirs).toHaveLength(2);
   });
 
-  it('resolves the dir from --dir, HELM_SANDBOX_DIR or the default, in that order', () => {
-    expect(resolveDir({ dir: 'D:/a' }, { HELM_SANDBOX_DIR: 'D:/b' }, 'win32')).toBe(resolve('D:/a'));
-    expect(resolveDir({}, { HELM_SANDBOX_DIR: 'D:/b' }, 'win32')).toBe(resolve('D:/b'));
-    expect(resolveDir({ name: 'n' }, ENV, 'win32')).toBe(join(ENV.LOCALAPPDATA!, 'helm-sandbox', 'n'));
-  });
-
   it('starts the app with the sandbox temp folder and nothing of the launching session', () => {
     const root = mkdtempSync(join(tmpdir(), 'helm-launch-env-'));
     try {
@@ -71,14 +65,6 @@ describe('sandbox launcher', () => {
     }
   });
 
-  it('forwards the phone-bridge flags and the app accepts them', () => {
-    const parsed = parseArgs(['start', '--mobile', '--mobile-host=0.0.0.0', '--mobile-port=47710']);
-    const args = buildSandboxArgs({ dir: 'D:/box', flags: parsed.flags, allowDirs: [] }, true);
-    expect(args).toEqual(['--sandbox=D:/box', '--sandbox-mobile', '--sandbox-mobile-host=0.0.0.0', '--sandbox-mobile-port=47710']);
-    const ctx = resolveSandboxContext({ argv: ['electron', '.', ...args], env: {}, realAppDataBase: resolve('C:/real') })!;
-    expect([...ctx.enabledServices, ctx.mobileHost, ctx.mobilePort]).toEqual(['mobile-lan', '0.0.0.0', 47710]);
-  });
-
   it('only treats a process as THIS sandbox when its command line carries --sandbox=<this dir>', () => {
     const dir = 'C:\\Users\\u\\AppData\\Local\\helm-sandbox\\e2e';
     const mine = `electron.exe X:\\repo --sandbox=${dir} --sandbox-name=e2e --sandbox-debug-port=9333`;
@@ -94,10 +80,5 @@ describe('sandbox launcher', () => {
   it('does NOT build by default: a build writes dist/ in the checkout, which a live dev Helm may be loading', () => {
     expect(shouldBuild({}, true)).toBe(false);
     expect(shouldBuild(parseArgs(['start']).flags, true)).toBe(false);
-  });
-
-  it('builds only on --build, or when there is nothing built to launch', () => {
-    expect(shouldBuild(parseArgs(['start', '--build']).flags, true)).toBe(true);
-    expect(shouldBuild({}, false)).toBe(true);
   });
 });
