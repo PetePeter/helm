@@ -37,7 +37,8 @@ import { Bm25SuggestionScorer, BoostedSuggestionScorer, SuggestionService } from
 import { createSuggestionCandidateSource } from '../session/hooks/suggestion-candidates.js';
 import { SuggestionUsageStore } from '../session/hooks/suggestion-usage-store.js';
 import { HelmSessionDeliveryService } from '../mcp/services/helm-session-delivery-service.js';
-import { routeStartupExit, routeStartupPrompt, type StartupPromptRoutingDependencies } from '../session/startup-prompt-routing.js';
+import type { MqttUndeliveredEvent } from '../session/mqtt-trigger-manager.js';
+import { routeLostContext, routeStartupExit, routeStartupPrompt, type LostAtPromptEvent, type StartupPromptRoutingDependencies } from '../session/startup-prompt-routing.js';
 import { logger } from '../utils/logger.js';
 import { HelmChatService } from '../mcp/services/helm-chat-service.js';
 import { resolveConfiguredSpawnEnv } from '../session/configured-session-spawn.js';
@@ -434,6 +435,17 @@ export class ProfileRuntimeComposition {
 
     const onCliExited = (event: Parameters<typeof routeStartupExit>[0]) => routeStartupExit(event, routing);
 
+    // Text lost at an open prompt. A session closed meanwhile is no news.
+    const tellUser = (event: LostAtPromptEvent, title: string, what: string) => {
+      if (sessionManager.hasSession(event.sessionId)) routing.notify(event.sessionId, title, `${what} was given up: ${event.reason}`);
+    };
+    const onContextLost = (event: LostAtPromptEvent) => routeLostContext(event, routing);
+    const onResumeLost = (event: LostAtPromptEvent) => tellUser(event, 'Resume not delivered', 'The scheduled resume of a pattern rule');
+    const onMqttLost = (event: MqttUndeliveredEvent) => tellUser(event, 'MQTT prompt not delivered', `The prompt of rule "${event.ruleName.slice(0, 60)}"`);
+
+    sessionManager.on('session:context-lost', onContextLost);
+    runtime.patternMatcher.on('resume-undelivered', onResumeLost);
+    runtime.mqttTriggerManager.on('undelivered', onMqttLost);
     sessionManager.on('session:starting', onStarting);
     sessionManager.on('session:spawn-failed', onSpawnFailed);
     sessionManager.on('session:removed', onRemoved);
@@ -441,6 +453,9 @@ export class ProfileRuntimeComposition {
     startupPromptWatcher.on('blocked', onBlocked);
     startupPromptWatcher.on('cli-exited', onCliExited);
     this.trackSessionCleanup(runtime.userProfileId, () => {
+      sessionManager.off('session:context-lost', onContextLost);
+      runtime.patternMatcher.off('resume-undelivered', onResumeLost);
+      runtime.mqttTriggerManager.off('undelivered', onMqttLost);
       sessionManager.off('session:starting', onStarting);
       sessionManager.off('session:spawn-failed', onSpawnFailed);
       sessionManager.off('session:removed', onRemoved);

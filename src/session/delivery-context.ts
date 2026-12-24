@@ -5,6 +5,8 @@ export type InputOrigin = 'user' | 'programmatic';
 
 export interface PtyWriteOptions {
   inputOrigin?: InputOrigin;
+  /** Refuse the write while a permission or choice prompt is open: for text sent with a button, not for typing or a paste. */
+  refuseAtPrompt?: boolean;
 }
 
 /** For text that must reach a CLI or nothing. Without one a delivery is best effort, as it always was. */

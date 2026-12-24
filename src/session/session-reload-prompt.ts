@@ -6,7 +6,9 @@ import { logger } from '../utils/logger.js';
 import { fillTemplate, sessionTemplateValues } from '../config/template-placeholders.js';
 import { scheduleInitialPrompt } from './initial-prompt.js';
 import { CliExitedError } from './startup-prompt-gate.js';
-import type { DeliveryContext } from './delivery-context.js';
+import type { DeliveryContext, DeliveryGuard } from './delivery-context.js';
+import { ChoicePromptHold, USER_CHOICE_WAIT_MS } from './choice-prompt-hold.js';
+import { lostAtPromptReason } from './startup-prompt-routing.js';
 import { deliveryLock } from './delivery-lock.js';
 import { deliverPromptSequenceToSession } from './sequence-delivery.js';
 import type { SessionManager } from './manager.js';
@@ -57,10 +59,25 @@ export function scheduleSessionReloadPrompt(params: SessionReloadPromptParams): 
   let cancelled = false;
   const isCancelled = () => cancelled;
   const registerCancel = (cancel: () => void) => params.onPromptCancel?.(() => { cancelled = true; cancel(); });
+  /** Every write of the start-up waits at an open prompt, as deliverPromptSequenceToSession's do. An API tool asks nothing on screen. */
+  const hold = params.cfg?.api ? undefined : new ChoicePromptHold({
+    sessionId: params.sessionId,
+    sessionName: params.sessionManager.getSession(params.sessionId)?.name ?? params.sessionId,
+    readScreen: () => params.ptyManager.getTerminalViewport(params.sessionId),
+    isAlive: () => params.ptyManager.has(params.sessionId),
+    hasCliExited: () => params.ptyManager.hasCliLeftShell(params.sessionId),
+    isShellBare: () => params.ptyManager.isShellBare(params.sessionId),
+    isCancelled,
+  }, { limitMs: USER_CHOICE_WAIT_MS });
+  const guard: DeliveryGuard | undefined = hold && {
+    check: async () => { await hold.beforeWrite(); },
+    onTextWritten: () => {},
+  };
+  const deliveryOptions = { isCancelled, ...(guard ? { guard } : {}) };
   const deliverText = (sessionId: string, text: string): Promise<void> => {
     const maybeDeliver = (params.ptyManager as Partial<PtyManager>).deliverText;
     if (typeof maybeDeliver === 'function') {
-      return maybeDeliver.call(params.ptyManager, sessionId, text, { isCancelled });
+      return maybeDeliver.call(params.ptyManager, sessionId, text, deliveryOptions);
     }
     params.ptyManager.write(sessionId, text, 'system');
     return Promise.resolve();
@@ -70,7 +87,7 @@ export function scheduleSessionReloadPrompt(params: SessionReloadPromptParams): 
   const writeKeys = (sessionId: string, data: string): void | Promise<void> => {
     const maybeDeliver = (params.ptyManager as Partial<PtyManager>).deliverText;
     if (typeof maybeDeliver === 'function') {
-      return maybeDeliver.call(params.ptyManager, sessionId, '', { submitSuffix: data, isCancelled });
+      return maybeDeliver.call(params.ptyManager, sessionId, '', { ...deliveryOptions, submitSuffix: data });
     }
     params.ptyManager.write(sessionId, data, 'system');
   };
@@ -79,7 +96,7 @@ export function scheduleSessionReloadPrompt(params: SessionReloadPromptParams): 
     const submitSuffix = parseSubmitSuffix(params.cfg?.submitSuffix);
     const maybeDeliver = (params.ptyManager as Partial<PtyManager>).deliverText;
     if (typeof maybeDeliver === 'function') {
-      return maybeDeliver.call(params.ptyManager, sessionId, '', { submitSuffix, isCancelled });
+      return maybeDeliver.call(params.ptyManager, sessionId, '', { ...deliveryOptions, submitSuffix });
     }
     params.ptyManager.write(sessionId, submitSuffix, 'system');
   };
@@ -102,14 +119,19 @@ export function scheduleSessionReloadPrompt(params: SessionReloadPromptParams): 
     }
     if (part === 'text') await pty.waitForBracketedPaste?.(sessionId);
     let skipped = false;
+    const requireCli = () => {
+      skipped = !isCancelled() && !params.ptyManager.isBracketedPasteEnabled(sessionId);
+      if (skipped) throw new Error('paste mode is off');
+    };
     try {
       await pty.deliverText(sessionId, part === 'text' ? data : '', {
         ...(part === 'enter' ? { submitSuffix: data } : {}),
         isCancelled,
         guard: {
           check: async () => {
-            skipped = !isCancelled() && !params.ptyManager.isBracketedPasteEnabled(sessionId);
-            if (skipped) throw new Error('paste mode is off');
+            requireCli();
+            // The CLI may have gone while the write waited.
+            if (await hold?.beforeWrite()) requireCli();
           },
           onTextWritten: () => {},
         },
@@ -191,7 +213,11 @@ export function scheduleSessionReloadPrompt(params: SessionReloadPromptParams): 
     onComplete,
     submit,
     waitForQuiet,
-    (error) => { settled?.(error); params.onPromptAborted?.(); },
+    (error) => {
+      if (params.contextText) reportLostContext(params, error);
+      settled?.(error);
+      params.onPromptAborted?.();
+    },
     runExclusive,
     deliverRename,
   );
@@ -228,6 +254,12 @@ export function resolveInitialPromptConfig(
     initialPromptDelay: cliEntry.initialPromptDelay,
     renameCommand,
   };
+}
+
+/** Somebody waits for what the session was started for, so its loss at an open prompt is told, not only logged. */
+function reportLostContext(params: SessionReloadPromptParams, error: unknown): void {
+  const reason = lostAtPromptReason(error);
+  if (reason) params.sessionManager.notifySessionContextLost?.(params.sessionId, reason);
 }
 
 function buildPromptCompleteHandler(
@@ -273,11 +305,13 @@ function buildPromptCompleteHandler(
         }).catch((error) => {
           // A session closed before its first prompt lands (a factory merge can do that) has nowhere to deliver it.
           logger.warn(`[ConfiguredSessionSpawn] Initial prompt for ${params.sessionId} not delivered: ${error}`);
+          reportLostContext(params, error);
           return error;
         }).then(settleAfter);
       } else {
         void deliverText(params.sessionId, contextText).catch((error: unknown) => {
           logger.warn(`[ConfiguredSessionSpawn] Context for ${params.sessionId} not delivered: ${error}`);
+          reportLostContext(params, error);
           return error;
         }).then(settleAfter);
       }

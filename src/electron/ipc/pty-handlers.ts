@@ -1,4 +1,4 @@
-import { ipcMain } from 'electron';
+import { ipcMain, type IpcMainInvokeEvent } from 'electron';
 import type { PtyManager } from '../../session/pty-manager.js';
 import type { StateDetector } from '../../session/state-detector.js';
 import type { PatternMatcher } from '../../session/pattern-matcher.js';
@@ -17,6 +17,7 @@ import { normalizeProjectPath } from '../../session/project-identity.js';
 import { promptTimerStamp } from '../../session/prompt-staleness.js';
 import { lastTerminalTitle } from '../../utils/terminal-title.js';
 import { waitWhileStartupPrompt } from '../../session/startup-prompt-gate.js';
+import { isChoicePromptOpen } from '../../session/choice-prompt-hold.js';
 import type { ProfileRuntimeRegistry } from '../../session/profile-runtime-registry.js';
 
 // Track cancel functions for initial prompt pre-loading per session
@@ -158,6 +159,23 @@ export function setupPtyHandlers(
 
   // pty:write - Write data to a session's PTY stdin
   ipcMain.handle('pty:write', (event, sessionId: string, data: string, options?: PtyWriteOptions) => {
+    // Only a checked write waits for the screen; typing goes out at once, in order.
+    return options?.refuseAtPrompt === true
+      ? writeUnlessPrompt(event, sessionId, data, options)
+      : writeFromRenderer(event, sessionId, data, options);
+  });
+
+  const writeUnlessPrompt = async (event: IpcMainInvokeEvent, sessionId: string, data: string, options: PtyWriteOptions) => {
+    if (!isRendererOwner(event, sessionId)) return { success: false, error: 'Renderer does not own session' };
+    const session = managerFor(sessionId)?.getSession(sessionId);
+    // An API tool asks nothing on its screen, and a list in its answer could look like a prompt.
+    if (!session?.apiTool && await isChoicePromptOpen(sessionId, () => ptyManager.getTerminalViewport(sessionId))) {
+      return { success: false, error: `${session?.name ?? 'The session'} is waiting for a choice. Answer it in the terminal first` };
+    }
+    return writeFromRenderer(event, sessionId, data, options);
+  };
+
+  const writeFromRenderer = (event: IpcMainInvokeEvent, sessionId: string, data: string, options?: PtyWriteOptions) => {
     if (!isRendererOwner(event, sessionId)) return { success: false, error: 'Renderer does not own session' };
     try {
       const inputOrigin = options?.inputOrigin === 'programmatic' ? 'programmatic' : 'user';
@@ -195,7 +213,7 @@ export function setupPtyHandlers(
       logger.error(`[PTY IPC] pty:write failed for session=${sessionId}: ${error}`);
       return { success: false, error: String(error) };
     }
-  });
+  };
 
   // pty:scrollInput - Write scroll keys to PTY tagged as scroll, not user input.
   ipcMain.handle('pty:scrollInput', (event, sessionId: string, data: string) => {

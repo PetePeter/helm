@@ -120,6 +120,17 @@ describe('DraftPane.vue', () => {
     expect(wrapper!.text()).toContain('Last edit by the AI');
   });
 
+  it('keeps the text and says why when the terminal refuses the send', async () => {
+    (window as any).helm.terminal.ptyWrite = async () => ({ success: false, error: 'One is waiting for a choice' });
+    await open();
+    await type('do not lose me');
+    await wrapper!.find('[data-draft-send]').trigger('click');
+    await flushPromises();
+    expect(input().value).toBe('do not lose me');
+    expect(wrapper!.find('[data-draft-send-error]').text()).toContain('One is waiting for a choice');
+    expect(main.history('s1')).toEqual([]);
+  });
+
   it('saves what the user types after a pause, as the user', async () => {
     await open();
     await type('todo: ship');

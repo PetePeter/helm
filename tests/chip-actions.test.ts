@@ -65,6 +65,6 @@ describe('Chip-bar action store behavior', () => {
     await store.refresh('session-1');
     await store.triggerAction('cd {cwd}{Enter}');
 
-    expect(executeSequenceForSession).toHaveBeenCalledWith('session-1', 'cd C:\\myproject{Enter}');
+    expect(executeSequenceForSession).toHaveBeenCalledWith('session-1', 'cd C:\\myproject{Enter}', { textWritten: false });
   });
 });

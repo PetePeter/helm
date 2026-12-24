@@ -1,7 +1,7 @@
 import { executeSequenceString } from '../src/input/sequence-executor.js';
-import type { DeliveryContext, PtyWriteOptions } from '../src/session/delivery-context.js';
-import { terminalClient } from './ipc/clients.js';
-import { deliverBulkText, parseSubmitSuffix } from './paste-handler.js';
+import type { DeliveryContext } from '../src/session/delivery-context.js';
+import { deliverBulkText, getPtyWriteOptions, parseSubmitSuffix, writePty } from './paste-handler.js';
+import type { CheckedSend } from './checked-send.js';
 import { state } from './state.js';
 import { resolveCliTypeRecord } from './utils.js';
 
@@ -11,28 +11,21 @@ function getSubmitSuffix(sessionId: string): string {
   return configured ? parseSubmitSuffix(configured) : '\r';
 }
 
-async function writePty(sessionId: string, data: string, options?: PtyWriteOptions): Promise<void> {
-  await (options
-    ? terminalClient.ptyWrite(sessionId, data, options)
-    : terminalClient.ptyWrite(sessionId, data));
-}
-
 /**
  * Execute command-aware prompt text for a renderer terminal session.
  *
  * Text chunks flow through the configured paste provider. {Send}, {Enter}, and
  * the implied final submit use the receiving CLI's configured submit suffix.
  */
-export async function deliverPromptSequence(sessionId: string, input: string, options?: { deliveryContext?: DeliveryContext }): Promise<void> {
+export async function deliverPromptSequence(sessionId: string, input: string, options?: { deliveryContext?: DeliveryContext; checked?: CheckedSend }): Promise<void> {
   const deliveryContext = options?.deliveryContext ?? 'interactive';
-  const ptyWriteOptions: PtyWriteOptions | undefined = deliveryContext === 'background'
-    ? { inputOrigin: 'programmatic' }
-    : undefined;
+  const checked = options?.checked;
+  const ptyWriteOptions = getPtyWriteOptions(deliveryContext);
   await executeSequenceString({
     sessionId,
     input,
-    write: (sid, data) => writePty(sid, data, ptyWriteOptions),
-    deliverText: (sid, text) => deliverBulkText(sid, text, { deliveryContext }),
-    submit: (sid) => writePty(sid, getSubmitSuffix(sid), ptyWriteOptions),
+    write: (sid, data) => writePty(sid, data, ptyWriteOptions, checked),
+    deliverText: (sid, text) => deliverBulkText(sid, text, { deliveryContext, checked }),
+    submit: (sid) => writePty(sid, getSubmitSuffix(sid), ptyWriteOptions, checked),
   });
 }

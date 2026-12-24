@@ -3,6 +3,8 @@ import { ref } from 'vue';
 import { state } from '../state.js';
 import { resolveChipbarTemplates } from '../chipbar-templates.js';
 import { executeSequenceForSession } from '../bindings.js';
+import { parseSequence } from '../../src/input/sequence-parser.js';
+import { useToast } from '../composables/useToast.js';
 import { savePlanEdits, type PlanEdits } from '../plans/plan-save.js';
 import { configClient, plansClient } from '../ipc/clients.js';
 import type { PlanClaims } from '../plans/plan-team.js';
@@ -51,7 +53,16 @@ export const useChipBarStore = defineStore('chip-bar', () => {
     const sessionId = activeSessionId.value;
     if (!sessionId) return;
     const resolved = resolveChipbarTemplates(sequence, buildTemplateContext(sessionId, inboxDir.value));
-    await executeSequenceForSession(sessionId, resolved);
+    // A chip of keys only may be there to answer a prompt; one that types text must not.
+    if (!parseSequence(resolved).some(action => action.type === 'text')) {
+      await executeSequenceForSession(sessionId, resolved);
+      return;
+    }
+    try {
+      await executeSequenceForSession(sessionId, resolved, { textWritten: false });
+    } catch (error) {
+      useToast().addToast({ message: error instanceof Error ? error.message : String(error), type: 'error' });
+    }
   }
 
   async function openPlan(planId: string, ownerSession?: string): Promise<void> {

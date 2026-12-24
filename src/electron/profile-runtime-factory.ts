@@ -237,6 +237,11 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
       try { return configLoader.resolveCliType(cliType)?.id ?? cliType; }
       catch { return cliType; }
     },
+    async (sessionId, sequence) => {
+      await deliverPromptSequenceToSession({
+        sessionId, text: sequence, rawSequence: true, impliedSubmit: false, ptyManager, sessionManager, configLoader,
+      });
+    },
   );
   // MQTT payloads are untrusted: both paths deliver them literally (no key tokens) and in the background.
   const mqttTriggerManager = new MqttTriggerManager({

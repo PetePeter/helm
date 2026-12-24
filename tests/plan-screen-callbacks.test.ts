@@ -203,6 +203,29 @@ describe('plan screen window-keyed callbacks', () => {
     expect(popoutOpener).toHaveBeenCalled();
   });
 
+  it('leaves the plan and its editor alone when the session refuses the work', async () => {
+    const mod = await getModule();
+    const { SendRefusedError } = await import('../renderer/checked-send.js');
+    const opener = vi.fn();
+    const closer = vi.fn();
+    mod.setPlanEditorOpener(opener);
+    mod.setItemEditorCloser(closer);
+    mockPlanList.mockResolvedValue([planItem('a', 'a', 'ready')]);
+    mockPlanDeps.mockResolvedValue([]);
+    mockComputeLayout.mockReturnValue(fakeLayout(['a']));
+    mockWriteTempContent.mockResolvedValue({ success: true, path: 'C:\\temp\\plan.txt' });
+    mockDeliverPromptSequence.mockRejectedValue(new SendRefusedError('One is waiting for a choice', false));
+    await mod.showPlanScreen('/test/dir');
+    mod.handlePlanScreenAction('A');
+    closer.mockClear();
+
+    await opener.mock.calls[0].find((arg: any) => arg?.onApply).onApply();
+
+    expect(mockPlanApply).not.toHaveBeenCalled();
+    expect(closer).not.toHaveBeenCalled();
+    expect(mod.planScreenState.notice).toContain('One is waiting for a choice');
+  });
+
   it('offers suggestion decisions and confirms Reject before calling the write', async () => {
     const mod = await getModule();
     const opener = vi.fn();

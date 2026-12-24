@@ -11,7 +11,8 @@ const { mockDeliverBulkText, mockGetTerminalManager } = vi.hoisted(() => ({
   mockGetTerminalManager: vi.fn().mockReturnValue(null),
 }));
 
-vi.mock('../renderer/paste-handler.js', () => ({
+vi.mock('../renderer/paste-handler.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../renderer/paste-handler.js')>()),
   deliverBulkText: mockDeliverBulkText,
 }));
 

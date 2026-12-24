@@ -333,7 +333,13 @@ Recovery never presses Enter at an open prompt. How long a delivery waits depend
 | Helm's own notices (factory, ComfyUI result, walkthrough intake) | 10 min | The caller is answered at once; a drop is logged |
 | Scheduled task into a session | 10 min | The run is "failed" with the reason in its history; a repeating task goes on |
 | Handover note | 10 min | The terminal lock opens so the user can answer; then "Handover lost" |
-| MQTT trigger, spawn context | 10 min | A log line |
+| Start-up rename and init items | 10 min, then the rest is skipped | A log line; the first prompt still gets its own try |
+| First prompt of a new session | 10 min | The session that created it gets a message, else the user a notification |
+| MQTT trigger | 10 min | The user gets a notification, at most one per rule in 10 min |
+| Resume of a `wait-until` pattern rule | 10 min | The user gets a notification |
+| `send-text` pattern rule | Never: often written to answer a prompt | - |
+| Draft sent to the terminal, plan apply, chip with text | Not at all | A notice with the reason; the draft keeps its text, the plan is not applied |
+| The user's typing and paste, gamepad bindings, chips of keys only | Never: they may be the answer | - |
 | Clear and export commands, the note after a clear, system reminders, voice to the operator | 10 s | An error to the caller |
 | Queued compact, and the clear a quick compact queued | 10 min | The caller was answered "queued"; the user gets a "Compact given up" notification |
 | Quick compact | Not at all | An error before its first Esc; the session is left as it was. The compact of a factory role is one too |
@@ -345,6 +351,11 @@ A handover note belongs to its clear or compact command (`HandoverDelivery.armFo
 other messages queue behind it, but its clocks start only once the command is submitted. While the command waits
 at a prompt the terminal lock is open. A command that is given up takes its note with it, so the note never lands
 in the old context. A quick compact reads the screen when it is called and again right before its first Esc.
+
+The renderer asks for the check per write: `refuseAtPrompt` on `pty:write`, set by a sender that passes `checked`
+(`renderer/checked-send.ts`). It costs one screen read per write. A refused write throws `SendRefusedError`.
+Rename and init items use the same `ChoicePromptHold` in their guard (`session-reload-prompt.ts`), since they
+hold the delivery lock themselves. A notice about lost text gives the reason, never the text.
 
 When the CLI quits at the prompt, the waiting message and everything queued behind it are dropped, and
 later messages too until a CLI is up again: only the bare shell is left. A CLI that quits turns paste mode
@@ -359,8 +370,10 @@ is left in the input box and the error says so. API tools are not checked: they 
 
 Known limits: a question without an option list, or with text below its key hints, is not recognised.
 A numbered draft in the input box can look like a prompt, which is why every wait has a limit. A screen
-that cannot be read counts as no prompt. Not checked yet: the rename and init items typed at start-up, pattern
-rules, text the renderer sends, and the Esc of the ETA overrun and the keep-warm sleep. An open prompt looks like
+that cannot be read counts as no prompt. Not checked yet:
+the Esc of the ETA overrun and the keep-warm sleep. A draft whose Enter was held back is in the input box and
+still in the pad: sending it again doubles it. A resume that already waits cannot be cancelled from its chip.
+A notification shows nothing on the desktop while its session is focused or the screen is locked. An open prompt looks like
 silence, so a compact queued in mid-turn can start to wait at it, and is typed right after the answer while the
 turn goes on. A killed CLI is not noticed when it dies without a wait before the write, or in the second or two
 between the snapshot and the write, nor when the user started it by hand in a plain shell session. When its dead

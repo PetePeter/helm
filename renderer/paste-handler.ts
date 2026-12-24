@@ -18,6 +18,7 @@ import { getTerminalManager } from './runtime/terminal-provider.js';
 import { state } from './state.js';
 import { resolveCliTypeRecord } from './utils.js';
 import { keyboardClient, terminalClient } from './ipc/clients.js';
+import { SendRefusedError, type CheckedSend } from './checked-send.js';
 import {
   buildPastePayload,
   BRACKETED_PASTE_POLL_MS,
@@ -108,21 +109,26 @@ function getConfiguredSubmitSuffix(sessionId: string, withReturn?: boolean, over
   return configured ? parseSubmitSuffix(configured) : '\r';
 }
 
-function getPtyWriteOptions(deliveryContext: DeliveryContext): PtyWriteOptions | undefined {
+export function getPtyWriteOptions(deliveryContext: DeliveryContext): PtyWriteOptions | undefined {
   return deliveryContext === 'background' ? { inputOrigin: 'programmatic' } : undefined;
 }
 
-async function writePty(sessionId: string, data: string, options?: PtyWriteOptions): Promise<void> {
-  if (options) {
+/** Throws SendRefusedError when a checked send could not be written; any other write is best effort. */
+export async function writePty(sessionId: string, data: string, options?: PtyWriteOptions, checked?: CheckedSend): Promise<void> {
+  if (checked) {
+    const result = await terminalClient.ptyWrite(sessionId, data, { ...options, refuseAtPrompt: true });
+    if (result?.success === false) throw new SendRefusedError(result.error ?? 'the terminal took no input', checked.textWritten);
+    checked.textWritten = true;
+  } else if (options) {
     await terminalClient.ptyWrite(sessionId, data, options);
   } else {
     await terminalClient.ptyWrite(sessionId, data);
   }
 }
 
-async function writePtySubmitSuffix(sessionId: string, suffix: string, options?: PtyWriteOptions): Promise<void> {
+async function writePtySubmitSuffix(sessionId: string, suffix: string, options?: PtyWriteOptions, checked?: CheckedSend): Promise<void> {
   if (!suffix) return;
-  await writePty(sessionId, suffix, options);
+  await writePty(sessionId, suffix, options, checked);
 }
 
 /**
@@ -171,7 +177,7 @@ export async function deliverViaClipboardPaste(text: string): Promise<void> {
  * became clear nothing configured them and each was a slower, focus-sensitive
  * path to the same PTY.
  */
-export async function deliverBulkText(sessionId: string, text: string, options?: { withReturn?: boolean; submitSuffix?: string; deliveryContext?: DeliveryContext }): Promise<void> {
+export async function deliverBulkText(sessionId: string, text: string, options?: { withReturn?: boolean; submitSuffix?: string; deliveryContext?: DeliveryContext; checked?: CheckedSend }): Promise<void> {
   const session = state.sessions.find(s => s.id === sessionId);
   const suffix = getConfiguredSubmitSuffix(sessionId, options?.withReturn, options?.submitSuffix);
   const deliveryContext = options?.deliveryContext ?? 'interactive';
@@ -179,7 +185,7 @@ export async function deliverBulkText(sessionId: string, text: string, options?:
 
   // Submit-only: no text but submitSuffix present.
   if (!text && suffix) {
-    await writePtySubmitSuffix(sessionId, suffix, ptyWriteOptions);
+    await writePtySubmitSuffix(sessionId, suffix, ptyWriteOptions, options?.checked);
     return;
   }
 
@@ -202,7 +208,7 @@ export async function deliverBulkText(sessionId: string, text: string, options?:
     bracketedPasteEnabled = await waitForBracketedPasteReady(view!, BRACKETED_PASTE_READY_BUDGET_MS);
   }
 
-  await writePty(sessionId, buildPastePayload(text, bracketedPasteEnabled), ptyWriteOptions);
+  await writePty(sessionId, buildPastePayload(text, bracketedPasteEnabled), ptyWriteOptions, options?.checked);
   await settleBeforeSubmit(suffix);
-  await writePtySubmitSuffix(sessionId, suffix, ptyWriteOptions);
+  await writePtySubmitSuffix(sessionId, suffix, ptyWriteOptions, options?.checked);
 }

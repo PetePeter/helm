@@ -3,6 +3,7 @@ import type { PatternRule } from '../config/loader.js';
 import { parseScheduledTime } from '../utils/time-parser.js';
 import { parseSequence, type SequenceAction } from '../input/sequence-parser.js';
 import { actionToPtyData } from '../input/sequence-executor.js';
+import { lostAtPromptReason, type LostAtPromptEvent } from './startup-prompt-routing.js';
 import logger from '../utils/logger.js';
 
 // ============================================================================
@@ -78,7 +79,7 @@ export function findRegexMatch(text: string, regex: RegExp): RegExpMatchArray | 
  * For each matching rule:
  * - 'send-text'  → immediately calls ptyWriteFn(sessionId, sequence)
  * - 'wait-until' → parses a scheduled time (from capture group or fixed waitMs),
- *                  sets a timer, then calls ptyWriteFn at the scheduled time
+ *                  sets a timer, then hands the sequence to deliverResumeFn, which may wait at an open prompt
  * - 'restart'    → hands the session to the restart handler (kill + resume in place)
  *
  * Deduplication: each rule fires at most once per session per cooldownMs window.
@@ -89,11 +90,13 @@ export function findRegexMatch(text: string, regex: RegExp): RegExpMatchArray | 
  *  - 'schedule-created'   (ScheduleCreatedEvent)   — wait-until scheduled
  *  - 'schedule-fired'     (ScheduleFiredEvent)     — timer fired, sequence sent
  *  - 'schedule-cancelled' (ScheduleCancelledEvent) — timer cancelled
+ *  - 'resume-undelivered' (LostAtPromptEvent)      — the resume was given up at an open prompt
  */
 export class PatternMatcher extends EventEmitter {
   private readonly ptyWriteFn: (sessionId: string, data: string) => void | Promise<void>;
   private readonly getPatternsFn: (cliType: string) => PatternRule[];
   private readonly resolveCliTypeFn: (cliType: string) => string;
+  private readonly deliverResumeFn: (sessionId: string, sequence: string) => void | Promise<void>;
 
   private restartFn?: (sessionId: string) => void | Promise<void>;
   private pendingSchedules: Map<string, PendingSchedule> = new Map();
@@ -103,16 +106,21 @@ export class PatternMatcher extends EventEmitter {
    * @param resolveCliTypeFn Maps a CLI type reference to its canonical id. Without
    *   it, a session stored under a legacy slug and one stored under the uuid would
    *   each get their own regex-cache entry for the same rules.
+   * @param deliverResumeFn Sends the sequence of a wait-until rule. Nobody is looking when it comes due, so unlike
+   *   a send-text rule, often written to answer a prompt, it must not answer one. Default: written as send-text is.
    */
   constructor(
     ptyWriteFn: (sessionId: string, data: string) => void | Promise<void>,
     getPatternsFn: (cliType: string) => PatternRule[],
     resolveCliTypeFn: (cliType: string) => string = (cliType) => cliType,
+    deliverResumeFn?: (sessionId: string, sequence: string) => void | Promise<void>,
   ) {
     super();
     this.ptyWriteFn = ptyWriteFn;
     this.getPatternsFn = getPatternsFn;
     this.resolveCliTypeFn = resolveCliTypeFn;
+    this.deliverResumeFn = deliverResumeFn
+      ?? ((sessionId, sequence) => ptyWriteFn(sessionId, this.sequenceToString(parseSequence(sequence))));
   }
 
   /** Restarting needs the profile's recycle-bin restorer, which is wired after construction. */
@@ -292,10 +300,10 @@ export class PatternMatcher extends EventEmitter {
       this.pendingSchedules.delete(sessionId);
       const seq = rule.onResume ?? '';
       if (seq) {
-        const actions = parseSequence(seq);
-        const output = this.sequenceToString(actions);
-        Promise.resolve(this.ptyWriteFn(sessionId, output)).catch((err) => {
-          logger.error(`[PatternMatcher] scheduled ptyWriteFn failed:`, err);
+        Promise.resolve(this.deliverResumeFn(sessionId, seq)).catch((err) => {
+          logger.error(`[PatternMatcher] scheduled resume failed:`, err);
+          const reason = lostAtPromptReason(err);
+          if (reason) this.emit('resume-undelivered', { sessionId, reason } satisfies LostAtPromptEvent);
         });
       }
       this.emit('schedule-fired', { sessionId } satisfies ScheduleFiredEvent);

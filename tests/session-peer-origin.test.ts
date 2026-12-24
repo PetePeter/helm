@@ -96,7 +96,7 @@ describe('spawnConfiguredSession — peer origin', () => {
       params: {
         ptyManager: { spawn: vi.fn(() => ({ pid: 7 })), write: vi.fn() } as any,
         sessionManager: {
-          addSession, updateSession: vi.fn(), hasSession: vi.fn(() => false),
+          addSession, updateSession: vi.fn(), hasSession: vi.fn(() => false), getSession: vi.fn(() => null),
           getSpawnCwdContext: () => ({ userProfileId: '1', projectStore }),
         } as any,
         sessionId: 'sess-peer',

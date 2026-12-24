@@ -153,8 +153,13 @@ noisy session cannot silence a rule for the others.
   **fixed `waitMs`**. If neither yields a time, nothing is scheduled.
 - **One pending schedule per session.** A new schedule replaces any previous one for
   that session — the most recent instruction from the CLI wins.
-- On fire: `onResume` is parsed as a sequence and written to the PTY, and
-  `schedule-fired` is emitted.
+- On fire: `onResume` goes out as a sequence through the normal delivery, and
+  `schedule-fired` is emitted. `{Enter}` is a real key press after the text, not part of
+  the paste, and `{Wait N}` pauses. No Enter is added that the rule does not name.
+- A resume waits up to 10 min while a permission or choice prompt is open, then it is given
+  up and the user is notified ([Open choice prompts](terminal-architecture.md)). A
+  `send-text` rule does not wait: it is often written to answer a prompt. Once a resume
+  waits, its chip is gone and it cannot be cancelled.
 - `cancelSchedule(sessionId)` clears the timer and emits `schedule-cancelled`.
 - `removeSession(sessionId)` (session closed) cancels the schedule *and* drops the
   cooldown state.
@@ -163,7 +168,7 @@ noisy session cannot silence a rule for the others.
 
 ### Sequence conversion
 
-`sequenceToString()` flattens parsed actions into a single PTY string: `text` is
+For `send-text`, `sequenceToString()` flattens parsed actions into a single PTY string: `text` is
 appended verbatim, `key` and `combo` go through `actionToPtyData()`. `wait` and
 modifier actions are **ignored** here — this is a fire-and-forget suffix write, not
 a timed playback, so there is nothing to pause between.
@@ -174,8 +179,9 @@ a timed playback, so there is nothing to pause between.
 |---|---|---|
 | `pattern-matched` | `{ sessionId, cliType, ruleIndex, matchedText }` | Any rule matches |
 | `schedule-created` | `{ sessionId, scheduledAt, ruleIndex }` | A `wait-until` rule scheduled a resume |
-| `schedule-fired` | `{ sessionId }` | The timer fired and `onResume` was sent |
+| `schedule-fired` | `{ sessionId }` | The timer fired; `onResume` is sent, or waits at an open prompt |
 | `schedule-cancelled` | `{ sessionId }` | Cancelled by the user, session close, or replacement |
+| `resume-undelivered` | `{ sessionId, reason }` | The resume was given up at an open prompt |
 
 ## IPC channels
 

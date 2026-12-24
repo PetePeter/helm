@@ -3,6 +3,7 @@ import type { PlanDependency, PlanItem, PlanSequence } from '../../src/types/pla
 import type { LayoutNode, LayoutResult } from './plan-layout.js';
 import { computeLayout } from './plan-layout.js';
 import { deliverPromptSequence } from '../sequence-delivery.js';
+import { SendRefusedError } from '../checked-send.js';
 import { navigatePlanList, planListState, type PlanListSource } from './plan-list-state.js';
 import { moveArchiveSelection, toggleArchiveRow } from './plan-archive-state.js';
 import { visibleIdsOf } from './plan-list-model.js';
@@ -791,7 +792,7 @@ async function handleApplyFromCanvas(item: PlanItem): Promise<void> {
       return;
     }
 
-    await deliverPromptSequence(targetSessionId, `work for you to do is here: ${result.path}{Send}`);
+    await deliverPromptSequence(targetSessionId, `work for you to do is here: ${result.path}{Send}`, { checked: { textWritten: false } });
     if (item.status === 'ready') {
       await plansClient.planApply(item.id);
     }
@@ -803,6 +804,7 @@ async function handleApplyFromCanvas(item: PlanItem): Promise<void> {
     await refreshCanvas();
   } catch (err) {
     console.error('[PlanScreen] Apply failed:', err);
+    if (err instanceof SendRefusedError) showBriefNotice(err.message);
   }
 }
 

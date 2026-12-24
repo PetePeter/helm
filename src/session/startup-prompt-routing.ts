@@ -1,5 +1,6 @@
 import type { SessionInfo } from '../types/session.js';
 import type { StartupCliExitedEvent, StartupPromptBlockedEvent } from './startup-prompt-watcher.js';
+import { ChoicePromptOpenError, CliExitedAtChoiceError } from './choice-prompt-hold.js';
 import { logger } from '../utils/logger.js';
 
 export interface StartupPromptRoutingDependencies {
@@ -26,6 +27,28 @@ export async function routeStartupExit(
 ): Promise<void> {
   const message = `Session ${event.sessionId} (${event.cliType}) exited during startup; its first prompt was not delivered. Restart the session to retry.`;
   await routeToCreator(event, message, 'CLI exited at startup', dependencies);
+}
+
+/** Text Helm sent by itself was given up at an open permission or choice prompt. Holds the reason, never the text. */
+export interface LostAtPromptEvent {
+  sessionId: string;
+  reason: string;
+}
+
+/** Why a delivery was lost at an open prompt; null for any other failure. */
+export function lostAtPromptReason(error: unknown): string | null {
+  return error instanceof ChoicePromptOpenError || error instanceof CliExitedAtChoiceError ? error.message : null;
+}
+
+/** The first prompt of a session never went in: its creator handed out that work, so it is told first. */
+export async function routeLostContext(
+  event: LostAtPromptEvent,
+  dependencies: StartupPromptRoutingDependencies,
+): Promise<void> {
+  const session = dependencies.getSession(event.sessionId);
+  if (!session) return; // Closed meanwhile: nobody waits for it.
+  const message = `The first prompt of session ${event.sessionId} was given up: ${event.reason}`;
+  await routeToCreator({ sessionId: event.sessionId, creatorSessionId: session.createdBySessionId }, message, 'First prompt not delivered', dependencies);
 }
 
 async function routeToCreator(

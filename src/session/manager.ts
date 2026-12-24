@@ -7,6 +7,7 @@ import { normalizeProjectPath } from './project-identity.js';
 import { normalizeMissionBarHeight, normalizeMissionText, isSessionMission } from './mission.js';
 import type { SessionMission } from '../types/session.js';
 import type { RoleDefinition } from '../types/factory.js';
+import type { LostAtPromptEvent } from './startup-prompt-routing.js';
 
 /** Window over which field updates are coalesced into a single sessions.yaml write. */
 export const PERSIST_COALESCE_MS = 1000;
@@ -109,6 +110,11 @@ export class SessionManager extends EventEmitter {
   /** Publish transient spawn context before the CLI can emit its first output. */
   notifySessionStarting(event: Omit<SessionStartingEvent, 'timestamp'>): void {
     this.emit('session:starting', { ...event, timestamp: Date.now() } satisfies SessionStartingEvent);
+  }
+
+  /** The first prompt of a session was given up at an open permission or choice prompt. */
+  notifySessionContextLost(sessionId: string, reason: string): void {
+    this.emit('session:context-lost', { sessionId, reason } satisfies LostAtPromptEvent);
   }
 
   /** Release observers armed by notifySessionStarting when the CLI launch fails. */

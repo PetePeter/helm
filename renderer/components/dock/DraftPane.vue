@@ -20,6 +20,7 @@ import { useComposerDiagnostics } from '../../composables/useComposerDiagnostics
 import { useTimeActivity } from '../../composables/useTimeActivity.js';
 import { DRAFT_MAX_BYTES, type DraftSend } from '../../../src/types/draft.js';
 import { deliverBulkText } from '../../paste-handler.js';
+import { SendRefusedError } from '../../checked-send.js';
 
 const appStore = useAppStore();
 const chatStore = useChatStore();
@@ -35,6 +36,8 @@ const view = ref<'draft' | 'history'>('draft');
 const history = ref<DraftSend[]>([]);
 const historyError = ref('');
 const copyStatus = ref('');
+/** Why the last send did not go out; the pad keeps its text. */
+const sendError = ref('');
 
 async function loadHistory(sessionId: string): Promise<void> {
   historyError.value = '';
@@ -49,6 +52,7 @@ async function loadHistory(sessionId: string): Promise<void> {
 watch(() => state.activeSessionId, sessionId => {
   history.value = [];
   copyStatus.value = '';
+  sendError.value = '';
   view.value = 'draft';
   if (sessionId) void loadHistory(sessionId);
 }, { immediate: true });
@@ -116,11 +120,18 @@ async function send(): Promise<void> {
   const sessionId = state.activeSessionId;
   const prompt = text.value;
   if (!sessionId || !prompt.trim() || appStore.activeSession?.frozen) return;
+  sendError.value = '';
   const via = sendViaChat.value ? 'chat' : 'cli';
   if (via === 'chat') {
     if (!await chatStore.sendText(sessionId, prompt)) return;
   } else {
-    await deliverBulkText(sessionId, prompt, { withReturn: true });
+    try {
+      await deliverBulkText(sessionId, prompt, { withReturn: true, checked: { textWritten: false } });
+    } catch (error) {
+      if (!(error instanceof SendRefusedError)) throw error;
+      if (state.activeSessionId === sessionId) sendError.value = error.message;
+      return;
+    }
   }
   try {
     const entries = await window.helm.sessions.draftRecordSend(sessionId, prompt, via);
@@ -184,6 +195,7 @@ function onKeydown(event: KeyboardEvent): void {
     ></textarea>
     <footer class="draft-pane__status">
       <span v-if="error" class="draft-pane__error" role="alert">{{ error }}</span>
+      <span v-else-if="sendError" class="draft-pane__error" role="alert" data-draft-send-error>{{ sendError }}</span>
       <span v-else>{{ status }}</span>
       <span class="draft-pane__size" :class="{ 'is-over': bytes > DRAFT_MAX_BYTES }">{{ size }}</span>
       <AppButton variant="primary" size="sm"

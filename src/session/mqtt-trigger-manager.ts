@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import mqtt, { type MqttClient } from 'mqtt';
 import { logger } from '../utils/logger.js';
 import { assertTopicFilter, payloadShape, renderTriggerPrompt, topicMatches } from './mqtt-trigger.js';
+import { lostAtPromptReason, type LostAtPromptEvent } from './startup-prompt-routing.js';
 import type {
   CreateMqttRuleParams, MqttBrokerConfig, MqttConnectionStatus, MqttRule, MqttRuleTarget,
   MqttTopicInfo, MqttTriggerState, UpdateMqttRuleParams,
@@ -21,6 +22,11 @@ export const DEFAULT_DISCOVER_MS = 3_000;
 export const MAX_DISCOVER_MS = 30_000;
 const MAX_DISCOVER_TOPICS = 500;
 const MAX_SAMPLE_CHARS = 500;
+/** A busy topic can lose a message every few seconds at one open prompt: the user is told once in this time per rule. */
+const LOST_NOTICE_INTERVAL_MS = 10 * 60_000;
+
+/** 'undelivered': a rule's prompt was given up at an open permission or choice prompt. */
+export interface MqttUndeliveredEvent extends LostAtPromptEvent { ruleName: string }
 
 export interface MqttSpawnRequest {
   cliType: string;
@@ -61,6 +67,7 @@ export class MqttTriggerManager extends EventEmitter {
   private subscribed = new Set<string>();
   private status: MqttConnectionStatus = 'disabled';
   private readonly now: () => number;
+  private readonly lostNoticeAt = new Map<string, number>();
 
   constructor(private readonly deps: MqttTriggerDeps) {
     super();
@@ -205,9 +212,20 @@ export class MqttTriggerManager extends EventEmitter {
         this.emit('triggered', { ruleId: rule.id, topic, sessionId });
       } catch (err) {
         logger.error(`[MqttTrigger] Rule "${rule.name}" failed on ${topic}: ${err instanceof Error ? err.message : err}`);
+        this.reportLost(rule, err);
       }
       this.save();
     }));
+  }
+
+  private reportLost(rule: MqttRule, error: unknown): void {
+    const reason = lostAtPromptReason(error);
+    const sessionId = boundSessionId(rule);
+    if (!reason || !sessionId) return;
+    const last = this.lostNoticeAt.get(rule.id);
+    if (last !== undefined && this.now() - last < LOST_NOTICE_INTERVAL_MS) return;
+    this.lostNoticeAt.set(rule.id, this.now());
+    this.emit('undelivered', { ruleName: rule.name, sessionId, reason } satisfies MqttUndeliveredEvent);
   }
 
   private async fire(rule: MqttRule, prompt: string): Promise<string> {

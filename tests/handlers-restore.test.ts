@@ -184,6 +184,8 @@ vi.mock('../src/session/pattern-matcher.js', () => ({
   PatternMatcher: vi.fn(function (this: any) {
     this.setRestartHandler = vi.fn();
     this.processOutput = vi.fn();
+    this.on = vi.fn();
+    this.off = vi.fn();
   }),
 }));
 

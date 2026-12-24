@@ -1,5 +1,6 @@
 import { executeSequenceString } from '../input/sequence-executor.js';
 import { logger } from '../utils/logger.js';
+import { ChoicePromptOpenError } from './choice-prompt-hold.js';
 import { SUBMIT_SETTLE_DELAY_MS } from './delivery-context.js';
 import { CliExitedError } from './startup-prompt-gate.js';
 import type { SequenceListItem } from '../config/loader.js';
@@ -40,6 +41,8 @@ export function scheduleInitialPrompt(
   }
 
   let cancelled = false;
+  /** A step waited its full time at an open prompt: the steps after it are skipped instead of waiting as long again. */
+  let gaveUpAtPrompt = false;
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
   /** Only the bare shell is left, and it would run whatever came next. */
@@ -67,6 +70,7 @@ export function scheduleInitialPrompt(
       });
     } catch (error) {
       if (abortIfCliExited(error)) return;
+      if (error instanceof ChoicePromptOpenError) gaveUpAtPrompt = true;
       // A failing init sequence must not swallow completion: whatever the
       // caller queued behind the prompt (a context prompt, a scheduled task's
       // prompt) is the payload the session actually exists to receive.
@@ -104,6 +108,7 @@ export function scheduleInitialPrompt(
         else await writeToPty(sessionId, '\r');
       } catch (error) {
         if (abortIfCliExited(error)) return;
+        if (error instanceof ChoicePromptOpenError) gaveUpAtPrompt = true;
         // Like an init item, an optional rename must not strand the role prompt.
         logger.warn(`[InitialPrompt] Rename failed for session ${sessionId}: ${error}`);
       }
@@ -115,6 +120,10 @@ export function scheduleInitialPrompt(
 
       for (const item of promptItems) {
         if (cancelled) break;
+        if (gaveUpAtPrompt) {
+          logger.warn(`[InitialPrompt] Remaining init items skipped for session ${sessionId}: a prompt stayed open`);
+          break;
+        }
         if (!item) continue;
         await runExclusive(() => executeItem(item));
       }

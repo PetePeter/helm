@@ -10,7 +10,8 @@ import { parseSequence, formatSequencePreview } from '../src/input/sequence-pars
 import { executeSequenceString, keyToPtySequence, comboToPtySequence } from '../src/input/sequence-executor.js';
 import type { Binding } from '../src/config/loader.js';
 import { getTerminalManager } from './runtime/terminal-provider.js';
-import { deliverBulkText } from './paste-handler.js';
+import type { CheckedSend } from './checked-send.js';
+import { deliverBulkText, writePty } from './paste-handler.js';
 import { configClient, keyboardClient, terminalClient, toolsClient } from './ipc/clients.js';
 import { createVoiceTalkHolds } from './voice/voice-talk-binding.js';
 import { useVoiceCall } from './composables/useVoiceCall.js';
@@ -223,7 +224,8 @@ async function executeCliBinding(button: string, binding: Binding, target: Bindi
   }
 }
 
-export async function executeSequenceForSession(sessionId: string, input: string): Promise<void> {
+/** `checked`: refused at an open prompt, by a thrown SendRefusedError. A gamepad binding goes to one unchecked. */
+export async function executeSequenceForSession(sessionId: string, input: string, checked?: CheckedSend): Promise<void> {
   if (!terminalClient.ptyWrite) {
     console.warn('[Renderer] executeSequenceForSession — ptyWrite not available');
     return;
@@ -235,8 +237,8 @@ export async function executeSequenceForSession(sessionId: string, input: string
   await executeSequenceString({
     sessionId,
     input,
-    write: (sid, data) => terminalClient.ptyWrite(sid, data),
-    deliverText: (sid, text) => deliverBulkText(sid, text),
+    write: (sid, data) => writePty(sid, data, undefined, checked),
+    deliverText: (sid, text) => (checked ? deliverBulkText(sid, text, { checked }) : deliverBulkText(sid, text)),
   });
 }
 
