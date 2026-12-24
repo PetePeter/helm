@@ -19,10 +19,11 @@ import { TerminalReplayBuffer } from './terminal-replay-buffer.js';
 import { TerminalOutputBuffer, type TerminalOutputMode, type TerminalTail } from './terminal-output-buffer.js';
 import { TerminalScreenBuffer, type TerminalScreenTail } from './terminal-screen-buffer.js';
 import { FreshPtyTrees } from './pty-tree-end.js';
+import { guardPidKill } from './pty-safe-kill.js';
 import { ParentProbe } from './process-parents.js';
 import { launchesPlainShell } from './startup-prompt-gate.js';
 
-/** All the waiting a quit does for terminals. Below 5 s: app-quit.ts caps the cleanup there, and node-pty then kills by bare pid. */
+/** All the waiting a quit does for terminals. Below 5 s: app-quit.ts caps the whole cleanup there. */
 const CLOSE_LIMIT_MS = 3_000;
 /** Until then terminals close in turn. The rest close together and have what is left of the limit. */
 const CLOSE_IN_TURN_MS = 2_000;
@@ -174,7 +175,9 @@ export class PtyManager extends EventEmitter {
       this.factory = {
         spawn: (file, args, opts) => {
           const pty = esmRequire('node-pty');
-          return pty.spawn(file, args, opts);
+          const terminal = pty.spawn(file, args, opts);
+          guardPidKill(terminal);
+          return terminal;
         },
       };
     }

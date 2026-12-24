@@ -436,6 +436,14 @@ A process whose own parent had already exited cannot be linked and is left. What
 with its pid. Later closes, plain Shell sessions, app quit and macOS/Linux just close the terminal, so
 programs a session started on purpose can outlive it.
 
+node-pty's `kill()` also ends, by bare pid, the processes a helper lists on the console. A normal shell is
+gone before the helper looks, and node-pty then killed its old pid 5 s later, whoever had it by then. So
+`guardPidKill` (`src/session/pty-safe-kill.ts`) uses the list only while the shell's exit is unreported: node-pty
+holds the shell's handle while it runs, so Windows cannot reuse the pid. That cuts the window for a reused pid
+from 5 s to a few ms, not to zero: the handle closes just before the exit is reported, and a listed process can
+end before the kill. Without a list the closed console ends its processes itself; Windows gives each one that
+ignores the close about 5 s.
+
 ## Closing the terminals at quit
 
 node-pty 1.1.0 crashes the process when a terminal exits while Node shuts down, or, without the
