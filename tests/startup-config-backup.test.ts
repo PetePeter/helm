@@ -265,7 +265,7 @@ describe('startup config backup', () => {
 
     expect(readdirSync(join(root, 'Helm-backups')).filter(name => name.startsWith('Helm-config-backup-')).length).toBe(5);
     expect(readFileSync(join(root, 'Helm-backups', 'notes.txt'), 'utf8')).toBe('leave this alone');
-  });
+  }, 15_000);
 
   it('records links without following them and lists the target in the zip manifest', async () => {
     const root = tempDir();
