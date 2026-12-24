@@ -61,6 +61,7 @@ import com.potatomotato.helm.ui.control.ActionNoticeBar
 import com.potatomotato.helm.ui.keyboard.KeyboardFocusState
 import com.potatomotato.helm.ui.keyboard.KeyboardWorkspaceHost
 import com.potatomotato.helm.ui.operator.withoutOperator
+import com.potatomotato.helm.ui.pairing.provenLink
 import com.potatomotato.helm.ui.plans.TaskLinks
 import com.potatomotato.helm.ui.plans.PlanScope
 import com.potatomotato.helm.ui.plans.PlanSpawn
@@ -77,10 +78,14 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
     val keyboardFocus = remember { KeyboardFocusState() }
     val pttBindingStore = remember(context) { sharedPttKeyBindingStore(context) }
     val saveableStateHolder = rememberSaveableStateHolder()
-    val linkState by HelmLink.state.collectAsState()
+    val transport by HelmLink.state.collectAsState()
+    val pairing by HelmPairing.state.collectAsState()
+    val linkState = provenLink(transport, pairing)
+    val links by client.links.collectAsState()
     val sessions by client.sessions.state.sessions.collectAsState()
     val contextObservations by client.sessions.state.contextObservations.collectAsState()
     val reach by client.sessions.state.reach.collectAsState()
+    val sessionsCurrent by client.sessions.state.current.collectAsState()
     val factories by client.sessions.factories.factories.collectAsState()
     val threads by client.sessions.chats.threads.collectAsState()
     val pulls by client.sessions.chats.pulls.collectAsState()
@@ -186,8 +191,9 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
         hidesAll = listedSessions.isEmpty() && unfilteredSessions.isNotEmpty(),
         onSelect = { homeState.sessionListFilter = it; filterStore.save(it) },
     )
-    // Keep the old non-empty guard so restore does not discard a selection before data arrives.
-    homeState.clearMissingSession(open != null, sessions.isNotEmpty())
+    // Only a list that is up to date proves a session gone: the one a notification just opened can be
+    // newer than the held list. The non-empty guard is for a desktop that lists nothing mid-restart.
+    homeState.clearMissingSession(open != null, listIsProof = sessionsCurrent && sessions.isNotEmpty())
 
     // THE ONE PLACE SCOPE IS RESOLVED. Everything below — the effects that pull
     // and the composables that draw — works from these two values and never asks
@@ -359,6 +365,7 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
             pulls = pulls,
             artifactPulls = artifactPulls,
             linkState = linkState,
+            links = links,
             capabilities = capabilities,
             clis = clis,
             directories = directories,
@@ -397,6 +404,7 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
             sessionFilter = sessionFilterUi,
             contextHistories = contextHistories,
             linkState = linkState,
+            links = links,
             reach = reach,
             unreadCounts = unreadCounts,
             capabilities = capabilities,

@@ -48,8 +48,7 @@ removes.
   ticker when it does not fit (`MissionTicker`), so each row says what the
   session is for at a glance; with system animations off it holds still.
   Back from a chat the list stands where it was left; one row that moved meanwhile does not take the
-  list along (`SessionListPlace`). A reconnect replaces the home screen for a moment; `PairingGate` keeps
-  the open chat and the list's place through it.
+  list along (`SessionListPlace`). It also stays through a [reconnect](#a-reconnect-and-the-open-screen).
   A huddle's workers are one row ([below](#a-huddle-in-the-session-list)).
 - **PC stats** — a row directly under the Sessions header (`ui/sessions/PcStatsRow.kt`): how busy the
   linked PC is, not the phone ([pc-stats.md](pc-stats.md)). CPU and RAM with a graph of the last 2 hours,
@@ -304,6 +303,39 @@ The visual design lives as an attachment on the screen plans (P-0740 and
 siblings) and deliberately has no copy in this repo — one source of truth,
 nothing to drift. Where the mockup and a plan's prose disagree about an
 interaction, the mockup wins.
+
+### A reconnect and the open screen
+
+The link drops often, so a reconnect must not cost the user their place. `PairingGate` decides what is on
+screen from the pairing state:
+
+| What happens | On screen |
+|---|---|
+| A computer this phone has a key for links again | The home screen stays as it is: page, open plan or chat, sheet, dialog, typed text, keyboard |
+| A new pairing: handshake, then the six digits; or a failure | Only that step. The home screen is **removed**, not covered: an open dialog is a window of its own and would lie on top of the digits |
+| Digits turned down, or a failure dismissed | The home screen again, with what was saved of it |
+| Another computer is linked, or a pairing was confirmed | A fresh home screen, on Sessions |
+| The computer on screen is unpaired (Forget), linked or not | A fresh home screen, on Sessions, with nothing of that computer; also when the app was killed in between. Forgetting another computer changes nothing |
+
+- The phone learns who is calling when the computer names itself (`PairingController`), before any proof.
+  Until then a phone with stored pairings shows the home screen, and one without any the handshake page.
+- During the handshake the transport already says Linked. The home screen shows Connecting (`provenLink`)
+  until the computer has proven itself, and `PairingController.send` refuses everything until then.
+- Because the screens stay, whatever a screen loads when it opens is loaded again on every new link
+  (`HelmClient.links`).
+- With another computer, or when its own is unpaired, the phone first drops what it holds in memory of the last one: sessions,
+  factories, plans, projects, tasks, artifacts. Chats, drafts and unread counts stay for both. A chat
+  remembers which computer its session is on, so one computer's session list never prunes the chats of
+  another. The unsent broadcast text is kept per computer until the app is closed.
+- An open session closes only when an up-to-date list no longer has it (`SessionRepository.current`): a
+  tapped notification can be about a session newer than the held list.
+- There is only ever one `MainActivity` (`launchMode="singleTask"` in the manifest), whoever starts it: the
+  icon, a notification, "Call operator", a call, a share. A second copy would have a home screen of its own,
+  and a tapped chat could open in the one the user does not see. The price: a file picker or camera that was
+  left open closes without a result when Helm is started again; returning through Recents keeps it.
+  That one home stays alive under a share, so an open message box reads its stored draft again whenever Helm
+  comes to the front (`MessageDraft`): a shared file joins the half-typed text instead of being written over.
+- A walkthrough still closes when the link drops, because the desktop has to send it again.
 
 ## Plans and sequences — reading and writing (P-0812)
 

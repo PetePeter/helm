@@ -97,10 +97,17 @@
           the system pans the window, the IME inset reads as zero, and the
           keyboard paints over the composer — the bug the on-device audit caught.
           The thread still auto-scrolls; see ChatScreen.
+
+          launchMode="singleTask": one MainActivity, whoever starts it. The icon,
+          every notification, "Call operator", a call and a share all start it,
+          and a second copy has its own home screen: a tapped notification then
+          opened its chat in one copy while the user looked at the other. Here,
+          not as a flag per caller, because the next caller would forget it.
         -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:theme="@style/Theme.Helm"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>

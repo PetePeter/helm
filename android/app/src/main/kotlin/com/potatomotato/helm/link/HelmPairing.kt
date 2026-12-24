@@ -255,6 +255,10 @@ object HelmPairing {
             },
         )
 
+        // Now, not when the collector below first runs: PairingGate takes a restored home screen whose
+        // desktop is not in this list for an unpaired one.
+        refreshDesktops()
+
         // A handshake belongs to ONE TRANSPORT, not merely to one connection.
         // A swap from Bluetooth to LAN means the desktop has opened a brand new
         // SecureChannel over the new pipe, so the old session must be torn down
@@ -333,6 +337,7 @@ object HelmPairing {
 
     fun forget(desktopId: String) {
         requireController().forget(desktopId)
+        client.forgetDesktop(desktopId)
         // A forgotten desktop leaves nothing behind, addresses included.
         lanAddresses?.forget(desktopId)
         // forget() only moves the pairing state when the REVOKED desktop is the

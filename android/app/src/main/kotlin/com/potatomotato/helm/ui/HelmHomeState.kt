@@ -274,13 +274,13 @@ internal class HelmHomeState {
     }
 
     /**
-     * An empty list can mean restored data has not arrived yet, so retain the
-     * selection then. Once a non-empty list proves the row vanished, return to
+     * The held list can be older than the session, or not have arrived yet, so
+     * retain the selection then. Once [listIsProof] and the row is not in it, return to
      * the list instead of leaving an unreplyable thread open. A plan's chat does
      * not need the session: it stays, or is returned to when the session came from it.
      */
-    fun clearMissingSession(isSelectedSessionPresent: Boolean, sessionsNotEmpty: Boolean) {
-        if (selectedSessionId != null && !isSelectedSessionPresent && sessionsNotEmpty) {
+    fun clearMissingSession(isSelectedSessionPresent: Boolean, listIsProof: Boolean) {
+        if (selectedSessionId != null && !isSelectedSessionPresent && listIsProof) {
             val back = planReturn
             val gone = selectedSessionId
             selectedSessionId = null

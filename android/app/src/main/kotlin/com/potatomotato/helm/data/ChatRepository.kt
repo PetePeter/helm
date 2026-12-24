@@ -166,6 +166,9 @@ class ChatRepository(
 
     /** The journal epoch each cursor counts in, per desktop; see [adoptJournal]. */
     private var epochs: Map<String, String> = emptyMap()
+    /** Which desktop each thread's session runs on, as far as known; see [retainSessions]. */
+    private var owners: Map<String, String> = emptyMap()
+
     private val _excludedComfyReferenceIds = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
     val excludedComfyReferenceIds: StateFlow<Map<String, Set<String>>> = _excludedComfyReferenceIds.asStateFlow()
 
@@ -204,6 +207,7 @@ class ChatRepository(
         val saved = chatStore.load() ?: return
         cursors = saved.cursors
         epochs = saved.epochs
+        owners = saved.owners
         _excludedComfyReferenceIds.value = saved.excludedComfyReferenceIds.mapValues { it.value.toSet() }
         saved.sentIds.forEach { sentIds[it] = Unit }
         _threads.value = saved.threads.mapValues { (_, thread) ->
@@ -218,14 +222,19 @@ class ChatRepository(
     /**
      * Drop the threads of sessions the desktop no longer lists — called on every
      * session-list sync, so the saved file cannot collect the dead.
+     *
+     * Another desktop's threads are not this one's to end: it never lists them.
      */
     @Synchronized
-    fun retainSessions(liveIds: Set<String>, now: Long = System.currentTimeMillis()) {
+    fun retainSessions(desktopId: String, liveIds: Set<String>, now: Long = System.currentTimeMillis()) {
         // A thread goes only when it is unlisted AND idle past the journal
         // window. One short list (a desktop mid-restart, a partial answer) must
         // not erase history: the cursor stays high, so nothing would refill it.
+        owners = owners + _threads.value.keys.filter { it in liveIds }.associateWith { desktopId }
+        // From before owners were saved: known only when there was just one desktop.
+        val soleDesktop = cursors.keys.singleOrNull()
         val keep = _threads.value.filter { (id, thread) ->
-            id in liveIds || (thread.lastOrNull()?.at ?: 0L) > now - JOURNAL_WINDOW_MS
+            id in liveIds || (owners[id] ?: soleDesktop) != desktopId || (thread.lastOrNull()?.at ?: 0L) > now - JOURNAL_WINDOW_MS
         }
         val retainIds = liveIds + keep.keys
         val nextExcluded = _excludedComfyReferenceIds.value.filterKeys { it in retainIds }
@@ -348,6 +357,7 @@ class ChatRepository(
     @Synchronized
     fun receive(desktopId: String, record: MobileRecord.Chat) {
         if (record.kind == DELETED_KIND) return receiveTombstone(desktopId, record)
+        owners = owners + (record.sessionId to desktopId)
         val seq = record.seq
         if (seq != null && seq <= lastSeq(desktopId)) {
             // A LIVE record at or below the cursor can only be a duplicate of
@@ -694,6 +704,7 @@ class ChatRepository(
         _threads.value, cursors, sentIds.keys.toList(),
         _excludedComfyReferenceIds.value.mapValues { (_, ids) -> ids.toList() },
         epochs,
+        owners.filterKeys { it in _threads.value },
     ))
 
     /** One write, to the flow the screens read and the store the app restarts from. */

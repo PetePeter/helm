@@ -97,6 +97,9 @@ class BroadcastRepository {
     /** The current attempt may have reached the desktop: an answer was lost, or sessions had it. */
     private var mayHaveArrived = false
 
+    /** The unsent text of each desktop that is not linked now. Whom a notice is for depends on the desktop. */
+    private val parked = HashMap<String, String>()
+
     /** The send error is a refusal. Kept with that error, because later previews fail for reasons of their own. */
     private var errorIsRefusal = false
 
@@ -135,6 +138,16 @@ class BroadcastRepository {
         _state.value = _state.value.let {
             it.copy(offered = false, denied = false, preview = null, error = it.errorButRefusal)
         }
+    }
+
+    /** Each desktop has its own unsent text; with [to] null [from] was unpaired, and its text goes. A notice whose fate is open keeps its place: it is bound to its desktop by id. */
+    @Synchronized
+    fun desktopChanged(from: String, to: String?) {
+        if (unsettled) return
+        val current = _state.value
+        if (to != null && current.phase == BroadcastPhase.Edit) parked[from] = current.text
+        drop()
+        _state.value = _state.value.copy(text = to?.let(parked::remove).orEmpty())
     }
 
     @Synchronized

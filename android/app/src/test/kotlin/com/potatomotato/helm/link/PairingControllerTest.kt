@@ -5,6 +5,11 @@ import com.potatomotato.helm.crypto.PipePair
 import com.potatomotato.helm.crypto.ProtocolRange
 import com.potatomotato.helm.crypto.ProtocolVersion
 import com.potatomotato.helm.crypto.TestScheduler
+import com.potatomotato.helm.data.ActionOutcome
+import com.potatomotato.helm.data.Delivery
+import com.potatomotato.helm.data.PlanChatTarget
+import com.potatomotato.helm.data.PlanSend
+import com.potatomotato.helm.data.PlanWrite
 import com.potatomotato.helm.data.PskStore
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -123,6 +128,60 @@ class PairingControllerTest {
     }
 
     @Test
+    fun `only a desktop without a stored key makes the handshake a new pairing`() {
+        fun handshakes(desktopId: String): Set<PairingState> {
+            val seen = mutableSetOf<PairingState>()
+            lateinit var controller: PairingController
+            val watched = object : PskStore by store {
+                override fun load(machineId: String) = store.load(machineId).also { seen += controller.state.value }
+            }
+            controller = PairingController(watched, "phone-test", TestScheduler())
+            val pipes = PipePair()
+            controller.attach(pipes.phone)
+            seen += controller.state.value
+            // The desktop names itself and then falls silent.
+            pipes.phone.swallowNext = true
+            HelmInitiator(pipes.helm, machineId = desktopId, psk = null, range = ProtocolVersion.LOCAL_RANGE).start()
+            return seen + controller.state.value
+        }
+
+        assertEquals(setOf(PairingState.Handshaking(newPairing = true)), handshakes("desktop-test"))
+        controller().let { connect(it); it.confirm(true) }
+        assertEquals(setOf(PairingState.Handshaking(newPairing = false)), handshakes("desktop-test"))
+        assertEquals(
+            setOf(PairingState.Handshaking(newPairing = false), PairingState.Handshaking(newPairing = true)),
+            handshakes("desktop-unknown"),
+        )
+    }
+
+    @Test
+    fun `nothing written on the kept screen leaves the phone until the stored desktop has proven itself`() {
+        controller().let { connect(it); it.confirm(true) }
+        val relinking = controller()
+        val pipes = PipePair()
+        val client = HelmClient(send = relinking::send, scheduler = TestScheduler())
+        relinking.attach(pipes.phone)
+
+        client.sessions.sendChat("s1", "a chat")
+        client.sessions.sendTerminal("s1", "ls{Enter}")
+        client.plans.deletePlan("/dir", "p1")
+        client.planChat.send("p1", PlanChatTarget.Everyone, null, "to the plan")
+
+        assertTrue("no byte before the desktop speaks", pipes.phone.written.isEmpty())
+        assertEquals(Delivery.Failed, client.sessions.chats.thread("s1").single().delivery)
+        assertTrue(client.workspace.control.notice.value?.outcome is ActionOutcome.Failed)
+        assertTrue(client.plans.writes.state.value is PlanWrite.Failed)
+        assertTrue(client.planChat.state.of("p1").sends.single().state is PlanSend.State.Failed)
+
+        val desktop = HelmInitiator(
+            pipes.helm, machineId = "desktop-test", psk = store.load("desktop-test"), range = ProtocolVersion.LOCAL_RANGE,
+        )
+        desktop.start()
+        assertEquals(PairingState.Linked("desktop-test"), relinking.state.value)
+        assertTrue("and nothing is sent late by itself", desktop.received.isEmpty())
+    }
+
+    @Test
     fun `forgetting a desktop sends the next connection back to the SAS screen`() {
         val first = controller()
         connect(first)
@@ -159,6 +218,23 @@ class PairingControllerTest {
         assertTrue("the surviving link still carries traffic", live.send("still here".toByteArray()))
         assertEquals("still here", String(desktop.received.single()))
         assertEquals(setOf("desktop-home"), store.pairedMachineIds())
+    }
+
+    @Test
+    fun `a desktop forgotten while it proves itself does not end up linked`() {
+        controller().let { connect(it); it.confirm(true) }
+        val relinking = controller()
+        val pipes = PipePair()
+        relinking.attach(pipes.phone)
+        // The phone's answer gets lost, so the handshake stands still once the desktop has named itself.
+        pipes.phone.swallowNext = true
+        HelmInitiator(pipes.helm, machineId = "desktop-test", psk = store.load("desktop-test"), range = ProtocolVersion.LOCAL_RANGE).start()
+        assertEquals(PairingState.Handshaking(newPairing = false), relinking.state.value)
+
+        relinking.forget("desktop-test")
+
+        assertEquals(PairingState.Idle, relinking.state.value)
+        assertTrue(pipes.phone.closed)
     }
 
     @Test

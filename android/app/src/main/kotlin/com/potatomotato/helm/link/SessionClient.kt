@@ -38,6 +38,13 @@ class SessionClient internal constructor(
         chatCursorReported = false
     }
 
+    /** The held sessions and factories were another desktop's. */
+    internal fun forgetDesktop() {
+        state.clear()
+        factories.clear()
+        sessionsStale = true
+    }
+
     /**
      * The link just became usable. Report the seq of the last chat message this
      * phone holds, so the desktop can replay everything after it — the catch-up
@@ -82,6 +89,10 @@ class SessionClient internal constructor(
      * changes — a new link is a Helm that may have restarted.
      */
     private var sessionsStale = true
+        set(value) {
+            field = value
+            if (value) state.outdated()
+        }
 
     /**
      * Whether the chat cursor has been reported on THIS link. The report rides
@@ -172,6 +183,7 @@ class SessionClient internal constructor(
         // Fresh from the moment the request is ISSUED, not answered: a notice
         // that lands while it is in flight must be able to mark it stale again.
         sessionsStale = false
+        val desktopId = core.linkedDesktop()
         return core.call(HelmClient.METHOD_SESSION_LIST, sessionListParams()) { outcome ->
             sessionRefreshInFlight = false
             try {
@@ -197,10 +209,12 @@ class SessionClient internal constructor(
                         "full=${changes.full}; the list held ${state.sessions.value.size} before the merge",
                 )
                 state.applyChanges(changes)
+                // Not when Helm said meanwhile that it moved again.
+                if (!sessionsStale) state.upToDate()
                 // Factory progress and asks ride the session poll: a refresh
                 // only when the list moved (an ask surfaces its manager's row).
                 if (factories.summaryDue(core.now()) || changes.full || changes.sessions.isNotEmpty() || changes.removed.isNotEmpty()) refreshFactories()
-                chats.retainSessions(state.sessions.value.mapTo(HashSet()) { it.id })
+                chats.retainSessions(desktopId, state.sessions.value.mapTo(HashSet()) { it.id })
                 HelmLog.i(HelmLog.CLIENT, "the list holds ${state.sessions.value.size} after the merge")
             } finally {
                 // A queued refresh is reconciliation, not a retry of only success.

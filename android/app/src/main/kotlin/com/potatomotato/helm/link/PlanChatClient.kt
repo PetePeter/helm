@@ -34,6 +34,15 @@ class PlanChatClient internal constructor(
 
     fun hide() = synchronized(lock) { shown = null }
 
+    /** The plan on screen was another desktop's: its id means nothing to the next one. */
+    internal fun clear() {
+        synchronized(lock) {
+            shown = null
+            owed.clear()
+        }
+        state.clear()
+    }
+
     internal fun onChanged() {
         synchronized(lock) { shown }?.let { refresh(it.planId, it.surface) }
     }

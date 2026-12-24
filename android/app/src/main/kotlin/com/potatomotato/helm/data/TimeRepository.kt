@@ -158,6 +158,13 @@ class TimeRepository {
     private val cache = HashMap<TimeAsk, TimeAnswer>()
     private var asked: TimeAsk? = null
 
+    /** Another desktop is linked: nothing held here is its. */
+    fun clear() {
+        asked = null
+        cache.clear()
+        _state.value = TimeState.Idle
+    }
+
     fun requested(ask: TimeAsk) {
         asked = ask
         val cached = cache[ask]

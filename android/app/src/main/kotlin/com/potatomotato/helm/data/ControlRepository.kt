@@ -181,7 +181,8 @@ class ControlRepository {
 
     /** The machine the directory list was last asked for; null is the linked desktop. */
     @Volatile
-    private var directoriesMachine: String? = null
+    var directoriesMachine: String? = null
+        private set
 
     /**
      * Why the directory list is missing, when Helm was asked and could not
@@ -211,6 +212,21 @@ class ControlRepository {
      */
     private val _spawnInFlight = MutableStateFlow(false)
     val spawnInFlight: StateFlow<Boolean> = _spawnInFlight.asStateFlow()
+
+    /** Another desktop is linked: nothing held here is its. */
+    fun clear() {
+        live = false
+        directoriesMachine = null
+        clisMachine = null
+        _terminal.value = TerminalRead()
+        _notice.value = null
+        _directories.value = emptyList()
+        _directoriesError.value = null
+        _spawnMachines.value = emptyList()
+        _clis.value = emptyList()
+        _createdSessionId.value = null
+        _artifactLanding.value = null
+    }
 
     /** The tap just became a `session_create` call. */
     fun spawnStarted() {

@@ -122,6 +122,14 @@ class FactoryRepository {
         outdate()
     }
 
+    /** Another desktop is linked: these factories and what was asked of them are not its. */
+    @Synchronized
+    fun clear() {
+        pauseAsks.clear()
+        _factories.value = emptyList()
+        moved()
+    }
+
     /** Only a summary asked from now on tells the truth. */
     private fun outdate() {
         validFrom = lastAsked + 1

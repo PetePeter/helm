@@ -173,6 +173,17 @@ class SequenceRepository {
         _detail.value = SequenceDetail.Failed(sequenceId, message)
     }
 
+    /** Another desktop is linked: nothing held here is its. */
+    fun clear() {
+        askedListDirPath = null
+        askedDetailSequenceId = null
+        listCache.clear()
+        detailCache.clear()
+        _list.value = SequenceList.Idle
+        _detail.value = SequenceDetail.Idle
+        _cleanup.value = CleanupState.Idle
+    }
+
     /** Remove a confirmed archived sequence from active caches before refresh. */
     fun sequenceDeleted(sequenceId: String) {
         for (dirPath in listCache.keys.toList()) {

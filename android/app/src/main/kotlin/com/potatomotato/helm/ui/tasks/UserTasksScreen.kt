@@ -125,7 +125,8 @@ fun UserTasksScreen(
     var adding by rememberSaveable { mutableStateOf(false) }
     var confirmClearDone by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) { client.refresh() }
+    val links by client.links.collectAsState()
+    LaunchedEffect(links) { client.refresh() }
 
     val rows = when (val b = board) {
         is UserTaskBoardState.Ready -> b.rows

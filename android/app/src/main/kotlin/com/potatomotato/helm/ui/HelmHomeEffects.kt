@@ -51,6 +51,8 @@ internal data class HelmHomeEffectState(
     val pulls: Map<String, PullState>,
     val artifactPulls: Map<String, PullState>,
     val linkState: LinkState,
+    /** Counts the usable links. The screens stay up through a relink, so every load is keyed on it too. */
+    val links: Long,
     val capabilities: Capabilities,
     val clis: List<HelmCli>,
     val directories: List<HelmDirectory>,
@@ -172,9 +174,9 @@ internal fun HelmHomeEffects(client: HelmClient, appContext: Context, state: Hel
     LaunchedEffect(broadcast.denied) { if (broadcast.denied) home.broadcastOpen = false }
 
     // Projects are the key every project-scoped ask needs. Pull once on arrival,
-    // never poll. Include the link so a failed pre-connect ask retries when the
-    // link comes up; keying on failure itself would retry forever after each failure.
-    LaunchedEffect(home.homeTab, home.selectedSessionId, state.linkState) {
+    // never poll. Include the links so a failed pre-connect ask retries when one
+    // comes up; keying on failure itself would retry forever after each failure.
+    LaunchedEffect(home.homeTab, home.selectedSessionId, state.links) {
         val unasked = state.projects is ProjectList.Idle || state.projects is ProjectList.Failed
         if (home.selectedSessionId == null && (home.homeTab == HomeTab.Plans || home.homeTab == HomeTab.Tasks) && unasked) {
             client.workspace.refreshProjects()
@@ -182,7 +184,7 @@ internal fun HelmHomeEffects(client: HelmClient, appContext: Context, state: Hel
     }
     // Plan and sequence surfaces pull on arrival, never as streams or
     // stale-cache reads. Tab, project or session changes each count as arrival.
-    LaunchedEffect(home.destination, home.sessionTab, home.homeTab, home.selectedSessionId, state.planDirPath) {
+    LaunchedEffect(home.destination, home.sessionTab, home.homeTab, home.selectedSessionId, state.planDirPath, state.links) {
         if (home.destination != Destination.Thread) return@LaunchedEffect
         val inSession = home.selectedSessionId != null
         val showingPlans = if (inSession) home.sessionTab == SessionTab.Plans else home.homeTab == HomeTab.Plans
@@ -194,13 +196,13 @@ internal fun HelmHomeEffects(client: HelmClient, appContext: Context, state: Hel
             client.plans.refreshCleanupCounts(state.planDirPath)
         }
     }
-    LaunchedEffect(home.destination, home.openPlanId) {
+    LaunchedEffect(home.destination, home.openPlanId, state.links) {
         val planId = home.openPlanId
         if (home.destination == Destination.PlanDetail && planId != null) {
             client.plans.readPlan(planId)
         }
     }
-    LaunchedEffect(home.destination, home.openSequenceId) {
+    LaunchedEffect(home.destination, home.openSequenceId, state.links) {
         val sequenceId = home.openSequenceId
         if (home.destination == Destination.SequenceDetail && sequenceId != null) client.plans.readSequence(sequenceId)
     }
@@ -208,7 +210,7 @@ internal fun HelmHomeEffects(client: HelmClient, appContext: Context, state: Hel
     // Ask when a control surface needs permissions, and forget them with the
     // link so reconnect re-asks. The list, sheet and artifact controls all use
     // the answer to show or disable their actions.
-    LaunchedEffect(home.destination, home.sessionTab, home.selectedSessionId, state.capabilities) {
+    LaunchedEffect(home.destination, home.sessionTab, home.selectedSessionId, state.capabilities, state.links) {
         val listShowing = home.selectedSessionId == null && home.destination != Destination.Spawn
         val artifactsShowing = (home.destination == Destination.Thread && home.sessionTab == SessionTab.Artifacts) ||
             home.destination == Destination.ArtifactDetail || home.destination == Destination.ArtifactEditor
@@ -218,14 +220,17 @@ internal fun HelmHomeEffects(client: HelmClient, appContext: Context, state: Hel
     }
     // Sheet needs the current desktop's CLIs. Spawn's machine callback reloads
     // that machine's directories and CLIs; artifact rows are fresh on arrival.
-    LaunchedEffect(home.destination, home.sessionTab, home.selectedSessionId) {
+    val linksOnArrival = androidx.compose.runtime.remember(home.destination) { state.links }
+    LaunchedEffect(home.destination, home.sessionTab, home.selectedSessionId, state.links) {
         when {
             home.destination == Destination.Sheet ->
                 if (state.clis.isEmpty() || !client.workspace.control.wantsClisOf(null)) client.workspace.refreshClis()
             home.destination == Destination.Spawn -> {
                 // Every arrival re-pulls: CLI types and projects change on the desktop.
-                client.workspace.refreshDirectories()
-                client.workspace.refreshClis()
+                // A relink keeps the machine the open form has picked.
+                val machine = client.workspace.control.directoriesMachine.takeIf { state.links != linksOnArrival }
+                client.workspace.refreshDirectories(machine)
+                client.workspace.refreshClis(machine)
                 client.workspace.refreshMachines()
             }
             // Returning to the artifacts tab is an arrival and must pull its rows again.

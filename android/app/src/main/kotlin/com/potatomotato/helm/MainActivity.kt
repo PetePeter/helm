@@ -267,7 +267,11 @@ private fun HelmRoot() {
 
     LaunchedEffect(Unit) { HelmLinkService.start(context) }
 
-    PairingGate(HelmPairing.state.collectAsState().value, home = { HelmHome() }) { pairing -> PairingInterruption(pairing) }
+    PairingGate(
+        state = HelmPairing.state.collectAsState().value,
+        paired = HelmPairing.desktops.collectAsState().value.mapTo(HashSet()) { it.machineId },
+        home = { HelmHome() },
+    ) { pairing -> PairingInterruption(pairing) }
 }
 
 @Composable
@@ -337,7 +341,7 @@ private fun PairingInterruption(pairing: PairingState) {
             }
         }
 
-        // Not interruptions: PairingGate shows the home screen for these.
+        // Not interruptions: PairingGate keeps the home screen for these.
         PairingState.Idle, is PairingState.Linked -> Unit
     }
 }

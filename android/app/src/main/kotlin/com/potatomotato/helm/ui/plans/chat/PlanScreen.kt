@@ -67,7 +67,7 @@ internal fun PlanScreen(
     val conversation = plans[planId] ?: client.state.of(planId)
     val tabs = planTabsShown(supported, conversation)
 
-    WatchPlan(client, planId, tab, linkState)
+    WatchPlan(client, planId, tab)
     ReportViewedPlan(alerts, onReading, planId.takeIf { tabs && tab == PlanTab.Chat })
 
     when {
@@ -98,15 +98,14 @@ internal fun planSubtitle(client: PlanChatClient, planId: String?): String? {
     return "$who · $status"
 }
 
-/** Reads the visible part on arrival, on every new link and after every notice; nothing while the app is away. */
+/** Reads the visible part on arrival; the client reads it again on every new link and after every notice. Nothing while the app is away. */
 @Composable
-private fun WatchPlan(client: PlanChatClient, planId: String, tab: PlanTab, linkState: LinkState) {
+private fun WatchPlan(client: PlanChatClient, planId: String, tab: PlanTab) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val linked = linkState == LinkState.Linked
     // Every other tab reads the conversation: Terminal shows who is on the plan, and a first visit to
     // Plan learns from it whether there is one.
     val surface = if (tab == PlanTab.Notebook) PlanChatClient.Surface.Notebook else PlanChatClient.Surface.Chat
-    LaunchedEffect(client, lifecycle, planId, surface, linked) {
+    LaunchedEffect(client, lifecycle, planId, surface) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             client.show(planId, surface)
             try {

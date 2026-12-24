@@ -51,7 +51,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -65,7 +64,6 @@ import com.potatomotato.helm.data.ChatAttachment
 import com.potatomotato.helm.data.ChatMessage
 import com.potatomotato.helm.data.Draft
 import com.potatomotato.helm.data.attachToDraft
-import com.potatomotato.helm.data.PrefsDraftStore
 import com.potatomotato.helm.data.PullState
 import com.potatomotato.helm.data.nextComfyReferenceSelection
 import com.potatomotato.helm.data.rangeSelection
@@ -135,18 +133,12 @@ fun ChatScreen(
 ) {
     // Keyed on the session, and saveable: a half-typed reply survives a rotation
     // but must NEVER follow the user into a different session's thread. It also
-    // survives leaving the thread and the process itself — every edit lands in
-    // [drafts], so coming back to a chat finds the words (and the caret) where
-    // they were left. The value carries its selection because dictation lands
-    // AT THE CARET, so the caret has to be something the composer knows rather
-    // than something the text field keeps to itself.
-    val context = LocalContext.current
-    val drafts = remember { PrefsDraftStore(context) }
-    var draft by rememberSaveable(sessionId, stateSaver = TextFieldValue.Saver) {
-        mutableStateOf(
-            drafts.load(sessionId)?.let { TextFieldValue(it.text, TextRange(it.caret)) } ?: TextFieldValue(),
-        )
-    }
+    // survives leaving the thread and the process itself (see MessageDraft), so
+    // coming back to a chat finds the words (and the caret) where they were left.
+    // The value carries its selection because dictation lands AT THE CARET, so the
+    // caret has to be something the composer knows rather than something the text
+    // field keeps to itself.
+    val draft = rememberMessageDraft(sessionId)
     // One list state PER THREAD, seeded from where that thread was left (see
     // ChatScrollMemory) — a single shared state carried one thread's scroll
     // into the next on every swipe.
@@ -455,14 +447,8 @@ fun ChatScreen(
               }
           }
           Composer(
-            draft = draft,
-            onDraft = { next ->
-                draft = next
-                // Persist as the user types: a draft only earns its keep if the
-                // app dying mid-sentence costs nothing. Saving an empty draft
-                // is the store's cue to clear (see DraftStore).
-                drafts.save(sessionId, Draft(next.text, next.selection.min))
-            },
+            draft = draft.value,
+            onDraft = { draft.value = it },
             swap = ComposerSwap(HelmIcons.Terminal, R.string.session_tab_terminal, onTerminal),
             onCall = onCall,
             onAttach = onAttach?.let { attach ->
@@ -471,9 +457,8 @@ fun ChatScreen(
                         if (session?.comfyUiTool == true) {
                             comfyInputImagePath = path
                         } else {
-                            val next = attachToDraft(Draft(draft.text, draft.selection.min), path)
-                            draft = TextFieldValue(next.text, TextRange(next.caret))
-                            drafts.save(sessionId, next)
+                            val next = attachToDraft(Draft(draft.value.text, draft.value.selection.min), path)
+                            draft.value = TextFieldValue(next.text, TextRange(next.caret))
                         }
                     }
                 }
@@ -492,9 +477,8 @@ fun ChatScreen(
                             selectedIds,
                         )
                     } else onSend(text)
-                    draft = TextFieldValue()
+                    draft.value = TextFieldValue()
                     comfyInputImagePath = null
-                    drafts.clear(sessionId)
                 }
             },
             allowEmpty = session?.comfyUiTool == true &&

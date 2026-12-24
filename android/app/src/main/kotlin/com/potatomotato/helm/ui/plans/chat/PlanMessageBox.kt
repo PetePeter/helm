@@ -6,59 +6,25 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import com.potatomotato.helm.R
-import com.potatomotato.helm.data.Draft
-import com.potatomotato.helm.data.DraftStore
 import com.potatomotato.helm.data.PlanChatWire
-import com.potatomotato.helm.data.PrefsDraftStore
 import com.potatomotato.helm.ui.chat.Composer
+import com.potatomotato.helm.ui.chat.MessageDraft
 import com.potatomotato.helm.ui.theme.HelmColors
 import com.potatomotato.helm.ui.theme.HelmSpacing
-
-/** One plan message box's text. Written through as it is typed, like the chat's own drafts. */
-internal class PlanDraft(private val key: String, private val store: DraftStore, private val state: MutableState<TextFieldValue>) {
-    var value: TextFieldValue
-        get() = state.value
-        set(next) {
-            state.value = next
-            store.save(key, Draft(next.text, next.selection.min))
-        }
-
-    /** Puts [text] back without losing what is being typed. */
-    fun giveBack(text: String) {
-        val next = listOf(value.text.trimEnd(), text).filter(String::isNotEmpty).joinToString("\n")
-        value = TextFieldValue(next, TextRange(next.length))
-    }
-}
-
-/** [key] is a plan's box, never a session id: the drafts share one store. */
-@Composable
-internal fun rememberPlanDraft(key: String): PlanDraft {
-    val context = LocalContext.current
-    val store = remember { PrefsDraftStore(context) }
-    val field = rememberSaveable(key, stateSaver = TextFieldValue.Saver) {
-        mutableStateOf(store.load(key)?.let { TextFieldValue(it.text, TextRange(it.caret)) } ?: TextFieldValue())
-    }
-    return remember(key, field) { PlanDraft(key, store, field) }
-}
 
 /**
  * [placeholder] says who gets the text, also while it is being typed.
  * [onSend] says whether the message was taken over; if not, the text stays in the box.
  */
 @Composable
-internal fun PlanMessageBox(draft: PlanDraft, placeholder: String, onSend: (String) -> Boolean) {
+internal fun PlanMessageBox(draft: MessageDraft, placeholder: String, onSend: (String) -> Boolean) {
     val length = draft.value.text.trim().length
     // The empty box says it itself.
     if (draft.value.text.isNotEmpty()) BoxLine(placeholder, HelmColors.Dim)

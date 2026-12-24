@@ -295,6 +295,16 @@ class ArtifactRepository {
         _attachmentErrors.value = _attachmentErrors.value - attachmentId
     }
 
+    /** Another desktop is linked: nothing held here is its. */
+    fun clear() {
+        listCache.clear()
+        readCache.clear()
+        _list.value = ArtifactList.Idle
+        _read.value = ArtifactRead.Idle
+        _save.value = ArtifactSave.Idle
+        _attachmentErrors.value = emptyMap()
+    }
+
     /** Record why the list is missing. The message is what the user reads. */
     fun listFailed(sessionId: String, message: String) {
         // The cache stands: a failed ask is no evidence an artifact left.

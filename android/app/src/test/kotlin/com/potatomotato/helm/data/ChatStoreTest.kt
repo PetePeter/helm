@@ -175,7 +175,7 @@ class ChatStoreTest {
         repository().apply {
             receive(DESK, chat("keep", seq = 1, sessionId = "s1"))
             receive(DESK, chat("gone", seq = 2, sessionId = "s2", at = NOW - DAY - 1))
-            retainSessions(setOf("s1"), now = NOW)
+            retainSessions(DESK, setOf("s1"), now = NOW)
         }
 
         val restarted = repository()
@@ -190,7 +190,7 @@ class ChatStoreTest {
     fun `a short session list does not erase a recent thread`() {
         val repo = repository().apply {
             receive(DESK, chat("recent", seq = 1, sessionId = "s2", at = NOW - 1_000))
-            retainSessions(setOf("s1"), now = NOW)
+            retainSessions(DESK, setOf("s1"), now = NOW)
         }
 
         assertEquals(listOf("recent"), repo.thread("s2").map { it.text })

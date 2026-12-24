@@ -78,6 +78,8 @@ internal data class PhoneScaffoldState(
     /** The stops a left/right swipe cycles: unread ones plus the open one (SessionRows.swipeOrder). */
     val swipeStops: List<String>,
     val sessionFilter: com.potatomotato.helm.ui.sessions.SessionListFilterUi,
+    /** Counts the usable links ([com.potatomotato.helm.link.HelmClient.links]): what a screen loads, it loads again on each. */
+    val links: Long,
     val contextHistories: Map<String, ContextHistory>,
     val linkState: LinkState,
     val reach: Reach,

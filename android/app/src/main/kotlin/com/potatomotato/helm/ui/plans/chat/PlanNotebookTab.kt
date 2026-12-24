@@ -38,6 +38,7 @@ import com.potatomotato.helm.data.PlanChatTarget
 import com.potatomotato.helm.data.PlanConversation
 import com.potatomotato.helm.data.PlanNote
 import com.potatomotato.helm.link.PlanChatClient
+import com.potatomotato.helm.ui.chat.rememberMessageDraft
 import com.potatomotato.helm.ui.components.LoadNote
 import com.potatomotato.helm.ui.theme.HelmColors
 import com.potatomotato.helm.ui.theme.HelmRadius
@@ -54,7 +55,7 @@ internal fun PlanNotebookTab(planId: String, conversation: PlanConversation, cli
     }
     val now = rememberNow()
     val maySend by client.state.maySend.collectAsState()
-    val draft = rememberPlanDraft("plan-question:$planId")
+    val draft = rememberMessageDraft("plan-question:$planId")
     val questions = conversation.sends.filter { it.target == PlanChatTarget.Question }
     val sendActions = remember(client, planId, draft) {
         PlanSendActions(

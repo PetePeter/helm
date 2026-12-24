@@ -1,5 +1,9 @@
 package com.potatomotato.helm.link
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import com.potatomotato.helm.data.ActionOutcome
 import com.potatomotato.helm.data.ArtifactRepository
 import com.potatomotato.helm.data.ArtifactUploads
@@ -172,6 +176,57 @@ class HelmClient(
         sessions.state.forget()
     }
 
+    private val _links = MutableStateFlow(0L)
+
+    /**
+     * How many times a link became usable. What a screen loads when it opens it must load again on
+     * each of these: the last link may have died with the answer.
+     */
+    val links: StateFlow<Long> = _links.asStateFlow()
+
+    /** Whose sessions, plans and the rest are held in memory. Null until the first link. */
+    private var heldFrom: String? = null
+
+    /**
+     * Another desktop is on the line: what is held of the last one must not be shown as this one's.
+     * Memory only. Saved chats, drafts and unread counts belong to sessions, and stay for both.
+     */
+    @Synchronized
+    private fun dropOtherDesktop() {
+        val desktop = linkedDesktop().ifEmpty { return }
+        val before = heldFrom
+        heldFrom = desktop
+        if (before == null || before == desktop) return
+        HelmLog.i(HelmLog.CLIENT, "another desktop is linked; dropping what is held of the last one")
+        dropHeld(before, desktop)
+    }
+
+    /** [desktopId] was unpaired, linked or not. If what is held is its, that goes. */
+    @Synchronized
+    fun forgetDesktop(desktopId: String) {
+        if (heldFrom != desktopId) return
+        HelmLog.i(HelmLog.CLIENT, "the desktop was unpaired; dropping what is held of it")
+        // First, or a call that fails with the link would write into what was just emptied.
+        onLinkLost()
+        heldFrom = null
+        dropHeld(desktopId, null)
+    }
+
+    private fun dropHeld(from: String, to: String?) {
+        sessions.forgetDesktop()
+        artifacts.state.clear()
+        artifacts.uploads.clear()
+        plans.state.clear()
+        plans.sequences.clear()
+        plans.writes.dismiss()
+        planChat.clear()
+        workspace.control.clear()
+        workspace.projects.clear()
+        workspace.time.clear()
+        userTasks.state.clear()
+        broadcast.onDesktopChanged(from, to)
+    }
+
     /**
      * What this phone is called, told to the desktop on every link up so its
      * device list never shows the machineId (a LAN pairing carries no name).
@@ -185,8 +240,11 @@ class HelmClient(
      * over its machineId fallback, so re-sending on every link costs nothing.
      */
     fun onLinkUp(): Boolean {
+        dropOtherDesktop()
+        _links.update { it + 1 }
         // After the cursor and the list: those are what the user is waiting on.
         val reported = sessions.onLinkUp()
+        planChat.onChanged()
         if (deviceName.isNotBlank()) call(METHOD_DEVICE_INFO, linkedMapOf<String, Any>("name" to deviceName)) {}
         return reported
     }

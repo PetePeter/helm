@@ -63,4 +63,10 @@ class ProjectRepository {
     fun projectsFailed(message: String) {
         _projects.value = ProjectList.Failed(message)
     }
+
+    /** Another desktop is linked: nothing held here is its. */
+    fun clear() {
+        projectCache = null
+        _projects.value = ProjectList.Idle
+    }
 }

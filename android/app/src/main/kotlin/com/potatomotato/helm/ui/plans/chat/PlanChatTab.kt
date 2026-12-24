@@ -27,6 +27,7 @@ import com.potatomotato.helm.ble.LinkState
 import com.potatomotato.helm.data.PlanChatTarget
 import com.potatomotato.helm.data.PlanConversation
 import com.potatomotato.helm.link.PlanChatClient
+import com.potatomotato.helm.ui.chat.rememberMessageDraft
 import com.potatomotato.helm.ui.components.GhostButton
 import com.potatomotato.helm.ui.components.LoadNote
 import com.potatomotato.helm.ui.theme.HelmColors
@@ -50,7 +51,7 @@ internal fun PlanChatTab(
     val now = rememberNow()
     val maySend by client.state.maySend.collectAsState()
     val writable = view.plan.open && maySend
-    val draft = rememberPlanDraft("plan:$planId")
+    val draft = rememberMessageDraft("plan:$planId")
     val pick: (PlanChatTarget) -> Unit = { if (writable) client.state.pick(planId, it) }
     val sendActions = remember(client, planId, draft) {
         PlanSendActions(

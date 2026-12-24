@@ -326,7 +326,7 @@ class HelmHomeStateTest {
             editingShown = "half-written"
         })
 
-        restored.clearMissingSession(isSelectedSessionPresent = false, sessionsNotEmpty = false)
+        restored.clearMissingSession(isSelectedSessionPresent = false, listIsProof = false)
 
         assertEquals("restored-session", restored.selectedSessionId)
         assertEquals(Destination.ArtifactEditor, restored.destination)
@@ -354,11 +354,11 @@ class HelmHomeStateTest {
             navigateTo(Destination.Snapshot)
         }
 
-        state.clearMissingSession(isSelectedSessionPresent = false, sessionsNotEmpty = false)
+        state.clearMissingSession(isSelectedSessionPresent = false, listIsProof = false)
         assertEquals("gone", state.selectedSessionId)
         assertEquals(Destination.Snapshot, state.destination)
 
-        state.clearMissingSession(isSelectedSessionPresent = false, sessionsNotEmpty = true)
+        state.clearMissingSession(isSelectedSessionPresent = false, listIsProof = true)
         assertNull(state.selectedSessionId)
         assertEquals(Destination.Thread, state.destination)
     }
@@ -730,19 +730,19 @@ class HelmHomeStateTest {
 
         val gone = inHuddle()
         gone.openFromPlan("w2", actions = false)
-        gone.clearMissingSession(isSelectedSessionPresent = false, sessionsNotEmpty = true)
+        gone.clearMissingSession(isSelectedSessionPresent = false, listIsProof = true)
         assertEquals(sharedChat, gone.place())
 
         // A notification had selected the worker behind the plan, and its own chat was opened from there.
         val notified = HelmHomeState()
         notified.openNotification("w2", artifacts = false, planId = "p1")
         notified.openFromPlan("w2", actions = false)
-        notified.clearMissingSession(isSelectedSessionPresent = false, sessionsNotEmpty = true)
+        notified.clearMissingSession(isSelectedSessionPresent = false, listIsProof = true)
         assertEquals(sharedChat, roundTrip(notified).place())
 
         val behind = HelmHomeState()
         behind.openNotification("w2", artifacts = false, planId = "p1")
-        behind.clearMissingSession(isSelectedSessionPresent = false, sessionsNotEmpty = true)
+        behind.clearMissingSession(isSelectedSessionPresent = false, listIsProof = true)
         assertEquals(sharedChat, behind.place())
     }
 

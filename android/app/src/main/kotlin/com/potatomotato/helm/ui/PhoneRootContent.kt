@@ -161,6 +161,7 @@ internal fun PhoneRootContent(state: PhoneScaffoldState, actions: PhoneScaffoldA
                     view = LoadViews.time(state.timeState, state.timeAsk),
                     onAsk = actions.root.onAskTime,
                     onFetch = actions.root.onFetchTime,
+                    links = state.links,
                 )
 
             }

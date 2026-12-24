@@ -16,8 +16,11 @@ sealed interface PairingState {
     /** No desktop on the line. */
     data object Idle : PairingState
 
-    /** A handshake is in flight; nothing to show yet. */
-    data object Handshaking : PairingState
+    /**
+     * A handshake is in flight. [newPairing] is false while this phone may already hold the
+     * computer's key: that link comes back by itself, so nothing needs to interrupt the user.
+     */
+    data class Handshaking(val newPairing: Boolean) : PairingState
 
     /** Screen 5: the user compares [sas] with the six digits on the desktop. */
     data class Comparing(val desktopId: String, val sas: String) : PairingState
@@ -83,8 +86,16 @@ class PairingController(
     fun attach(pipe: BytePipe) {
         HelmLog.i(HelmLog.CHANNEL, "handshake beginning on a fresh link")
         channel?.close("replaced by a new link")
-        _state.value = PairingState.Handshaking
-        channel = openChannel(pipe, this, store::load).also { it.start() }
+        // Who is calling is known only once the computer has said so; with no key at all it can only be new.
+        _state.value = PairingState.Handshaking(newPairing = store.pairedMachineIds().isEmpty())
+        channel = openChannel(pipe, this, ::storedKey).also { it.start() }
+    }
+
+    /** The channel asks this as soon as the computer has named itself, before any proof. */
+    private fun storedKey(desktopId: String): ByteArray? {
+        val key = store.load(desktopId)
+        if (key == null) _state.value = PairingState.Handshaking(newPairing = true)
+        return key
     }
 
     /**
@@ -142,9 +153,9 @@ class PairingController(
     /** Drop a pairing. The next connection from that desktop asks for the SAS again. */
     fun forget(desktopId: String) {
         store.forget(desktopId)
-        if ((_state.value as? PairingState.Linked)?.desktopId == desktopId) {
-            channel?.close("pairing revoked")
-        }
+        val live = channel ?: return
+        // Also one that is still proving itself: it would end up linked with a key this phone just dropped.
+        if (live.peerMachine == desktopId && _state.value !is PairingState.Comparing) live.close("pairing revoked")
     }
 
     override fun onEstablished(channel: SecureChannel) {

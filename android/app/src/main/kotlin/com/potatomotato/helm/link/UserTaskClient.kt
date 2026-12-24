@@ -3,12 +3,16 @@ package com.potatomotato.helm.link
 import com.potatomotato.helm.data.UserTaskAttachmentAction
 import com.potatomotato.helm.data.UserTaskChecklistItem
 import com.potatomotato.helm.data.UserTaskRepository
+import kotlinx.coroutines.flow.StateFlow
 
 /** The user_task_* tools over the phone link; every write refreshes the board. */
 class UserTaskClient internal constructor(
     private val core: HelmClient,
     val state: UserTaskRepository,
 ) {
+    /** See [HelmClient.links]. */
+    val links: StateFlow<Long> get() = core.links
+
     fun refresh(): Boolean {
         state.listRequested()
         return core.call(METHOD_LIST, linkedMapOf<String, Any>("includeDone" to true)) { outcome ->

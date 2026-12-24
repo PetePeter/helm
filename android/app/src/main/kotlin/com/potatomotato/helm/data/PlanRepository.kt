@@ -287,6 +287,16 @@ class PlanRepository {
         _detail.value = PlanDetail.Failed(planId, message)
     }
 
+    /** Another desktop is linked: nothing held here is its. */
+    fun clear() {
+        askedListDirPath = null
+        askedDetailPlanId = null
+        listCache.clear()
+        detailCache.clear()
+        _list.value = PlanList.Idle
+        _detail.value = PlanDetail.Idle
+    }
+
     /** Remove a confirmed archive from active caches before the refresh lands. */
     fun planDeleted(planId: String) {
         for (dirPath in listCache.keys.toList()) {

@@ -23,6 +23,8 @@ data class ChatSnapshot(
     val excludedComfyReferenceIds: Map<String, List<String>> = emptyMap(),
     /** The journal epoch each cursor counts in, per desktop machineId. */
     val epochs: Map<String, String> = emptyMap(),
+    /** The desktop machineId each thread's session runs on. A file without them loads with none. */
+    val owners: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -117,6 +119,7 @@ internal object ChatSnapshotJson {
         put("v", VERSION)
         put("cursors", JSONObject(snapshot.cursors))
         put("epochs", JSONObject(snapshot.epochs))
+        put("owners", JSONObject(snapshot.owners))
         put("sentIds", JSONArray(snapshot.sentIds))
         put("excludedComfyReferenceIds", JSONObject().apply {
             for ((sessionId, ids) in snapshot.excludedComfyReferenceIds) put(sessionId, JSONArray(ids))
@@ -175,11 +178,12 @@ internal object ChatSnapshotJson {
             cursors = if (version >= 3) decodeCursors(json.getJSONObject("cursors")) else emptyMap(),
             sentIds = if (sentIds == null) emptyList() else (0 until sentIds.length()).map { sentIds.getString(it) },
             excludedComfyReferenceIds = if (version >= 4) decodeReferenceIds(json.optJSONObject("excludedComfyReferenceIds")) else emptyMap(),
-            epochs = if (version >= 5) decodeEpochs(json.getJSONObject("epochs")) else emptyMap(),
+            epochs = if (version >= 5) decodeStrings(json.getJSONObject("epochs")) else emptyMap(),
+            owners = json.optJSONObject("owners")?.let(::decodeStrings).orEmpty(),
         )
     }
 
-    private fun decodeEpochs(json: JSONObject): Map<String, String> =
+    private fun decodeStrings(json: JSONObject): Map<String, String> =
         json.keys().asSequence().associateWith { json.getString(it) }
 
     private fun decodeCursors(json: JSONObject): Map<String, Long> =

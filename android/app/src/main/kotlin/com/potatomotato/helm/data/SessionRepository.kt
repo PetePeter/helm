@@ -42,6 +42,28 @@ class SessionRepository(
      */
     val reach: StateFlow<Reach> = _reach.asStateFlow()
 
+    private val _current = MutableStateFlow(false)
+
+    /** The list is what this link's Helm has now: only then does a missing session prove anything. */
+    val current: StateFlow<Boolean> = _current.asStateFlow()
+
+    fun upToDate() {
+        _current.value = true
+    }
+
+    fun outdated() {
+        _current.value = false
+    }
+
+    /** Another desktop is linked: none of this is its. */
+    fun clear() {
+        outdated()
+        cursor = null
+        _sessions.value = emptyList()
+        _contextObservations.value = emptyMap()
+        _reach.value = Reach.Never
+    }
+
     /**
      * Replace the world with [incoming], preserving untouched entries.
      *

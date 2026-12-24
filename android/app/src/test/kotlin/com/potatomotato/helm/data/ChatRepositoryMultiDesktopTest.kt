@@ -64,6 +64,22 @@ class ChatRepositoryMultiDesktopTest {
         assertEquals(3L, repository.lastSeq(MAC))
     }
 
+    @Test
+    fun `one desktop's session list never prunes the other's old chats, also after a restart`() {
+        val store = MemoryChatStore()
+        val now = 10L * 24 * 60 * 60 * 1000
+        repository.useChatStore(store)
+        repository.receive(BOX, chat("box", seq = 1, sessionId = "box-s"))
+        repository.receive(MAC, chat("mac", seq = 1, sessionId = "mac-s"))
+        val restarted = ChatRepository(store = store).apply { useChatStore(store) }
+
+        restarted.retainSessions(MAC, setOf("mac-s"), now)
+        assertEquals(setOf("box-s", "mac-s"), restarted.threads.value.keys)
+
+        restarted.retainSessions(BOX, emptySet(), now)
+        assertEquals(setOf("mac-s"), restarted.threads.value.keys)
+    }
+
     private fun row(text: String, seq: Long) =
         ChatMessage(key = "", text = text, at = seq, fromPhone = false, seq = seq)
 

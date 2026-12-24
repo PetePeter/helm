@@ -51,6 +51,13 @@ class PlanChatRepository(private var store: PlanChatStore = MemoryPlanChatStore(
         _maySend.value = true
     }
 
+    /** Another desktop is linked. What was picked or not sent stays in the store, under its plan. */
+    @Synchronized
+    fun clear() {
+        _plans.value = emptyMap()
+        _supported.value = null
+    }
+
     fun of(planId: String): PlanConversation =
         _plans.value[planId] ?: PlanConversation(memory = store.load(planId))
 

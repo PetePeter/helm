@@ -67,6 +67,8 @@ class BroadcastClient internal constructor(
 
     internal fun onLinkLost() = queue.execute(state::linkLost)
 
+    internal fun onDesktopChanged(from: String, to: String?) = queue.execute { state.desktopChanged(from, to) }
+
     /** Send the notice, or repeat the one whose answer is missing. */
     fun submit() {
         val deadline = monotonicNow() + SUBMIT_LIMIT_MS

@@ -122,6 +122,14 @@ class UserTaskRepository {
         return true
     }
 
+    /** Another desktop is linked: nothing held here is its. */
+    fun clear() {
+        _board.value = UserTaskBoardState.Idle
+        _details.value = emptyMap()
+        _attachment.value = null
+        _writeError.value = null
+    }
+
     fun attachmentHandled() { _attachment.value = null }
 
     fun writeFailed(message: String) { _writeError.value = message }

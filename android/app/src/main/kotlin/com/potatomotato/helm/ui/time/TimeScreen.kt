@@ -69,7 +69,8 @@ import java.util.Locale
  * The Statistics surface — the user's time per project/folder or tokens per CLI
  * (docs/time-tracking.md). The ask (view, page, project) lives with the
  * caller so it survives leaving the tab; this screen only draws an answer and
- * reports what the user picked. Fetched on arrival and on every change of ask.
+ * reports what the user picked. Fetched on arrival, on every change of ask and on every
+ * new link ([links]).
  */
 @Composable
 fun TimeScreen(
@@ -77,9 +78,10 @@ fun TimeScreen(
     view: LoadView<TimeAnswer>,
     onAsk: (TimeAsk) -> Unit,
     onFetch: (TimeAsk) -> Unit,
+    links: Long,
     modifier: Modifier = Modifier,
 ) {
-    LaunchedEffect(ask) { onFetch(ask) }
+    LaunchedEffect(ask, links) { onFetch(ask) }
     BackHandler(enabled = ask.view == TimeView.Timesheet && ask.projectKey != null) { onAsk(ask.copy(projectKey = null, projectName = null)) }
 
     Column(modifier = modifier.fillMaxSize().background(HelmColors.Bg)) {

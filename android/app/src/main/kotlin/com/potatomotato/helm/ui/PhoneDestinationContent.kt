@@ -63,9 +63,9 @@ internal fun PhoneDestinationContent(state: PhoneScaffoldState, actions: PhoneSc
             )
         }
 
-        // Pairing is also sessionless. A desktop connecting during the wait is
-        // rendered by HelmRoot's Handshaking/Comparing interstitial above this
-        // screen, so this branch simply stops drawing without navigating away.
+        // Pairing is also sessionless. When a new desktop connects during the
+        // wait, PairingGate replaces the whole home screen with the pairing
+        // steps, and the pairing then starts a fresh one on Sessions.
         Destination.Pairing -> {
             BackHandler(onBack = action.onBackToThread)
             AwaitingDesktopScreen(
