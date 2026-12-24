@@ -27,10 +27,11 @@ import {
 import { buildTranscriptResumePrompt, writeStrippedTranscript } from '../../session/transcript-strip.js';
 import { pendingStartup, scheduleSessionReloadPrompt } from '../../session/session-reload-prompt.js';
 import {
-  CHOICE_POLL_MS, ChoicePromptOpenError, CliExitedAtChoiceError, isChoicePromptOpen, isWaitingAtChoicePrompt, SESSION_CHOICE_WAIT_MS, USER_CHOICE_WAIT_MS, type ChoicePromptPolicy,
+  CHOICE_POLL_MS, ChoicePromptOpenError, isChoicePromptOpen, isWaitingAtChoicePrompt, SESSION_CHOICE_WAIT_MS, USER_CHOICE_WAIT_MS, type ChoicePromptPolicy,
 } from '../../session/choice-prompt-hold.js';
 import { promptTimerStamp } from '../../session/prompt-staleness.js';
 import { noLongerRecipient } from '../../session/broadcast-service.js';
+import { lostAtPromptReason } from '../../session/startup-prompt-routing.js';
 import { CliExitedError, isShowingStartupPrompt, isStartupPromptLeftToUser, STARTUP_PROMPT_POLL_MS, startupPromptRefusal } from '../../session/startup-prompt-gate.js';
 import { parseSequence } from '../../input/sequence-parser.js';
 import {
@@ -148,6 +149,9 @@ function reportTargetBusy(session: SessionInfo, isApiTool: boolean): TargetBusyR
 function isEmptyMessage(text: string): boolean {
   return !text.replace(/\{[A-Za-z+ ]+(?: \d+)?\}/g, '').trim();
 }
+
+/** How much of a dropped message its sender is shown, to recognise it by. */
+const DROPPED_TEXT_START = 80;
 
 /** How long a phone's call stays open while its message waits at a prompt. */
 const PHONE_ANSWER_MS = 10_000;
@@ -335,7 +339,7 @@ export class HelmSessionDeliveryService {
       const sent = this.afterStartup(target, send);
       // Out here, not where it is written: a message queued behind the one that failed is never written.
       sent.catch((error: unknown) => {
-        if (error instanceof ChoicePromptOpenError || error instanceof CliExitedAtChoiceError) this.postUndelivered(target.id, text, error);
+        if (lostAtPromptReason(error)) this.postUndelivered(target.id, text, error);
       });
       return options?.source === 'desktop' ? sent : this.answerWhileWaiting(target, sent, PHONE_ANSWER_MS);
     }
@@ -348,6 +352,19 @@ export class HelmSessionDeliveryService {
     const reason = error instanceof Error ? error.message : String(error);
     void this.postChatLine?.(sessionId, `[Helm] ${reason}.\n\nYour message:\n${text}`)
       .catch((failure: unknown) => logger.warn(`[HelmSessionDelivery] Could not post the undelivered message of ${sessionId}: ${failure}`));
+  }
+
+  /** A session that was told "held" hears here that nothing came of it. One that is gone has only the log line. */
+  private tellSenderOfDrop(target: SessionInfo, senderSessionId: string | undefined, text: string, error: unknown): void {
+    const sender = senderSessionId ? this.sessionManager.getSession(senderSessionId) : null;
+    if (!sender) return;
+    // Any reason, not only an open prompt (lostAtPromptReason): the session may have been closed meanwhile.
+    const reason = error instanceof Error ? error.message : String(error);
+    const start = text.slice(0, DROPPED_TEXT_START).replace(/\s+/g, ' ').trim();
+    const notice = `Your held message to ${target.name} (${target.id}) did not go through. Reason: ${reason}. It began: "${start}"`;
+    // Quoted, so no {Enter} in it may become a key.
+    this.sendTextToSession(sender.id, notice.replace(/{/g, '(').replace(/}/g, ')'), { senderSessionId: 'helm', senderSessionName: 'Helm', notice: true })
+      .catch((failure: unknown) => logger.warn(`[HelmSessionDelivery] Could not tell ${sender.id} of its dropped message: ${failure}`));
   }
 
   /**
@@ -519,7 +536,10 @@ export class HelmSessionDeliveryService {
     if (isShowingStartupPrompt(session)) throw new Error(startupPromptRefusal(session));
     const held = this.holdBehindHandover(session.id, () => this.sendText(sessionRef, text, options, false), mayHold,
       // Its sender is answered below, so whatever goes wrong later reaches the user only here.
-      error => { if (isFromUser(options)) this.postUndelivered(session.id, text, error); });
+      error => {
+        if (isFromUser(options)) this.postUndelivered(session.id, text, error);
+        else if (!options?.notice) this.tellSenderOfDrop(session, options?.senderSessionId, text, error);
+      });
     if (held) return { ...held, ...reportTargetBusy(session, false) };
     const hasComfyImageInput = Boolean(options?.comfyInputImagePath || options?.comfyInputAttachmentIds?.length);
     if (isEmptyMessage(text) && !(session.comfyUiTool && hasComfyImageInput)) {
@@ -728,7 +748,8 @@ export class HelmSessionDeliveryService {
     // Keys disturb a compacting TUI and reset the silence the handover waits on.
     // Once it is pasted they pass the messages it held: one of those may wait at a prompt these keys answer.
     const joinQueue = mayHold && (this.handover?.isPending(session.id) ?? false);
-    const held = !directTerminal && this.holdBehindHandover(session.id, () => this.sendInput(sessionRef, sequence, options, false), joinQueue);
+    const held = !directTerminal && this.holdBehindHandover(session.id, () => this.sendInput(sessionRef, sequence, options, false), joinQueue,
+      error => this.tellSenderOfDrop(session, options.senderSessionId, sequence, error));
     if (held) return held;
 
     logger.debug(`[HelmSessionDelivery] session_send_input from "${options.senderSessionName}" to "${session.name}" (${session.id}): ${sequence.slice(0, 80)}`);
@@ -1182,6 +1203,34 @@ export class HelmSessionDeliveryService {
     const session = this.requireRunningSession(sessionRef);
     const stop = this.configLoader.getCliTypeEntry(session.cliType)?.helmActions?.stop?.trim();
     await this.deliverActionSequence(session.id, stop || STOP_ESC_BURST, { stopAction: true, ...(beforeFirstKey ? { beforeFirstKey } : {}) });
+  }
+
+  /** Whether a key Helm presses by itself would answer a prompt now. An API tool asks nothing on its screen. */
+  async isAtChoicePrompt(sessionId: string): Promise<boolean> {
+    if (this.sessionManager.getSession(sessionId)?.apiTool) return false;
+    return isChoicePromptOpen(sessionId, () => this.ptyManager.getTerminalViewport(sessionId));
+  }
+
+  /** Sessions whose stop was withheld at the prompt they show now, so that it is logged once. */
+  private readonly stopWithheld = new WeakSet<SessionInfo>();
+
+  /** stopSession for a stop nobody asked for. Resolves false when an open prompt kept it from sending anything. */
+  async stopUnlessAtPrompt(sessionRef: string): Promise<boolean> {
+    const session = this.requireRunningSession(sessionRef);
+    let keysSent = false;
+    try {
+      await this.stopSession(session.id, async () => {
+        if (await this.isAtChoicePrompt(session.id)) throw new ChoicePromptOpenError(session.name, false, 'stop');
+        keysSent = true;
+      });
+    } catch (error) {
+      if (!(error instanceof ChoicePromptOpenError) || keysSent || error.textWritten) throw error;
+      if (!this.stopWithheld.has(session)) logger.info(`[HelmSessionDelivery] Not stopping ${session.id}: a prompt is open`);
+      this.stopWithheld.add(session);
+      return false;
+    }
+    this.stopWithheld.delete(session);
+    return true;
   }
 
   /**

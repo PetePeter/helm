@@ -27,17 +27,24 @@ function setup(sessions: SessionInfo[], percent = 50, idleAfter = 1, delivered =
   const stopped: string[] = [];
   const nudges: Array<{ id: string; text: string }> = [];
   const order: string[] = [];
+  /** The stops, counted from 1, that find a prompt open. */
+  const atPrompt = new Set<number>();
+  let stopCalls = 0;
   const deps: EtaOverrunDeps = {
     sessions: manager,
     percentFor: () => percent,
-    stop: async (id) => { stopped.push(id); order.push('stop'); },
+    stop: async (id) => {
+      if (atPrompt.has(++stopCalls)) return false;
+      stopped.push(id); order.push('stop');
+      return true;
+    },
     isIdle: () => stopped.length >= idleAfter,
     sleep: async (ms) => { order.push(`sleep ${ms}`); },
     nudge: async (id, text) => { nudges.push({ id, text }); order.push('nudge'); return delivered; },
     now: () => now,
   };
   return {
-    manager, stopped, nudges, order,
+    manager, stopped, nudges, order, atPrompt,
     sweepAt: async (minutes: number) => { now = T0 + minutes * MIN; await sweepEtaOverruns(deps); },
   };
 }
@@ -64,6 +71,25 @@ describe('sweepEtaOverruns', () => {
     await t.sweepAt(30);
     expect(t.stopped).toHaveLength(5);
     expect(t.nudges).toEqual([]);
+  });
+
+  it('at an open prompt it is not marked, and a later sweep stops and nudges, once', async () => {
+    const t = setup([worker()]);
+    t.atPrompt.add(1);
+    await t.sweepAt(31);
+    expect(t.manager.getSession('worker')?.eta).toEqual(worker().eta);
+    expect(t.order).toEqual([]);
+    await t.sweepAt(32);
+    await t.sweepAt(33);
+    expect([t.stopped, t.nudges.length]).toEqual([['worker'], 1]);
+  });
+
+  it('a prompt that opens after a stop went through ends it: that stop is never repeated', async () => {
+    const t = setup([worker()], 50, 2);
+    t.atPrompt.add(2);
+    await t.sweepAt(31);
+    await t.sweepAt(32);
+    expect([t.stopped, t.nudges.length]).toEqual([['worker'], 0]);
   });
 
   it('does not fire twice for the same estimate', async () => {

@@ -81,13 +81,22 @@ export class KeepWarmer {
     private readonly sessionManager: SessionManager,
     private readonly send: (sessionId: string, text: string) => Promise<void>,
     private readonly cliConfig: (cliType: string) => KeepWarmConfig | null | undefined,
-    options: { now?: () => number; managerSleep?: ManagerSleepHooks } = {},
+    options: {
+      now?: () => number;
+      managerSleep?: ManagerSleepHooks;
+      /** A permission or choice prompt is on the session's screen: a ping or an Esc would answer it. */
+      isPromptOpen?: (sessionId: string) => Promise<boolean>;
+    } = {},
   ) {
     this.now = options.now ?? Date.now;
     this.managerSleep = options.managerSleep;
+    this.isPromptOpen = options.isPromptOpen;
   }
 
   private readonly managerSleep: ManagerSleepHooks | undefined;
+  private readonly isPromptOpen: ((sessionId: string) => Promise<boolean>) | undefined;
+  /** Sessions skipped at the prompt they show now, so that it is logged once. */
+  private readonly skippedAtPrompt = new WeakSet<SessionInfo>();
 
   /** Asleep right now (runtime only; tests and diagnostics). */
   isAsleep(sessionId: string): boolean {
@@ -127,6 +136,13 @@ export class KeepWarmer {
       const pingedAt = this.lastPingAt.get(session.id);
       // A ping after the clock's last restart is still unanswered: wait out the retry gap.
       if (pingedAt !== undefined && pingedAt > anchor && now - pingedAt < KEEP_WARM_RETRY_MS) continue;
+      // Before anything is counted or stamped: the first round after the prompt is gone takes its turn.
+      if (await this.isPromptOpen?.(session.id)) {
+        if (!this.skippedAtPrompt.has(session)) logger.info(`[KeepWarmer] Skipping ${session.name} (${session.id}): a prompt is open`);
+        this.skippedAtPrompt.add(session);
+        continue;
+      }
+      this.skippedAtPrompt.delete(session);
       const isRetry = pingedAt !== undefined && pingedAt > anchor;
       // The last ping must be answered (its mark known); a busy-after-Esc skip retries on the ping gap.
       if (state && state.actionAt === undefined && state.idlePings >= MANAGER_SLEEP_AFTER_PINGS) {

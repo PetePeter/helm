@@ -19,7 +19,7 @@ const NOW = 1_000_000_000;
 /** The test CLI's cache timer is 5 min, so the ping is due at 4:50. */
 const KEEP_WARM_AFTER_MS = 290_000;
 
-function setup(patch: Record<string, unknown> = {}) {
+function setup(patch: Record<string, unknown> = {}, atPrompt = new Set<string>()) {
   const sessions = new SessionManager();
   sessions.addSession({
     id: 's1', name: 'worker', cliType: 'test', processId: 1, workingDir: 'C:/w', hooked: true,
@@ -27,11 +27,25 @@ function setup(patch: Record<string, unknown> = {}) {
   });
   const sent: Array<[string, string]> = [];
   const clock = { now: NOW };
-  const warmer = new KeepWarmer(sessions, async (id, text) => { sent.push([id, text]); }, () => ({ cacheExpireMinutes: 5 }), { now: () => clock.now });
+  const warmer = new KeepWarmer(sessions, async (id, text) => { sent.push([id, text]); }, () => ({ cacheExpireMinutes: 5 }), {
+    now: () => clock.now, isPromptOpen: async id => atPrompt.has(id),
+  });
   return { sessions, warmer, sent, clock };
 }
 
 describe('KeepWarmer', () => {
+  it('skips a session at an open prompt, pings the others, and pings it once the prompt is gone', async () => {
+    const atPrompt = new Set(['s1']);
+    const { sessions, warmer, sent, clock } = setup({}, atPrompt);
+    sessions.addSession({ ...sessions.getSession('s1')!, id: 's2', name: 'other' });
+    await warmer.tick();
+    expect(sent.map(([id]) => id)).toEqual(['s2']);
+    atPrompt.clear();
+    clock.now += 10_000;
+    await warmer.tick();
+    expect(sent.map(([id]) => id)).toEqual(['s2', 's1']);
+  });
+
   it('never renews the cache of a temporary factory helper', async () => {
     const { warmer, sent } = setup({ helperForFactoryId: 'factory' });
     await warmer.tick();

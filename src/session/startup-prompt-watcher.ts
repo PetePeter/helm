@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import type { StartupPromptRule } from '../config/loader.js';
 import { findOpenPrompt, hasComposerBelow } from './open-prompt.js';
+import { setShowsUnknownChoice } from './startup-prompt-gate.js';
 import { compileCaseInsensitiveRegex } from './pattern-matcher.js';
 import { logger } from '../utils/logger.js';
 
@@ -333,6 +334,7 @@ export class StartupPromptWatcher extends EventEmitter {
     const wasBlocked = Boolean(state.blockedPrompt);
     this.clearReminder(state);
     state.blockedPrompt = prompt;
+    setShowsUnknownChoice(state.sessionId, prompt === UNKNOWN_CHOICE);
     if (!wasBlocked) this.updateBlockedOn(state.sessionId, 'startup-prompt');
     this.emitBlocked(state, excerpt, false);
     state.reminderTimer = setTimeout(() => { void this.repeatIfStillBlocked(state); }, this.reminderDelayMs);
@@ -353,6 +355,7 @@ export class StartupPromptWatcher extends EventEmitter {
   private clearBlocked(state: WatchState): void {
     if (!state.blockedPrompt) return;
     state.blockedPrompt = undefined;
+    setShowsUnknownChoice(state.sessionId, false);
     this.clearReminder(state);
     this.updateBlockedOn(state.sessionId, undefined);
   }
@@ -368,6 +371,7 @@ export class StartupPromptWatcher extends EventEmitter {
     clearTimeout(state.startupTimer);
     this.clearReminder(state);
     this.watches.delete(sessionId);
+    setShowsUnknownChoice(sessionId, false);
     if (clearBlocked) this.clearBlocked(state);
   }
 

@@ -6,6 +6,7 @@ import { StartupPromptWatcher } from '../src/session/startup-prompt-watcher.js';
 import { TerminalScreenBuffer } from '../src/session/terminal-screen-buffer.js';
 import { CLAUDE_FOLDER_TRUST, CODEX_FOLDER_TRUST, COPILOT_FOLDER_TRUST } from '../src/config/startup-prompt-rules.js';
 import { ansiSplit, claude2FolderTrust, cliMainScreen, codex178FolderTrust, codexResumedQuotingTrust, knownStartupPromptText, unknownChoice } from './fixtures/startup-prompts.js';
+import { startupPromptRefusal } from '../src/session/startup-prompt-gate.js';
 import { CLAUDE_TRUST_CAPTURE_SIZE, claudeTrustCapture } from './fixtures/claude-folder-trust-capture.js';
 
 const shipped = Object.values(YAML.parse(readFileSync(new URL('../src/config/cli-types.yaml', import.meta.url), 'utf8')) as Record<string, CliTypeConfig>);
@@ -192,6 +193,17 @@ describe('StartupPromptWatcher', () => {
     await t.output('expired', knownStartupPromptText.claudeCode);
     expect(blocked).not.toHaveBeenCalled();
     expect(t.updateSession).not.toHaveBeenCalled();
+    t.watcher.dispose();
+  });
+
+  it('a refusal names a start-up prompt only when a rule knows it, else an open choice', async () => {
+    const t = makeWatcher();
+    const refusal = () => startupPromptRefusal({ id: 'r', name: 'One' });
+    t.watch('r', 'claude');
+    await t.output('r', unknownChoice);
+    expect(refusal()).toMatch(/^One is waiting for a choice/);
+    await t.output('r', `\x1b[H\x1b[2J${claude2FolderTrust}`);
+    expect(refusal()).toMatch(/startup prompt/);
     t.watcher.dispose();
   });
 

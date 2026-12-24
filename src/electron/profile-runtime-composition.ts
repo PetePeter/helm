@@ -194,12 +194,13 @@ export class ProfileRuntimeComposition {
       async (id, text) => {
         await deliverPromptSequenceToSession({
         sessionId: id, text, ptyManager: this.ptyManager, sessionManager: runtime.sessionManager, configLoader,
-        // Given up at once at an open prompt: the next ping comes a minute later, and waiting ones would pile up.
+        // For a prompt that opens after the warmer looked: given up at once, as waiting pings would pile up.
         choicePrompt: { limitMs: 0 },
         });
       },
       cli => configLoader.getCliTypeEntry(cli),
       {
+        isPromptOpen: id => delivery.isAtChoicePrompt(id),
         managerSleep: {
           escape: id => { this.ptyManager.write(id, '\x1b'); },
           quickCompact: async (id, handover) => { await delivery.quickCompactSession(id, { handover }); },
@@ -229,7 +230,7 @@ export class ProfileRuntimeComposition {
       await sweepEtaOverruns({
         sessions: runtime.sessionManager,
         percentFor: cli => runtime.configLoader.getCliTypeEntry(cli)?.overrunStopPercent ?? 0,
-        stop: id => delivery.stopSession(id),
+        stop: id => delivery.stopUnlessAtPrompt(id),
         isIdle: id => runtime.sessionManager.getSession(id)?.activityLevel !== 'active',
         nudge: (id, text) => new Promise<boolean>((resolve, reject) => {
           delivery.sendSystemReminder(id, text, { onVerification: resolve }).catch(reject);

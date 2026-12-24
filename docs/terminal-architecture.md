@@ -344,7 +344,8 @@ Recovery never presses Enter at an open prompt. How long a delivery waits depend
 | Queued compact, and the clear a quick compact queued | 10 min | The caller was answered "queued"; the user gets a "Compact given up" notification |
 | Quick compact | Not at all | An error before its first Esc; the session is left as it was. The compact of a factory role is one too |
 | The Esc of a queued compact or a handover note that never finds a lull | Not at all | A log line |
-| Keep-warm ping | Not at all | A log line; the next ping comes a minute later |
+| Keep-warm ping, and the Esc that puts an idle factory manager to sleep | Not at all | One log line per prompt; tried again in the next round, 10 s later. A skipped ping is not counted as an idle one |
+| The Esc of the ETA overrun | Not at all | One log line per prompt; the next sweep tries again. If the prompt opens after a stop went through, the stop is not repeated and the nudge is dropped with a log line |
 | Broadcast, plan chat, note pool | Not at all | Their own guard refuses |
 
 A handover note belongs to its clear or compact command (`HandoverDelivery.armFor`): it is held from the start, so
@@ -365,13 +366,13 @@ snapshot of about 1.5 s, never on the normal path). A snapshot that fails or tak
 taken once more. When both fail, as can happen under heavy CPU load, paste mode alone decides and the message is
 delivered, also into the shell of a killed CLI. A user message that is given
 up or dropped is posted once to the session's chat with its full text. A session message that waited behind a handover was already answered, so it waits
-10 min too. When the prompt opens between the text and its Enter, and stays open to the limit, the text
+10 min too. If a message or input held behind a handover is dropped, the session that sent it gets one notice from Helm
+with the recipient, the reason and the start of the text; a dropped notice is only logged. When the prompt opens between the text and its Enter, and stays open to the limit, the text
 is left in the input box and the error says so. API tools are not checked: they ask nothing on screen.
 
 Known limits: a question without an option list, or with text below its key hints, is not recognised.
 A numbered draft in the input box can look like a prompt, which is why every wait has a limit. A screen
-that cannot be read counts as no prompt. Not checked yet:
-the Esc of the ETA overrun and the keep-warm sleep. A draft whose Enter was held back is in the input box and
+that cannot be read counts as no prompt. A draft whose Enter was held back is in the input box and
 still in the pad: sending it again doubles it. A resume that already waits cannot be cancelled from its chip.
 A notification shows nothing on the desktop while its session is focused or the screen is locked. An open prompt looks like
 silence, so a compact queued in mid-turn can start to wait at it, and is typed right after the answer while the
@@ -380,7 +381,8 @@ between the snapshot and the write, nor when the user started it by hand in a pl
 dialog still reads as an open prompt, nothing is typed, but at the limit the sender hears of an open choice, not
 of a CLI that quit.
 In the first 60 s of a CLI without a readiness hook, Helm takes a choice screen for a start-up prompt: a
-message is then refused at once, with the start-up wording, instead of waiting.
+message is then refused at once instead of waiting: as "waiting for a choice" when no start-up rule knows the
+screen, else with the start-up wording.
 
 **Hook confirmation.** Timestamps cannot tell a submit from a composer repaint: a message pasted into
 Codex ticks the tail twice and still sits unsent. So once a session has reported a `UserPromptSubmit`

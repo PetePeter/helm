@@ -26,8 +26,10 @@ function setup(patch: Record<string, unknown> = {}, compactFails = false) {
   const escapes: string[] = [];
   const compacts: Array<[string, string]> = [];
   const inFlight = { value: false };
+  const prompt = { open: false };
   const warmer = new KeepWarmer(sessions, async id => { pings.push(id); }, () => ({ cacheExpireMinutes: 5 }), {
     now: () => clock.now,
+    isPromptOpen: async () => prompt.open,
     managerSleep: {
       escape: id => { escapes.push(id); },
       quickCompact: async (id, handover) => {
@@ -46,7 +48,7 @@ function setup(patch: Record<string, unknown> = {}, compactFails = false) {
     clock.now += DUE;
     await warmer.tick();
   };
-  return { sessions, warmer, clock, pings, escapes, compacts, answerAndIdle, inFlight };
+  return { sessions, warmer, clock, pings, escapes, compacts, answerAndIdle, inFlight, prompt };
 }
 
 async function pingToSleep(t: ReturnType<typeof setup>) {
@@ -110,6 +112,26 @@ describe('KeepWarmer manager sleep', () => {
     t.clock.now += 60_000;
     await t.warmer.tick();
     expect(t.compacts).toHaveLength(1);
+  });
+
+  it('at an open prompt: no Esc and no compact, and a skipped ping is not counted as idle', async () => {
+    const t = setup();
+    t.prompt.open = true;
+    for (let i = 0; i <= MANAGER_SLEEP_AFTER_PINGS; i++) { await t.warmer.tick(); t.clock.now += 60_000; }
+    expect(t.pings).toEqual([]);
+    t.prompt.open = false;
+    await t.warmer.tick();
+    for (let i = 1; i < MANAGER_SLEEP_AFTER_PINGS; i++) await t.answerAndIdle();
+    expect(t.pings).toHaveLength(MANAGER_SLEEP_AFTER_PINGS);
+    t.prompt.open = true;
+    await t.answerAndIdle();
+    expect([t.escapes, t.compacts]).toEqual([[], []]);
+    expect(t.warmer.isAsleep('m1')).toBe(false);
+    t.prompt.open = false;
+    t.clock.now += 10_000;
+    await t.warmer.tick();
+    expect(t.escapes).toEqual(['m1']);
+    expect(t.warmer.isAsleep('m1')).toBe(true);
   });
 
   it('a failed compact leaves it awake', async () => {

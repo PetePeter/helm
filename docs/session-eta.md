@@ -95,7 +95,7 @@ flowchart LR
   I -- yes --> N["[HELM_OVERRUN] reminder:<br/>stuck? ask helper. else rescope"]
 ```
 
-- **Stop until idle, then nudge.** A reminder typed into a CLI still cancelling its turn sits unsent (Codex swallows the Enter), so Helm repeats stop + 3 s wait up to 5 times until the session reads idle, then delivers the reminder with submit verification and retry. Still busy after 5 → no reminder, logged.
+- **Stop until idle, then nudge.** A reminder typed into a CLI still cancelling its turn sits unsent (Codex swallows the Enter), so Helm repeats stop + 3 s wait up to 5 times until the session reads idle, then delivers the reminder with submit verification and retry. Still busy after 5 → no reminder, logged. At an open permission or choice prompt no key is sent and the estimate is not marked, so the next sweep tries again; once a stop has gone through it is never repeated.
 - **Once per estimate.** `eta.overrunAt` is set before the stop, so a failed stop never retries every minute. Any `session_eta_set` builds a fresh estimate without the marker, which rearms it against the new time.
 - **Who to ask**, first that still exists: `reportsTo` (the orchestrator) → `createdBySessionId` (the local session that called `session_create`, any role; persisted) → the user.
 - The stop is the same `stopSession` path Quick Compact uses, so a CLI type's configured stop sequence applies.

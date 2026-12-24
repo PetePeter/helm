@@ -12,7 +12,8 @@ export interface EtaOverrunDeps {
   sessions: Pick<SessionManager, 'getAllSessions' | 'getSession' | 'updateSession'>;
   /** Overrun threshold in percent for a CLI type; 0 = off. */
   percentFor: (cliType: string) => number;
-  stop: (sessionId: string) => Promise<void>;
+  /** Resolves false when an open prompt kept it from sending anything. */
+  stop: (sessionId: string) => Promise<boolean>;
   /** True once the session has stopped working. */
   isIdle: (sessionId: string) => boolean;
   /** One-line system reminder; resolves whether delivery was confirmed submitted. */
@@ -39,8 +40,13 @@ export async function sweepEtaOverruns(deps: EtaOverrunDeps): Promise<void> {
     // Mark first: a failed stop must not retry every sweep.
     deps.sessions.updateSession(session.id, { eta: { ...eta, overrunAt: now } });
     try {
-      if (!await stopUntilIdle(session.id, deps)) {
-        logger.warn(`[EtaOverrun] ${session.id} still busy after ${STOP_ATTEMPTS} stops; not nudging`);
+      const outcome = await stopUntilIdle(session.id, deps);
+      if (outcome === 'untouched') {
+        unmark(session.id, now, deps.sessions);
+        continue;
+      }
+      if (outcome !== 'idle') {
+        logger.warn(`[EtaOverrun] ${session.id} ${outcome === 'busy' ? `still busy after ${STOP_ATTEMPTS} stops` : 'opened a prompt after a stop'}; not nudging`);
         continue;
       }
       if (!await deps.nudge(session.id, overrunNudge(session, eta, now, percent, deps.sessions))) {
@@ -52,14 +58,23 @@ export async function sweepEtaOverruns(deps: EtaOverrunDeps): Promise<void> {
   }
 }
 
-async function stopUntilIdle(sessionId: string, deps: EtaOverrunDeps): Promise<boolean> {
+/** Nothing was sent, so the next sweep may try again. Not when the session set or cleared its estimate meanwhile. */
+function unmark(sessionId: string, markedAt: number, sessions: EtaOverrunDeps['sessions']): void {
+  const eta = sessions.getSession(sessionId)?.eta;
+  if (eta?.overrunAt !== markedAt) return;
+  const { overrunAt: _taken, ...open } = eta;
+  sessions.updateSession(sessionId, { eta: open });
+}
+
+/** 'untouched': a prompt was open before the first stop. 'prompt': it opened after a stop had gone through. */
+async function stopUntilIdle(sessionId: string, deps: EtaOverrunDeps): Promise<'idle' | 'busy' | 'untouched' | 'prompt'> {
   const sleep = deps.sleep ?? defaultSleep;
   for (let attempt = 0; attempt < STOP_ATTEMPTS; attempt++) {
-    await deps.stop(sessionId);
+    if (!await deps.stop(sessionId)) return attempt === 0 ? 'untouched' : 'prompt';
     await sleep(STOP_SETTLE_MS);
-    if (deps.isIdle(sessionId)) return true;
+    if (deps.isIdle(sessionId)) return 'idle';
   }
-  return false;
+  return 'busy';
 }
 
 function overrunDueAt(eta: SessionEta, percent: number): number {

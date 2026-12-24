@@ -54,8 +54,20 @@ export function launchesPlainShell(commandLine: string | undefined): boolean {
     && INTERACTIVE_SHELL_ARGS.test(commandLine!.slice(program[0].length));
 }
 
+/**
+ * Sessions whose blocking screen is a choice no start-up rule knows: as likely a permission prompt in the middle
+ * of work, in the first minute of a CLI that never says it is ready. Read only while the session is blocked.
+ */
+const unknownChoice = new Set<string>();
+
+export function setShowsUnknownChoice(sessionId: string, isUnknown: boolean): void {
+  if (isUnknown) unknownChoice.add(sessionId);
+  else unknownChoice.delete(sessionId);
+}
+
 /** Why a send to a session on a startup prompt is refused rather than delivered into it. */
-export function startupPromptRefusal(session: Pick<SessionInfo, 'name'>): string {
+export function startupPromptRefusal(session: Pick<SessionInfo, 'id' | 'name'>): string {
+  if (unknownChoice.has(session.id)) return `${session.name} is waiting for a choice; it must be answered first`;
   return `${session.name} is showing a startup prompt (such as a folder-trust or sign-in choice); it must be answered first`;
 }
 

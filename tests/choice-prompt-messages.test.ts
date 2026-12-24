@@ -17,6 +17,7 @@ import { createAdminHandoverDelivery } from '../src/electron/ipc/profile-runtime
 import { HelmSessionDeliveryService } from '../src/mcp/services/helm-session-delivery-service.js';
 import { SESSION_CHOICE_WAIT_MS, USER_CHOICE_WAIT_MS } from '../src/session/choice-prompt-hold.js';
 import { PtyManager } from '../src/session/pty-manager.js';
+import { routeStartupPrompt } from '../src/session/startup-prompt-routing.js';
 import type { SessionInfo } from '../src/types/session.js';
 import { copilotCommandApproval } from './fixtures/startup-prompts.js';
 
@@ -30,18 +31,19 @@ let nextId = 0;
 
 function build(entry: Record<string, unknown> = {}) {
   const session: SessionInfo = { id: `m${nextId++}`, name: 'One', cliType: 'copilot', processId: 1 };
+  const sessions = [session];
   const writes: string[] = [];
   let print: (data: string) => void = () => {};
-  const ptyManager = new PtyManager({ spawn: () => ({
+  const ptyManager = new PtyManager({ spawn: () => { let own = print; return {
     pid: 7, resize: () => {}, kill: () => {}, onExit: () => {},
-    onData: (cb: (data: string) => void) => { print = cb; },
-    write: (data: string) => { writes.push(data); if (data === '\r') setTimeout(() => print('ok'), 50); },
-  }) as any });
+    onData: (cb: (data: string) => void) => { print = own = cb; },
+    write: (data: string) => { writes.push(data); if (data === '\r') setTimeout(() => own('ok'), 50); },
+  } as any; } });
   ptyManager.spawn({ sessionId: session.id, command: '' });
   print('\x1b[?2004h');
   print(COMPOSER);
   const sessionManager = Object.assign(new EventEmitter(), {
-    getAllSessions: () => [session], getSession: (id: string) => id === session.id ? session : null,
+    getAllSessions: () => sessions, getSession: (id: string) => sessions.find(one => one.id === id) ?? null,
     updateSession: (_id: string, patch: object) => Object.assign(session, patch),
     setSessionFrozen: (_id: string, frozen: boolean) => { session.frozen = frozen; },
   });
@@ -73,6 +75,14 @@ function build(entry: Record<string, unknown> = {}) {
     desktop: (text: string) => track(service.sendDesktopChatTextToSession(session.id, text)),
     from: (sender: object, text: string) => track(service.sendTextToSession(session.id, text, sender)),
     press: (keys: string) => track(service.sendInputToSession(session.id, keys, { ...WORKER, verify: false })),
+    /** Give WORKER a terminal of its own; `print` stays with the session under test. */
+    addWorker: () => {
+      sessions.push({ id: WORKER.senderSessionId, name: WORKER.senderSessionName, cliType: 'copilot', processId: 2 });
+      const receiver = print;
+      ptyManager.spawn({ sessionId: WORKER.senderSessionId, command: '' });
+      print(`\x1b[?2004h${COMPOSER}`);
+      print = receiver;
+    },
     /** A handover is pending until `release`. */
     holdForHandover: () => {
       let settle = () => {};
@@ -203,6 +213,25 @@ describe('messages to a session at a choice prompt, by sender', () => {
     expect(chat.map(line => /(first|second) words/.exec(line)?.[1])).toEqual(['first', 'second']);
   });
 
+  it('tells the session whose held message was dropped, once, but not the one a dropped notice names', async () => {
+    const { from, writes, print, holdForHandover, addWorker } = build();
+    addWorker();
+    const release = holdForHandover();
+    const sent = [from({ ...WORKER, notice: true }, 'a notice'), from(WORKER, `run {Enter} this ${'x'.repeat(200)}`)];
+    await later(500);
+    for (const { outcome } of sent) expect(outcome).toMatchObject({ deliveryStatus: 'held-for-handover' });
+    print(PROMPT);
+    release();
+    await later(3_000);
+    print(QUIT);
+    await later(15_000);
+    const told = writes.filter(data => data.includes('did not go through'));
+    expect(told).toHaveLength(1);
+    expect(told[0]).toContain('quit at an open choice');
+    expect(told[0]).toContain('run (Enter) this xxx');
+    expect(told[0]).not.toContain('x'.repeat(80));
+  });
+
   it('does not take a list in the answer of an API tool for a prompt', async () => {
     const { desktop, typed, print } = build({ api: { baseUrl: 'http://x', model: 'm' } });
     print(PROMPT);
@@ -213,6 +242,33 @@ describe('messages to a session at a choice prompt, by sender', () => {
 });
 
 describe('what Helm types by itself at a choice prompt', () => {
+  it('the overrun stop sends no key and says so; without a prompt it stops', async () => {
+    const { service, sessionId, writes, track, print } = build();
+    print(PROMPT);
+    const refused = track(service.stopUnlessAtPrompt(sessionId));
+    await later(1_000);
+    expect([refused.outcome, writes]).toEqual([false, []]);
+    print(COMPOSER);
+    const stopped = track(service.stopUnlessAtPrompt(sessionId));
+    await later(2_000);
+    expect(stopped.outcome).toBe(true);
+    expect(writes.join('')).toBe('\x1b'.repeat(4));
+  });
+
+  it('a start-up alert whose creator stays at a prompt goes to the user instead', async () => {
+    const { service, session, sessionId, writes, track, print } = build();
+    print(PROMPT);
+    const alerts: string[] = [];
+    track(routeStartupPrompt({ sessionId: 'new', cliType: 'copilot', creatorSessionId: sessionId, excerpt: 'Trust?', rule: '', repeat: false }, {
+      getSession: () => session,
+      sendSystemReminder: (id, text) => service.sendSystemReminder(id, text),
+      notify: (_id, _title, content) => { alerts.push(content); },
+    }));
+    await later(SESSION_CHOICE_WAIT_MS + 1_000);
+    expect(alerts).toHaveLength(1);
+    expect(writes).toEqual([]);
+  });
+
   beforeEach(() => { vi.useFakeTimers(); vi.stubEnv('HELM_INTERSESSION_VERIFY_DELAY_MS', '0'); });
   afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
 
