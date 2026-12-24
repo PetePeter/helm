@@ -58,6 +58,7 @@ export const PRELOAD_API_DOMAINS = {
     'terminalAttach',
     'ptySpawn',
     'ptyWrite',
+    'ptyIsPromptOpen',
     'ptyScrollInput',
     'ptyResize',
     'ptyMarkSwitching',

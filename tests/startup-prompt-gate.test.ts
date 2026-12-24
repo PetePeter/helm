@@ -608,7 +608,7 @@ describe('delivery behind a startup prompt', () => {
       t.dispose();
     });
 
-    it("holds the Enter Helm adds for a busy Codex when a menu opened after the caller's own", async () => {
+    it("leaves out the Enter Helm adds for a busy Codex when a menu opened after the caller's own", async () => {
       const t = setup({ cli: 'codex' });
       t.output(ENABLE_PASTE + codexIdleScreen);
       const done = deliverPromptSequenceToSession({
@@ -624,7 +624,7 @@ describe('delivery behind a startup prompt', () => {
       t.output(WELCOME);
       await vi.advanceTimersByTimeAsync(5_000);
       await done;
-      expect(t.writes).toEqual(['\r', '\r']);
+      expect(t.writes).toEqual(['\r']);
       t.dispose();
     });
 

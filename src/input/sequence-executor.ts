@@ -12,6 +12,13 @@ export interface ExecuteSequenceOptions {
   submit?: SequenceSubmit;
   impliedSubmit?: boolean;
   isCancelled?: () => boolean;
+  /** Pause before every submit, for a CLI that is still taking the text in. */
+  settle?: () => Promise<void>;
+  /**
+   * Whether a permission or choice prompt is open. Pass it when the keys may go to one: a sequence of keys
+   * only then gets no implied Enter, which the prompt would take as its answer.
+   */
+  isPromptOpen?: () => Promise<boolean>;
 }
 
 export const KEY_TO_PTY_ESCAPE: Record<string, string> = {
@@ -44,6 +51,8 @@ export function actionToPtyData(action: SequenceAction): string | null {
   }
 }
 
+const isSubmitKey = (action: SequenceAction): boolean => action.type === 'key' && (action.key === 'Enter' || action.key === 'Send');
+
 export async function executeSequenceString(options: ExecuteSequenceOptions): Promise<void> {
   const { sessionId, input, write, deliverText, isCancelled } = options;
   const submit = options.submit ?? ((sid: string) => write(sid, '\r'));
@@ -53,6 +62,12 @@ export async function executeSequenceString(options: ExecuteSequenceOptions): Pr
   let sawAction = false;
   let submitted = false;
   let suppressImpliedSubmit = false;
+  const impliesSubmit = impliedSubmit && !actions.some(action => action.type === 'noSubmit' || isSubmitKey(action));
+  const isPromptOpen = impliesSubmit && actions.every(action => action.type !== 'text') ? options.isPromptOpen : undefined;
+  /** Looked at before each key too: the keys may close the prompt they were meant for. */
+  const lookForPrompt = async () => {
+    if (!suppressImpliedSubmit && await isPromptOpen?.()) suppressImpliedSubmit = true;
+  };
 
   const flush = async () => {
     if (!bufferedText) return;
@@ -63,6 +78,11 @@ export async function executeSequenceString(options: ExecuteSequenceOptions): Pr
 
   const doSubmit = async (kind: 'explicit' | 'implied') => {
     await flush();
+    await options.settle?.();
+    if (kind === 'implied') {
+      await lookForPrompt();
+      if (suppressImpliedSubmit) return;
+    }
     await submit(sessionId, kind);
     submitted = true;
   };
@@ -81,7 +101,7 @@ export async function executeSequenceString(options: ExecuteSequenceOptions): Pr
       continue;
     }
 
-    if (action.type === 'key' && (action.key === 'Enter' || action.key === 'Send')) {
+    if (isSubmitKey(action)) {
       await doSubmit('explicit');
       continue;
     }
@@ -94,12 +114,14 @@ export async function executeSequenceString(options: ExecuteSequenceOptions): Pr
 
     await flush();
     const data = actionToPtyData(action);
-    if (data !== null) await write(sessionId, data);
+    if (data === null) continue;
+    await lookForPrompt();
+    await write(sessionId, data);
   }
 
   await flush();
 
   if (impliedSubmit && sawAction && !submitted && !suppressImpliedSubmit && !isCancelled?.()) {
-    await submit(sessionId, 'implied');
+    await doSubmit('implied');
   }
 }

@@ -224,6 +224,16 @@ async function executeCliBinding(button: string, binding: Binding, target: Bindi
   }
 }
 
+/** A check that fails counts as an open prompt: the keys go out, but Helm adds no Enter it cannot vouch for. */
+async function isPromptOpen(sessionId: string): Promise<boolean> {
+  try {
+    return await terminalClient.ptyIsPromptOpen(sessionId);
+  } catch (error) {
+    console.warn(`[Renderer] No Enter added for ${sessionId}: could not check for an open prompt`, error);
+    return true;
+  }
+}
+
 /** `checked`: refused at an open prompt, by a thrown SendRefusedError. A gamepad binding goes to one unchecked. */
 export async function executeSequenceForSession(sessionId: string, input: string, checked?: CheckedSend): Promise<void> {
   if (!terminalClient.ptyWrite) {
@@ -239,6 +249,7 @@ export async function executeSequenceForSession(sessionId: string, input: string
     input,
     write: (sid, data) => writePty(sid, data, undefined, checked),
     deliverText: (sid, text) => (checked ? deliverBulkText(sid, text, { checked }) : deliverBulkText(sid, text)),
+    isPromptOpen: () => isPromptOpen(sessionId),
   });
 }
 

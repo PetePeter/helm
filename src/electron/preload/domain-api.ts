@@ -512,6 +512,10 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   ptyWrite: (sessionId: string, data: string, options?: PtyWriteOptions) =>
     ipcRenderer.invoke('pty:write', sessionId, data, options),
 
+  /** Whether a permission or choice prompt is open in a terminal */
+  ptyIsPromptOpen: (sessionId: string) =>
+    ipcRenderer.invoke('pty:isPromptOpen', sessionId) as Promise<boolean>,
+
   /** Write scroll keys to a PTY without triggering output-activity detection */
   ptyScrollInput: (sessionId: string, data: string) =>
     ipcRenderer.invoke('pty:scrollInput', sessionId, data),

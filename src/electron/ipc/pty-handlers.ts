@@ -165,12 +165,19 @@ export function setupPtyHandlers(
       : writeFromRenderer(event, sessionId, data, options);
   });
 
+  // An API tool asks nothing on its screen, and a list in its answer could look like a prompt.
+  const isAtPrompt = async (sessionId: string): Promise<boolean> =>
+    !managerFor(sessionId)?.getSession(sessionId)?.apiTool
+    && isChoicePromptOpen(sessionId, () => ptyManager.getTerminalViewport(sessionId));
+
+  // pty:isPromptOpen - Whether an Enter Helm adds by itself would answer a prompt now
+  ipcMain.handle('pty:isPromptOpen', async (event, sessionId: string): Promise<boolean> =>
+    isRendererOwner(event, sessionId) && isAtPrompt(sessionId));
+
   const writeUnlessPrompt = async (event: IpcMainInvokeEvent, sessionId: string, data: string, options: PtyWriteOptions) => {
     if (!isRendererOwner(event, sessionId)) return { success: false, error: 'Renderer does not own session' };
-    const session = managerFor(sessionId)?.getSession(sessionId);
-    // An API tool asks nothing on its screen, and a list in its answer could look like a prompt.
-    if (!session?.apiTool && await isChoicePromptOpen(sessionId, () => ptyManager.getTerminalViewport(sessionId))) {
-      return { success: false, error: `${session?.name ?? 'The session'} is waiting for a choice. Answer it in the terminal first` };
+    if (await isAtPrompt(sessionId)) {
+      return { success: false, error: `${managerFor(sessionId)?.getSession(sessionId)?.name ?? 'The session'} is waiting for a choice. Answer it in the terminal first` };
     }
     return writeFromRenderer(event, sessionId, data, options);
   };

@@ -21,6 +21,7 @@ import { SendRefusedError } from '../renderer/checked-send.js';
 import { deliverBulkText } from '../renderer/paste-handler.js';
 import { deliverPromptSequence } from '../renderer/sequence-delivery.js';
 import { state } from '../renderer/state.js';
+import { processBindingForSession } from '../renderer/bindings.js';
 import { useChipBarStore } from '../renderer/stores/chip-bar.js';
 import { setupPtyHandlers } from '../src/electron/ipc/pty-handlers.js';
 import { PtyManager } from '../src/session/pty-manager.js';
@@ -58,6 +59,7 @@ beforeEach(() => {
   (window as any).helm = undefined;
   (window as any).gamepadCli = {
     ptyWrite: (...args: unknown[]) => Promise.resolve(handlers.get('pty:write')!({}, ...args)),
+    ptyIsPromptOpen: async (...args: unknown[]) => handlers.get('pty:isPromptOpen')!({}, ...args),
     planGetAllDoingForDir: async () => [], planStartableForDir: async () => [],
     configGetChipbarActions: async () => ({ actions: [], inboxDir: '' }),
   };
@@ -105,6 +107,64 @@ describe('chips at an open prompt', () => {
 
     await store.triggerAction('{Down}{Enter}');
     expect(writes).toEqual(['\x1b[B', '\r']);
+  });
+});
+
+describe('the Enter Helm adds to a sequence of keys only', () => {
+  const DOWN = '\x1b[B';
+  const chip = async (sequence: string) => {
+    const store = useChipBarStore();
+    await store.refresh('s1');
+    await store.triggerAction(sequence);
+  };
+  const button = async (sequence: string) => {
+    state.cliBindingsCache = { agent: { A: { action: 'keyboard', sequence } } } as any;
+    processBindingForSession('s1', 'A', () => {});
+    await new Promise(resolve => setTimeout(resolve, 50));
+  };
+
+  it.each([['chip', chip], ['controller button', button]])('stays out of an open prompt, from a %s', async (_name, press) => {
+    print(PROMPT);
+    await press('{Down}');
+    expect(writes).toEqual([DOWN]);
+    await press('{Down}{NoSend}');
+    expect(writes).toEqual([DOWN, DOWN]);
+    await press('{Down}{Enter}');
+    expect(writes).toEqual([DOWN, DOWN, DOWN, '\r']);
+  });
+
+  it.each([['chip', chip], ['controller button', button]])('still follows without a prompt, from a %s', async (_name, press) => {
+    print(COMPOSER);
+    await press('{Down}');
+    expect(writes).toEqual([DOWN, '\r']);
+  });
+
+  it('does not follow keys that closed the prompt themselves', async () => {
+    print(PROMPT);
+    onWrite = () => print(COMPOSER);
+    await chip('{Esc}{Wait 20}');
+    expect(writes).toEqual(['\x1b']);
+  });
+
+  it('does not go to a prompt that opened while the sequence waited', async () => {
+    print(COMPOSER);
+    setTimeout(() => print(PROMPT), 20);
+    await chip('{Down}{Wait 100}');
+    expect(writes).toEqual([DOWN]);
+  });
+
+  it('is not judged by the screen of an API tool', async () => {
+    session.apiTool = true;
+    print(PROMPT);
+    await chip('{Down}');
+    expect(writes).toEqual([DOWN, '\r']);
+  });
+
+  it('is left out when the check fails, and the keys still go out', async () => {
+    print(COMPOSER);
+    (window as any).gamepadCli.ptyIsPromptOpen = async () => { throw new Error('no answer'); };
+    await chip('{Down}');
+    expect(writes).toEqual([DOWN]);
   });
 });
 

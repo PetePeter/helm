@@ -390,6 +390,47 @@ describe('automatic text whose caller says nothing about prompts', () => {
     expect(writes).toEqual(['\x1b']);
   });
 
+  it('adds no Enter to explicit keys at a prompt, nor at one that opens in the pause before that Enter', async () => {
+    const pressed = async (screen: string, during = screen) => {
+      const { auto, writes, print } = build();
+      print(screen);
+      const sent = auto('{Down}', { explicitKeys: true, impliedSubmit: true });
+      await later(200);
+      print(during);
+      await later(1_000);
+      await sent;
+      return writes;
+    };
+    expect(await pressed(PROMPT)).toEqual(['\x1b[B']);
+    expect(await pressed(COMPOSER, PROMPT)).toEqual(['\x1b[B']);
+    expect(await pressed(COMPOSER)).toEqual(['\x1b[B', '\r']);
+  });
+
+  it.each(['explicitKeys', 'directTerminal'])('a busy Codex gets no second Enter from Helm around a prompt (%s)', async (kind) => {
+    /** `afterEnter`: what the screen shows from 100 ms after the written Enter on. */
+    const pressed = async (sequence: string, screen: string, afterEnter: string) => {
+      const { auto, session, writes, print } = build((data, show) => {
+        if (data !== '\r') return;
+        show(COMPOSER);
+        setTimeout(() => show(afterEnter), 100);
+      });
+      session.activityLevel = 'active';
+      print(screen);
+      const sent = auto(sequence, {
+        [kind]: true, impliedSubmit: false, origin: kind === 'directTerminal' ? 'user' : 'system',
+        configLoader: { getCliTypeEntry: () => ({ provider: 'codex', submitSuffix: '\\r' }) },
+      });
+      await later(2_000);
+      await sent;
+      return enters(writes).length;
+    };
+    expect(await pressed('{Down}{Enter}', PROMPT, PROMPT)).toBe(1);
+    expect(await pressed('{Down}{Enter}', PROMPT, COMPOSER)).toBe(1);
+    expect(await pressed('hello{Enter}', COMPOSER, PROMPT)).toBe(1);
+    // Nothing asked: the Enter a busy Codex may have swallowed is still pressed again.
+    expect(await pressed('{Down}{Enter}', COMPOSER, COMPOSER)).toBe(2);
+  });
+
   it("is refused at once by its caller's own check, and that check runs again after a wait", async () => {
     const { auto, writes, print } = build();
     print(PROMPT);

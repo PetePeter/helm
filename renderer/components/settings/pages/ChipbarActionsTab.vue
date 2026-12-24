@@ -68,6 +68,7 @@ function sequencePreview(sequence: string): string {
       </ul>
       <p><strong>Installer-safe paths:</strong> <code>{inboxDir}</code> and <code>{plansDir}</code> resolve from the app's writable config directory.</p>
       <p><strong>Sequence syntax:</strong> Use {Enter}, {Ctrl+C}, {Wait 500}, etc.</p>
+      <p><strong>Final Enter:</strong> Helm presses Enter after a sequence that has no {Enter} or {Send} of its own. End it with {NoSend} to leave that out. A sequence of keys only gets no added Enter while the CLI shows a permission or choice prompt.</p>
     </div>
 
     <div class="settings-list">

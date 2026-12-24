@@ -321,9 +321,14 @@ delivery lock meanwhile. The check is the default of `deliverPromptSequenceToSes
 nothing waits 10 min and then gets an error with the reason. Only three kinds name themselves free: keys chosen
 on purpose (`explicitKeys`, for `session_send_input`), a stop action of keys only (`stopAction`) and the phone's
 terminal (`directTerminal`). A keys-only stop action gets no implied Enter, which a prompt left open would take as
-its answer. `choicePrompt` sets another limit; a caller that others wait for sets a short one.
+its answer. Keys that may go to an open prompt (a chip or gamepad binding of keys only, `session_send_input`) get no implied
+Enter there either: `executeSequenceString` asks `isPromptOpen` before each key and right before that Enter, and one
+"open" is enough, as the keys may have closed the prompt. A written `{Enter}` always goes out, and without a prompt
+the implied one still does. The renderer asks over `pty:isPromptOpen`; if that call fails, no Enter is added.
+`choicePrompt` sets another limit; a caller that others wait for sets a short one.
 A caller's own `guard` is asked first, so it can refuse at once, and again after a wait.
-Recovery never presses Enter at an open prompt. How long a delivery waits depends on who sent it:
+Recovery never presses Enter at an open prompt. Nor does the second Enter for a busy Codex, which is also left out
+when the Enter before it went to a prompt, as the next one may be open by then. How long a delivery waits depends on who sent it:
 
 | Sender | Waits | What the sender sees |
 |---|---|---|
@@ -372,7 +377,9 @@ is left in the input box and the error says so. API tools are not checked: they 
 
 Known limits: a question without an option list, or with text below its key hints, is not recognised.
 A numbered draft in the input box can look like a prompt, which is why every wait has a limit. A screen
-that cannot be read counts as no prompt. A draft whose Enter was held back is in the input box and
+that cannot be read counts as no prompt. A key that opens a prompt itself can still be followed by the implied Enter,
+when the CLI has not drawn the prompt yet as Helm looks; `{NoSend}` rules that out. A gamepad binding with text types
+its text and Enter into an open prompt. A draft whose Enter was held back is in the input box and
 still in the pad: sending it again doubles it. A resume that already waits cannot be cancelled from its chip.
 A notification shows nothing on the desktop while its session is focused or the screen is locked. An open prompt looks like
 silence, so a compact queued in mid-turn can start to wait at it, and is typed right after the answer while the

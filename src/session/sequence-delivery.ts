@@ -8,7 +8,7 @@ import type { SessionManager } from './manager.js';
 import { SUBMIT_SETTLE_DELAY_MS, type DeliveryContext, type DeliveryGuard, type TextDeliveryOptions } from './delivery-context.js';
 import { logger } from '../utils/logger.js';
 import { isShowingStartupPrompt } from './startup-prompt-gate.js';
-import { ChoicePromptHold, isWaitingAtChoicePrompt, USER_CHOICE_WAIT_MS, type ChoicePromptPolicy } from './choice-prompt-hold.js';
+import { ChoicePromptHold, isChoicePromptOpen, isWaitingAtChoicePrompt, USER_CHOICE_WAIT_MS, type ChoicePromptPolicy } from './choice-prompt-hold.js';
 import { deliveryLock as sharedDeliveryLock, DeliveryLock } from './delivery-lock.js';
 import {
   verifyDeliveryAfterDelay,
@@ -264,6 +264,10 @@ export async function deliverPromptSequenceToSession(input: {
     return !input.isCancelled?.() && ptyManager.write(sid, data, writeIntent);
   };
 
+  // For what may go to an open prompt. Whoever is held writes to none at all, automatic Enters included.
+  const isPromptOpen = hold || cliEntry?.api ? undefined
+    : () => isChoicePromptOpen(sessionId, () => ptyManager.getTerminalViewport(sessionId));
+
   // Last submit this delivery wrote; verification confirms on output after it.
   let submittedAt: number | undefined;
   const runSequence = () => executeSequenceString({
@@ -272,19 +276,23 @@ export async function deliverPromptSequenceToSession(input: {
     write: async (sid, data) => { if (!await writeKeys(sid, data, input.explicitKeys)) keyRefused = true; },
     isCancelled: input.isCancelled,
     deliverText: (sid, chunk) => deliverText(sid, chunk, textDeliveryOptions),
+    settle: () => new Promise<void>((resolve) => setTimeout(resolve, SUBMIT_SETTLE_DELAY_MS)),
     submit: async (sid) => {
-      await new Promise<void>((resolve) => setTimeout(resolve, SUBMIT_SETTLE_DELAY_MS));
       const activityLevel = sessionManager.getSession(sid)?.activityLevel;
       targetWasBusy = activityLevel === 'active'
         && !(writeIntent === 'input' && busyBeforeTextInCurrentSubmit === false);
       busyBeforeTextInCurrentSubmit = undefined;
-      await deliverText(sid, '', { ...textDeliveryOptions, submitSuffix });
-      submittedAt = Date.now();
       // When verification owns recovery, let it wait for the submit hook before
       // retrying. An early Enter can still land inside the running turn.
       const verifierOwnsRecovery = verifyDelivery !== undefined && verifyDelivery.retrySubmit !== false;
-      if (cliEntry?.provider === 'codex' && targetWasBusy && submitSuffix === '\r' && !verifierOwnsRecovery) {
+      const mayRepeatEnter = cliEntry?.provider === 'codex' && targetWasBusy && submitSuffix === '\r' && !verifierOwnsRecovery;
+      // An Enter that answers a prompt is not repeated: the next prompt may be open by then.
+      const answeredPrompt = mayRepeatEnter && await isPromptOpen?.();
+      await deliverText(sid, '', { ...textDeliveryOptions, submitSuffix });
+      submittedAt = Date.now();
+      if (mayRepeatEnter && !answeredPrompt) {
         await new Promise<void>((resolve) => setTimeout(resolve, SUBMIT_SETTLE_DELAY_MS));
+        if (await isPromptOpen?.()) return;
         codexBusySubmitRecoverySent = await writeKeys(sid, submitSuffix);
         if (codexBusySubmitRecoverySent) {
           logger.info(`[SequenceDelivery] Codex busy submit fallback sent for ${sid}`);
@@ -293,6 +301,7 @@ export async function deliverPromptSequenceToSession(input: {
     },
     // A prompt the stop keys left open would take an Enter added by Helm as its answer.
     impliedSubmit: !isKeysOnlyStop && (impliedSubmit ?? true),
+    ...(isPromptOpen ? { isPromptOpen } : {}),
   });
 
   /**
