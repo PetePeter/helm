@@ -1312,13 +1312,12 @@ export function registerIPCHandlers(
     recordPrompt: (sessionId, text) => mobileChatBridge.recordDesktopTurn(sessionId, text, randomUUID()),
     notifyRequester: async (requesterSessionId, comfySessionId, text) => {
       const senderOwner = registry.findSessionOwner(comfySessionId);
-      const sender = {
+      // No Enter after it: the delivery submits and retries itself, and a bare one could answer an open prompt.
+      await profileComposition.sendTextToSession(requesterSessionId, text, {
         senderSessionId: comfySessionId,
         senderSessionName: senderOwner?.sessionManager.getSession(comfySessionId)?.name ?? 'ComfyUI',
-      };
-      await profileComposition.sendTextToSession(requesterSessionId, text, sender);
-      // Follow up with Enter if the composer swallowed the atomic paste submit.
-      await profileComposition.sendInputToSession(requesterSessionId, '{Enter}', { ...sender, verify: false });
+        notice: true,
+      });
     },
   }));
   mobileChatBridge.start();

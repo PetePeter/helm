@@ -39,6 +39,8 @@ export interface DeliveryVerificationRequest {
   writeIntent?: WriteIntent;
   /** Checked before every recovery write as well: the CLI can quit while its answer is awaited. */
   guard?: DeliveryGuard;
+  /** The text is known to be written once verification runs, so silence is no reason to send it again. */
+  neverRepeatText?: boolean;
   /** The delivery was called off: no recovery write may follow. */
   isCancelled?: () => boolean;
   /**
@@ -193,8 +195,7 @@ export async function verifyDeliveryAfterDelay(
 
   // The first pass decides the recovery mode for the whole ladder: a CLI holding
   // the text only needs Enter again, and must never be sent the text twice.
-  // A guarded delivery got here only because its text was written, so silence is no reason to repeat it.
-  const resendText = firstPass.status === 'no_signal' && !request.guard;
+  const resendText = firstPass.status === 'no_signal' && !request.neverRepeatText;
   const maxAttempts = request.requirePromptSubmit
     ? 1
     : resendText ? MAX_UNSEEN_RESENDS : MAX_STUCK_RESUBMITS;

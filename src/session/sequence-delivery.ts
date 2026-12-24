@@ -8,6 +8,7 @@ import type { SessionManager } from './manager.js';
 import { SUBMIT_SETTLE_DELAY_MS, type DeliveryContext, type DeliveryGuard, type TextDeliveryOptions } from './delivery-context.js';
 import { logger } from '../utils/logger.js';
 import { isShowingStartupPrompt } from './startup-prompt-gate.js';
+import { ChoicePromptHold, isWaitingAtChoicePrompt, type ChoicePromptPolicy } from './choice-prompt-hold.js';
 import { deliveryLock as sharedDeliveryLock, DeliveryLock } from './delivery-lock.js';
 import {
   verifyDeliveryAfterDelay,
@@ -150,6 +151,8 @@ export async function deliverPromptSequenceToSession(input: {
   writeIntent?: WriteIntent;
   /** Covers the verification's re-sends too. */
   guard?: DeliveryGuard;
+  /** For a message: it waits while a permission or choice prompt is open, and is given up at the limit. */
+  choicePrompt?: ChoicePromptPolicy;
   /** Defaults to 'system'. Set 'user' where the text is a human speaking (for example, on a phone). */
   origin?: DeliveryOrigin;
   /** Overridable for tests; production uses the process-wide gate. */
@@ -185,9 +188,30 @@ export async function deliverPromptSequenceToSession(input: {
   // answer it must not queue behind it. Elsewhere explicit keys keep their place between deliveries.
   const answersPrompt = input.explicitKeys === true && isShowingStartupPrompt(session)
     && parseSequence(processedText).every(action => action.type !== 'text');
-  const lock = input.deliveryLock ?? (input.directTerminal || answersPrompt ? terminalLock : sharedDeliveryLock);
+  // The same for a message waiting at a prompt in the middle of work: chosen input, or a stop, must get past it.
+  const passesWaiting = isWaitingAtChoicePrompt(sessionId) && (input.explicitKeys === true
+    || (input.rawSequence === true && parseSequence(processedText).every(action => action.type !== 'text')));
+  const lock = input.deliveryLock ?? (input.directTerminal || answersPrompt || passesWaiting ? terminalLock : sharedDeliveryLock);
+  // A submit hook seen before this moment belongs to someone else's prompt, such as one typed while we waited.
+  let submitCountsFrom = 0;
+  const hold = input.choicePrompt && new ChoicePromptHold({
+    sessionId,
+    sessionName: session.name,
+    readScreen: () => ptyManager.getTerminalViewport(sessionId),
+    isAlive: () => ptyManager.has(sessionId),
+    hasCliExited: () => ptyManager.hasCliLeftShell(sessionId),
+    ...(input.isCancelled ? { isCancelled: input.isCancelled } : {}),
+  }, input.choicePrompt);
+  const waitAtChoicePrompt = async (): Promise<void> => {
+    if (await hold?.beforeWrite()) submitCountsFrom = Date.now();
+  };
+  const ownGuard: DeliveryGuard | undefined = hold ? {
+    // The caller's own check last: it must be as fresh as it can be.
+    check: async () => { await waitAtChoicePrompt(); await input.guard?.check(); },
+    onTextWritten: () => { hold.noteTextWritten(); input.guard?.onTextWritten(); },
+  } : input.guard;
   // Without a guard the terminal drops a refused write silently, which onSubmitted would report as sent.
-  const guard: DeliveryGuard | undefined = input.guard
+  const guard: DeliveryGuard | undefined = ownGuard
     ?? (input.onSubmitted ? { check: async () => {}, onTextWritten: () => {} } : undefined);
   let keyRefused = false;
   const textDeliveryOptions: TextDeliveryOptions | undefined = input.directTerminal || deliveryContext || input.writeIntent || guard || input.isCancelled || input.origin === 'user'
@@ -214,6 +238,7 @@ export async function deliverPromptSequenceToSession(input: {
   const writeKeys = async (sid: string, data: string, chosen = false): Promise<boolean> => {
     if (!input.directTerminal && !chosen) {
       await (ptyManager as Partial<PtyManager>).waitForDeliveryGate?.(sid, input.isCancelled);
+      await waitAtChoicePrompt();
     }
     return !input.isCancelled?.() && ptyManager.write(sid, data, writeIntent);
   };
@@ -265,13 +290,26 @@ export async function deliverPromptSequenceToSession(input: {
   // Stamped inside the gate: a delivery queued ahead of this one must not
   // have its submit hook mistaken for ours.
   let deliveryStartedAt = 0;
-  const runTransaction = () => lock.run(sessionId, async () => {
-    deliveryStartedAt = Date.now();
-    await ptyManager.nudgeResize(sessionId);
-    await runSequence();
-  });
+  const runTransaction = (): Promise<void> => {
+    let state: 'queued' | 'started' | 'given up' = 'queued';
+    const run = lock.run(sessionId, async () => {
+      if (state === 'given up') return;
+      state = 'started';
+      deliveryStartedAt = Date.now();
+      submitCountsFrom = deliveryStartedAt;
+      await ptyManager.nudgeResize(sessionId);
+      await runSequence();
+    });
+    if (!hold) return run;
+    const queued = hold.whileQueued(() => state === 'started').catch((error: unknown) => {
+      state = 'given up';
+      throw error;
+    });
+    return Promise.race([run, queued.then(() => run)]);
+  };
 
   await runTransaction();
+  hold?.startRetrying();
   if (!keyRefused && !input.isCancelled?.()) input.onSubmitted?.();
   deliveryObserver?.(sessionId, input.origin ?? 'system');
 
@@ -288,7 +326,8 @@ export async function deliverPromptSequenceToSession(input: {
     submitSuffix,
     deliveryContext,
     writeIntent,
-    ...(input.guard ? { guard: input.guard } : {}),
+    ...(ownGuard ? { guard: ownGuard } : {}),
+    neverRepeatText: input.guard !== undefined,
     ...(input.isCancelled ? { isCancelled: input.isCancelled } : {}),
     label: verifyDelivery.label,
     delayMs: verifyDelivery.delayMs,
@@ -308,7 +347,7 @@ export async function deliverPromptSequenceToSession(input: {
     runExclusive: <T>(task: () => Promise<T>) => lock.run(sessionId, task),
     submittedAt,
     deliveryStartedAt,
-    promptSubmit: { since: deliveryStartedAt, lastAt: () => promptSubmitSignal.lastAt(sessionId) },
+    promptSubmit: { since: submitCountsFrom, lastAt: () => promptSubmitSignal.lastAt(sessionId) },
     // Busy targets can redraw their composer while a turn is running. Require
     // the submit hook even for a fresh session with no prior hook observation.
     requirePromptSubmit: verifyDelivery.requirePromptSubmit ?? targetWasBusy,

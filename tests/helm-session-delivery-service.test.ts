@@ -321,7 +321,7 @@ describe('HelmSessionDeliveryService', () => {
       expect(sent.slice(envelopeEnd)).toContain('hello from Chat');
       expect(sent).toContain('EVERY message from desktop Chat with chat_send');
       expect(sent).toContain('mcp__helm__chat_send');
-      expect(ptyManager.deliverText).toHaveBeenCalledWith(receiver.id, sent, { writeIntent: 'input' });
+      expect(ptyManager.deliverText).toHaveBeenCalledWith(receiver.id, sent, expect.objectContaining({ writeIntent: 'input' }));
       expect(origins).toEqual(['user']);
       expect(sessionManager.updateSession).toHaveBeenCalledWith(receiver.id, {
         lastPromptAt: expect.any(Number),

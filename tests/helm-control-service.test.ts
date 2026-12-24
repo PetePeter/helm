@@ -138,7 +138,7 @@ describe('HelmControlService.sendTextToSession', () => {
     });
 
     expect(result.ok).toBe(true);
-    expect(ptyManager.deliverText).toHaveBeenCalledWith('potato-4', expect.stringContaining('hello potato'));
+    expect(ptyManager.deliverText).toHaveBeenCalledWith('potato-4', expect.stringContaining('hello potato'), expect.anything());
   });
 
   it('rejects ambiguous session names when no id matches', async () => {
@@ -918,7 +918,7 @@ describe('HelmControlService.sendTextToSession — helmPreambleForInterSession t
     const message = deliverCall[1] as string;
     // Submit suffix is now sent via ptyManager.deliverText with submitSuffix option
     expect(message).toBe(multilineText);
-    expect(ptyManager.deliverText).toHaveBeenCalledWith('s1', '', { submitSuffix: '\r' });
+    expect(ptyManager.deliverText).toHaveBeenCalledWith('s1', '', expect.objectContaining({ submitSuffix: '\r' }));
   });
 
   it('sendTextToSession preamble=true includes sender info in envelope', async () => {
@@ -972,8 +972,8 @@ describe('parseSubmitSuffix', () => {
       });
 
       // Should have called ptyManager.deliverText with LF (\n) as the submit suffix, not CR (\r)
-      expect(ptyManager.deliverText).toHaveBeenCalledWith('s1', expect.stringContaining('command'));
-      expect(ptyManager.deliverText).toHaveBeenCalledWith('s1', '', { submitSuffix: '\n' });
+      expect(ptyManager.deliverText).toHaveBeenCalledWith('s1', expect.stringContaining('command'), expect.anything());
+      expect(ptyManager.deliverText).toHaveBeenCalledWith('s1', '', expect.objectContaining({ submitSuffix: '\n' }));
     });
   });
 });

@@ -314,6 +314,34 @@ One advance means the CLI emitted something (usually the echo); a second advance
 the echo and is generating. TUIs draw input inside ANSI boxes, so substring matching is unreliable —
 timestamps are not.
 
+**Open choice prompts.** An Enter at a permission or choice prompt takes the marked option, often
+"Yes". So a message reads the screen before every write (`findOpenPrompt`, via
+`src/session/choice-prompt-hold.ts`) and waits while a prompt is open. It holds the session's
+delivery lock meanwhile; keys chosen on purpose (`session_send_input`) and a stop action pass it.
+Recovery never presses Enter at an open prompt. How long a message waits depends on who sent it:
+
+| Sender | Waits | What the sender sees |
+|---|---|---|
+| The user, desktop Chat | 10 min | The bubble stays "sending", then sent, or failed with the reason |
+| The user, phone | 10 min | The call is answered after 10 s with `deliveryStatus: 'held-for-prompt'`, shown as Sent |
+| Another session | 10 s, also when queued behind a waiting message | An error: not delivered, send it again later |
+| Helm's own notices (factory, ComfyUI result, walkthrough intake) | 10 min | The caller is answered at once; a drop is logged |
+
+When the CLI quits at the prompt, the waiting message and everything queued behind it are dropped, and
+later messages too until a CLI is up again: only the bare shell is left. A user message that is given
+up or dropped is posted once to the session's chat with its full text. A session message that waited behind a handover was already answered, so it waits
+10 min too. When the prompt opens between the text and its Enter, and stays open to the limit, the text
+is left in the input box and the error says so. API tools are not checked: they ask nothing on screen.
+
+Known limits: a question without an option list, or with text below its key hints, is not recognised.
+A numbered draft in the input box can look like a prompt, which is why every wait has a limit. A screen
+that cannot be read counts as no prompt. Other automatic text (clear, compact and export commands,
+handover notes, scheduled prompts, system reminders) is not checked yet. A CLI that is killed or crashes
+while a message waits sends no paste-off code, so Helm does not see that it quit and the text could be
+typed into the shell.
+In the first 60 s of a CLI without a readiness hook, Helm takes a choice screen for a start-up prompt: a
+message is then refused at once, with the start-up wording, instead of waiting.
+
 **Hook confirmation.** Timestamps cannot tell a submit from a composer repaint: a message pasted into
 Codex ticks the tail twice and still sits unsent. So once a session has reported a `UserPromptSubmit`
 hook (recorded by `HookTracker` in `PromptSubmitSignal`), a pass confirms only on a submit hook at or

@@ -26,6 +26,9 @@ import {
 } from '../../session/message-flight.js';
 import { buildTranscriptResumePrompt, writeStrippedTranscript } from '../../session/transcript-strip.js';
 import { pendingStartup, scheduleSessionReloadPrompt } from '../../session/session-reload-prompt.js';
+import {
+  CHOICE_POLL_MS, ChoicePromptOpenError, CliExitedAtChoiceError, isWaitingAtChoicePrompt, SESSION_CHOICE_WAIT_MS, USER_CHOICE_WAIT_MS,
+} from '../../session/choice-prompt-hold.js';
 import { promptTimerStamp } from '../../session/prompt-staleness.js';
 import { noLongerRecipient } from '../../session/broadcast-service.js';
 import { CliExitedError, isShowingStartupPrompt, isStartupPromptLeftToUser, STARTUP_PROMPT_POLL_MS, startupPromptRefusal } from '../../session/startup-prompt-gate.js';
@@ -106,7 +109,9 @@ export const QUICK_COMPACT_IN_FLIGHT_MAX_MS = 5 * 60_000;
 
 type SendInputOptions = { senderSessionId?: string; senderSessionName?: string; impliedSubmit?: boolean; verify?: boolean };
 type SendInputResult = { ok: true; verified: boolean; deliveryStatus: string; retryCount: number; codexBusySubmitRecoverySent: boolean };
-type SendTextOptions = { senderSessionId?: string; senderSessionName?: string; expectsResponse?: boolean; userPromptSource?: UserPromptSource; comfyProfileId?: string; comfyImageSizeId?: string; comfyInputImagePath?: string; comfyInputAttachmentIds?: string[]; source?: 'desktop'; walkthrough?: import('../../types/walkthrough.js').WalkthroughContext };
+type SendTextOptions = { senderSessionId?: string; senderSessionName?: string; expectsResponse?: boolean; userPromptSource?: UserPromptSource; comfyProfileId?: string; comfyImageSizeId?: string; comfyInputImagePath?: string; comfyInputAttachmentIds?: string[]; source?: 'desktop'; walkthrough?: import('../../types/walkthrough.js').WalkthroughContext;
+  /** Helm's own word, whoever it names as sender: nobody resends it, so at an open prompt it waits long while the caller goes on. */
+  notice?: true };
 type SendTextResult = { ok: true; preambleUsed: boolean; verified: boolean; deliveryStatus: string; retryCount: number; codexBusySubmitRecoverySent: boolean } & TargetBusyReport;
 
 /** A compaction this soon after the last one, with the context still green, has nothing left to save. */
@@ -135,6 +140,13 @@ function reportTargetBusy(session: SessionInfo, isApiTool: boolean): TargetBusyR
 /** Text that would arrive as nothing: blank, or only key tokens like {Enter}. */
 function isEmptyMessage(text: string): boolean {
   return !text.replace(/\{[A-Za-z+ ]+(?: \d+)?\}/g, '').trim();
+}
+
+/** How long a phone's call stays open while its message waits at a prompt. */
+const PHONE_ANSWER_MS = 10_000;
+
+function isFromUser(options: SendTextOptions | undefined): boolean {
+  return options?.source === 'desktop' || Boolean(options?.senderSessionId && isMobileSessionId(options.senderSessionId));
 }
 
 export class HelmSessionDeliveryService {
@@ -198,6 +210,12 @@ export class HelmSessionDeliveryService {
     this.escalation = escalation;
   }
   private escalation?: (session: SessionInfo) => string | null;
+
+  /** Late-bind the session's chat: where the user finds a message of theirs that was given up. */
+  setChatLine(postLine: (sessionId: string, text: string) => Promise<unknown>): void {
+    this.postChatLine = postLine;
+  }
+  private postChatLine?: (sessionId: string, text: string) => Promise<unknown>;
 
   /**
    * Late-bind the renderer flight gate (Session List envelope animation).
@@ -306,15 +324,53 @@ export class HelmSessionDeliveryService {
     const target = this.findSession(sessionRef);
     if (!target) return this.sendText(sessionRef, text, options, true);
     const send = () => this.sendText(target.id, text, options, true);
-    const fromUser = options?.source === 'desktop' || (options?.senderSessionId && isMobileSessionId(options.senderSessionId));
-    return fromUser ? this.afterStartup(target, send) : this.afterStartupUnlessLeftToUser(target, send);
+    if (isFromUser(options)) {
+      const sent = this.afterStartup(target, send);
+      // Out here, not where it is written: a message queued behind the one that failed is never written.
+      sent.catch((error: unknown) => {
+        if (error instanceof ChoicePromptOpenError || error instanceof CliExitedAtChoiceError) this.postUndelivered(target.id, text, error);
+      });
+      return options?.source === 'desktop' ? sent : this.answerWhileWaiting(target, sent, PHONE_ANSWER_MS);
+    }
+    if (options?.notice) return this.answerWhileWaiting(target, this.afterStartupUnlessLeftToUser(target, send, USER_CHOICE_WAIT_MS), 0);
+    return this.afterStartupUnlessLeftToUser(target, send, SESSION_CHOICE_WAIT_MS);
+  }
+
+  /** The user may have closed the pane or the phone minutes ago: the session's chat keeps their words. */
+  private postUndelivered(sessionId: string, text: string, error: unknown): void {
+    const reason = error instanceof Error ? error.message : String(error);
+    void this.postChatLine?.(sessionId, `[Helm] ${reason}.\n\nYour message:\n${text}`)
+      .catch((failure: unknown) => logger.warn(`[HelmSessionDelivery] Could not post the undelivered message of ${sessionId}: ${failure}`));
+  }
+
+  /**
+   * Answer the caller with `held-for-prompt` once the session's messages have waited `afterMs` at a prompt; the
+   * message goes on waiting. A phone's call would time out, and a Helm notice may run inside another tool call.
+   */
+  private async answerWhileWaiting(target: SessionInfo, sent: Promise<SendTextResult>, afterMs: number): Promise<SendTextResult> {
+    const answer = onceWaitedAtChoicePrompt(target.id, afterMs);
+    let answered = false;
+    sent.catch((error: unknown) => {
+      if (answered) logger.warn(`[HelmSessionDelivery] Message for ${target.id} was dropped after it waited at a prompt: ${error}`);
+    });
+    try {
+      return await Promise.race([sent, answer.waited.then((): SendTextResult => {
+        answered = true;
+        return {
+          ok: true, preambleUsed: false, verified: false, deliveryStatus: 'held-for-prompt', retryCount: 0,
+          codexBusySubmitRecoverySent: false, ...reportTargetBusy(target, false),
+        };
+      })]);
+    } finally {
+      answer.stop();
+    }
   }
 
   /**
    * A session's message takes its place behind the first prompt too, but never waits for a person: once the
    * startup prompt is left to the user it is refused, as a sender that hangs for hours cannot act on it.
    */
-  private async afterStartupUnlessLeftToUser<T>(target: SessionInfo, send: () => Promise<T>): Promise<T> {
+  private async afterStartupUnlessLeftToUser<T>(target: SessionInfo, send: () => Promise<T>, choiceWaitMs: number): Promise<T> {
     const refusal = () => new Error(startupPromptRefusal(target));
     if (isStartupPromptLeftToUser(target)) throw refusal();
     let state: 'queued' | 'sending' | 'refused' = 'queued';
@@ -336,10 +392,18 @@ export class HelmSessionDeliveryService {
         reject(refusal());
       }, STARTUP_PROMPT_POLL_MS);
     });
+    // Nor for as long as a message queued ahead of it may wait at a prompt opened since.
+    const choice = onceWaitedAtChoicePrompt(target.id, choiceWaitMs);
+    const stuckBehind = choice.waited.then(() => {
+      if (state !== 'queued') return queued;
+      state = 'refused';
+      throw new ChoicePromptOpenError(target.name, false);
+    });
     try {
-      return await Promise.race([queued, leftToUser]);
+      return await Promise.race([queued, leftToUser, stuckBehind]);
     } finally {
       clearInterval(timer);
+      choice.stop();
     }
   }
 
@@ -446,7 +510,9 @@ export class HelmSessionDeliveryService {
     assertSessionWritable(session);
     // Its submit would answer the prompt; Claude's folder trust answers "No, exit" and the CLI quits.
     if (isShowingStartupPrompt(session)) throw new Error(startupPromptRefusal(session));
-    const held = this.holdBehindHandover(session.id, () => this.sendText(sessionRef, text, options, false), mayHold);
+    const held = this.holdBehindHandover(session.id, () => this.sendText(sessionRef, text, options, false), mayHold,
+      // Its sender is answered below, so whatever goes wrong later reaches the user only here.
+      error => { if (isFromUser(options)) this.postUndelivered(session.id, text, error); });
     if (held) return { ...held, ...reportTargetBusy(session, false) };
     const hasComfyImageInput = Boolean(options?.comfyInputImagePath || options?.comfyInputAttachmentIds?.length);
     if (isEmptyMessage(text) && !(session.comfyUiTool && hasComfyImageInput)) {
@@ -536,6 +602,26 @@ export class HelmSessionDeliveryService {
     }
 
     let deliveryVerification: DeliveryVerificationResult | undefined;
+    const fromUser = isFromUser(options);
+    // A session's message released from a handover queue was already answered: its sender hears of no refusal.
+    const choiceWaitMs = fromUser || options.notice || !mayHold ? USER_CHOICE_WAIT_MS : SESSION_CHOICE_WAIT_MS;
+    const deliver = async (message: string): Promise<DeliveryVerificationResult | undefined> => {
+      return deliverPromptSequenceToSession({
+        sessionId: session.id,
+        text: message,
+        ptyManager: this.ptyManager,
+        sessionManager: this.sessionManager,
+        configLoader: this.configLoader,
+        origin: fromUser ? 'user' : 'system',
+        // An API tool asks nothing on its screen, and a list in its answer could look like a prompt.
+        ...(isApiTool ? {} : { choicePrompt: { limitMs: choiceWaitMs } }),
+        verifyDelivery: {
+          label: 'inter-session message',
+          delayMs: getDeliveryVerifyDelayMs(),
+          retrySubmit: true,
+        },
+      });
+    };
 
     // Fly the envelope before any bytes reach the composer — the paste is
     // held until the renderer acks the landing (or the timeout releases it).
@@ -569,34 +655,10 @@ export class HelmSessionDeliveryService {
         : '';
       const message = `${envelope}${deliveryText}${directive}`;
 
-      deliveryVerification = await deliverPromptSequenceToSession({
-        sessionId: session.id,
-        text: message,
-        ptyManager: this.ptyManager,
-        sessionManager: this.sessionManager,
-        configLoader: this.configLoader,
-        origin: mobileOrigin || desktopOrigin ? 'user' : 'system',
-        verifyDelivery: {
-          label: 'inter-session message',
-          delayMs: getDeliveryVerifyDelayMs(),
-          retrySubmit: true,
-        },
-      });
+      deliveryVerification = await deliver(message);
     } else {
       // Send plain text only — no envelope. Smart escaping handles both tokens and literals.
-      deliveryVerification = await deliverPromptSequenceToSession({
-        sessionId: session.id,
-        text: deliveryText,
-        ptyManager: this.ptyManager,
-        sessionManager: this.sessionManager,
-        configLoader: this.configLoader,
-        origin: mobileOrigin || desktopOrigin ? 'user' : 'system',
-        verifyDelivery: {
-          label: 'inter-session message',
-          delayMs: getDeliveryVerifyDelayMs(),
-          retrySubmit: true,
-        },
-      });
+      deliveryVerification = await deliver(deliveryText);
     }
 
     if (deliveryVerification && deliveryVerification.status !== 'confirmed' && deliveryVerification.status !== 'retry_confirmed') {
@@ -658,7 +720,9 @@ export class HelmSessionDeliveryService {
       throw new Error(startupPromptRefusal(session));
     }
     // Keys disturb a compacting TUI and reset the silence the handover waits on.
-    const held = !directTerminal && this.holdBehindHandover(session.id, () => this.sendInput(sessionRef, sequence, options, false), mayHold);
+    // Once it is pasted they pass the messages it held: one of those may wait at a prompt these keys answer.
+    const joinQueue = mayHold && (this.handover?.isPending(session.id) ?? false);
+    const held = !directTerminal && this.holdBehindHandover(session.id, () => this.sendInput(sessionRef, sequence, options, false), joinQueue);
     if (held) return held;
 
     logger.debug(`[HelmSessionDelivery] session_send_input from "${options.senderSessionName}" to "${session.name}" (${session.id}): ${sequence.slice(0, 80)}`);
@@ -1119,6 +1183,19 @@ export class HelmSessionDeliveryService {
     }
     return nameMatches[0] ?? null;
   }
+}
+
+/** `waited` resolves once messages to the session have waited `afterMs` on end at a choice prompt; never after `stop`. */
+function onceWaitedAtChoicePrompt(sessionId: string, afterMs: number): { waited: Promise<void>; stop: () => void } {
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const waited = new Promise<void>(resolve => {
+    let since: number | undefined;
+    timer = setInterval(() => {
+      since = isWaitingAtChoicePrompt(sessionId) ? since ?? Date.now() : undefined;
+      if (since !== undefined && Date.now() - since >= afterMs) resolve();
+    }, CHOICE_POLL_MS);
+  });
+  return { waited, stop: () => clearInterval(timer) };
 }
 
 /** Whether delivering `sequence` would press Enter. */

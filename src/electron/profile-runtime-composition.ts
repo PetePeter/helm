@@ -170,7 +170,7 @@ export class ProfileRuntimeComposition {
     const delivery = new HelmSessionDeliveryService(runtime.sessionManager, this.ptyManager, configLoader);
     this.deliveryServices.set(profile.id, delivery);
     this.trackSessionCleanup(profile.id, bindWalkthroughIssues(this.walkthroughManager, runtime,
-      (id, text) => delivery.sendTextToSession(id, text, { senderSessionId: 'helm', senderSessionName: 'Helm' })));
+      (id, text) => delivery.sendTextToSession(id, text, { senderSessionId: 'helm', senderSessionName: 'Helm', notice: true })));
     const planChatWaker = new PlanChatWaker({
       chat: runtime.planChat,
       feed: runtime.planChatFeed,
@@ -300,6 +300,7 @@ export class ProfileRuntimeComposition {
       const chatService = new HelmChatService(runtime.configLoader, runtime.sessionManager);
       chatService.setChatBroker(chatBroker);
       this.chatServices.set(userProfileId, chatService);
+      this.deliveryServices.get(userProfileId)?.setChatLine((sessionId, text) => chatService.sendChat(sessionId, text));
 
       const quotaLedger = new QuotaLedger({
         store: createQuotaSnapshotStore(join(runtime.configDir, 'quota-snapshots.json')),

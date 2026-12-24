@@ -379,7 +379,7 @@ function toMcpDraftWrite(result: DraftWriteResult): McpDraftWrite {
 }
 
 /** Helm's own notices to a session: delivery refuses a message with no sender. */
-const HELM_SENDER = { senderSessionId: 'helm', senderSessionName: 'Helm' };
+const HELM_SENDER = { senderSessionId: 'helm', senderSessionName: 'Helm', notice: true } as const;
 
 /** What a factory manager may change in its own factory with factory_update. */
 const FM_SETTINGS = new Set(['maxWorkers', 'toolPools', 'uatEvery', 'uatPrompt']);
@@ -549,6 +549,7 @@ export class HelmControlService extends EventEmitter {
     });
 
     this.sessionDelivery = new HelmSessionDeliveryService(sessionManager, ptyManager, configLoader);
+    this.sessionDelivery.setChatLine((sessionId, text) => this.chatService.sendChat(sessionId, text));
     this.sessionService = new HelmSessionService(sessionManager, ptyManager, configLoader, planManager, projectStore);
     this.factoryService = new HelmFactoryService({
       sessionManager,
@@ -564,7 +565,7 @@ export class HelmControlService extends EventEmitter {
       hooksInstalled: (cliTypeId) => this.hooksInstalled?.(cliTypeId) ?? Promise.resolve(false),
       sendChat: (sessionId, text) => this.chatService.sendChat(sessionId, text),
       // A null sender is Helm itself: delivery refuses anonymous messages.
-      messageSession: (sessionId, from, text) => this.sessionDelivery.sendTextToSession(sessionId, text, from ? { senderSessionId: from.id, senderSessionName: from.name } : HELM_SENDER),
+      messageSession: (sessionId, from, text) => this.sessionDelivery.sendTextToSession(sessionId, text, from ? { senderSessionId: from.id, senderSessionName: from.name, notice: true } : HELM_SENDER),
       removedSession: sessionId => this.removedSessionRecord(sessionId),
       quotaLedger: () => this.quotaLedger(),
       providerFor: cliTypeId => {
