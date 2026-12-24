@@ -1,6 +1,7 @@
 /**
  * Ring buffer for PTY output — stores the last N lines per session
- * as ANSI-stripped plain text for preview display.
+ * as ANSI-stripped plain text for preview display. A run of blank lines is
+ * stored as one.
  */
 
 import { stripAnsi } from '../../src/utils/strip-ansi.js';
@@ -59,9 +60,14 @@ export class PtyOutputBuffer {
 
     // Process each completed line
     for (const rawLine of parts) {
-      // Handle \r: take content after last \r
-      const crIndex = rawLine.lastIndexOf('\r');
-      const line = crIndex >= 0 ? rawLine.substring(crIndex + 1) : rawLine;
+      // A CR right before the newline ends the line (CR LF split over two chunks,
+      // or CR CR LF); only a CR with text after it overwrites what came before.
+      const ended = rawLine.replace(/\r+$/, '');
+      const line = ended.substring(ended.lastIndexOf('\r') + 1);
+      // One blank row in a run is enough. ConPTY repaints every row of the screen on a
+      // resize, and in a tall window the blank ones would push all text out of the buffer.
+      const last = buf.lines[buf.lines.length - 1];
+      if (line.trim() === '' && last !== undefined && last.trim() === '') continue;
       buf.lines.push(line);
     }
 

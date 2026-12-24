@@ -41,6 +41,21 @@ describe('PtyOutputBuffer', () => {
     });
   });
 
+  describe('line ends and blank rows', () => {
+    it('keeps the text when CR LF is split over two chunks, or the CR is doubled', () => {
+      buffer.append('s1', 'split\r');
+      buffer.append('s1', '\ndoubled\r\r\n');
+      expect(buffer.getLastLines('s1', 5)).toEqual(['split', 'doubled']);
+    });
+
+    it('stores a run of blank rows as one, also across chunks', () => {
+      buffer.append('s1', 'one\r\n\r\n');
+      for (let i = 0; i < 30; i++) buffer.append('s1', i % 2 ? '\x1b[K\r\n' : ' '.repeat(120) + '\r\n');
+      buffer.append('s1', 'two\r\n');
+      expect(buffer.getLastLines('s1', 10)).toEqual(['one', '', 'two']);
+    });
+  });
+
   describe('partial line cap (cursor-addressed TUIs never print a newline)', () => {
     const repaint = (i: number) => `\x1b[${i % 120};${(i % 270) + 2}H\x1b[38;5;244mWorking ${i}s\x1b[0m`;
 

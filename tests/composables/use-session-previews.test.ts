@@ -46,3 +46,30 @@ describe('useSessionPreviews change detection', () => {
     expect(reads).toBe(2);
   });
 });
+
+describe('useSessionPreviews after a repaint of a tall window (P-3194)', () => {
+  const ROWS = 80;
+  // What ConPTY sends when a terminal is resized: every row of the screen, blank or not.
+  const repaint = (text: string, row: (n: number) => string) =>
+    `\x1b[?25l\x1b[8;${ROWS};120t\x1b[H${text}\x1b[K` + Array.from({ length: ROWS - 1 }, (_, i) => row(i + 2)).join('');
+
+  function preview(data: string): string[] {
+    const buffer = new PtyOutputBuffer(50);
+    buffer.append('a', data);
+    setTerminalManager({ getOutputBuffer: () => buffer } as never);
+    scope = effectScope();
+    return scope.run(() => useSessionPreviews().linesFor('a', 3))!;
+  }
+
+  it.each([
+    ['erased rows', () => '\r\n\x1b[K'],
+    ['row jumps', (n: number) => `\x1b[${n};1H\x1b[K`],
+    ['rows written as spaces', () => '\r\n' + ' '.repeat(120)],
+  ])('still shows the last written line: %s', (_name, row) => {
+    expect(preview(repaint('hello from the cli', row))).toEqual(['hello from the cli']);
+  });
+
+  it('shows nothing for a session that only painted blank rows', () => {
+    expect(preview(repaint('', () => '\r\n\x1b[K'))).toEqual([]);
+  });
+});

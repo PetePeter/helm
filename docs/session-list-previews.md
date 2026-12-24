@@ -32,6 +32,10 @@ graph LR
   their output with empty rows, so the raw last N lines are often blank. N is
   asked per read (`linesFor(sessionId, n)`) rather than fixed when the composable
   is created, because the user changes it while rows are mounted.
+- **Blank runs:** the buffer stores a run of blank lines as one. On a resize
+  ConPTY repaints every row of the screen, blank ones included, so in a tall
+  window they would push all text out of its 50 lines and a session with output
+  would read "No output yet".
 - **Throttle:** buffer updates bump one version counter at most every 250 ms, so
   a burst of `pty:data` re-renders once rather than per chunk.
 - **Late manager:** dock panes mount before `useAppBootstrap` builds the
