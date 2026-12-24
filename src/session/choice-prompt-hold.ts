@@ -28,6 +28,8 @@ interface ChoicePromptFacts {
   isAlive: () => boolean;
   /** The CLI is gone and its shell is left (PtyManager.hasCliLeftShell). */
   hasCliExited: () => boolean;
+  /** The same as the operating system sees it, also for a killed CLI (PtyManager.isShellBare). Slow. */
+  isShellBare: () => Promise<boolean>;
   isCancelled?: () => boolean;
 }
 
@@ -120,17 +122,18 @@ export class ChoicePromptHold {
       return false;
     }
     if (quitAtPrompt.has(sessionId)) {
-      if (hasCliExited()) throw this.cliExited();
+      if (hasCliExited() || await this.facts.isShellBare()) throw this.cliExited();
       quitAtPrompt.delete(sessionId);
     }
     if (!await this.isOpen(false)) return false;
-    const deadline = Date.now() + this.policy.limitMs;
+    let deadline = Date.now() + this.policy.limitMs;
     logger.info(`[ChoicePrompt] Message for ${sessionId} waits: a prompt is open`);
     waiting.add(sessionId);
     this.tellWaiting();
     try {
       let clear = 0;
       let settled = false;
+      let foundRunning = false;
       for (;;) {
         if (isCancelled?.()) return true;
         if (Date.now() >= deadline) throw hasCliExited() ? this.cliExited() : this.givenUp();
@@ -139,11 +142,25 @@ export class ChoicePromptHold {
         if (await this.isOpen(true)) {
           clear = 0;
           settled = false;
+          foundRunning = false;
           continue;
         }
         // Two clear reads in a row: a CLI that quits, or asks the next question, clears its screen first.
         if (++clear < 2) continue;
-        if (!hasCliExited()) return true;
+        if (!hasCliExited()) {
+          if (foundRunning) return true;
+          // A killed CLI could not turn paste mode off, so only the operating system knows that it is gone.
+          const askedAt = Date.now();
+          if (await this.facts.isShellBare()) throw this.cliExited();
+          const took = Date.now() - askedAt;
+          // The next prompt may have opened, or the CLI quit, meanwhile. After a quick answer one look is enough.
+          if (took < CHOICE_POLL_MS && !await this.isOpen(true) && !hasCliExited()) return true;
+          // Else the wait goes on. The time the answer took is Helm's, not the prompt's.
+          deadline += took;
+          foundRunning = true;
+          clear = 0;
+          continue;
+        }
         if (settled) throw this.cliExited();
         // A CLI can turn paste mode off for a moment while it closes a dialog. The next one may open meanwhile,
         // so the screen is read again after it.

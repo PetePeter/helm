@@ -347,7 +347,12 @@ at a prompt the terminal lock is open. A command that is given up takes its note
 in the old context. A quick compact reads the screen when it is called and again right before its first Esc.
 
 When the CLI quits at the prompt, the waiting message and everything queued behind it are dropped, and
-later messages too until a CLI is up again: only the bare shell is left. A user message that is given
+later messages too until a CLI is up again: only the bare shell is left. A CLI that quits turns paste mode
+off; one that is killed or crashes cannot. So after a wait, and for messages that follow a dropped one, Helm also
+asks the operating system whether the shell still has a child process (`PtyManager.isShellBare`, a process
+snapshot of about 1.5 s, never on the normal path). A snapshot that fails or takes over 5 s is
+taken once more. When both fail, as can happen under heavy CPU load, paste mode alone decides and the message is
+delivered, also into the shell of a killed CLI. A user message that is given
 up or dropped is posted once to the session's chat with its full text. A session message that waited behind a handover was already answered, so it waits
 10 min too. When the prompt opens between the text and its Enter, and stays open to the limit, the text
 is left in the input box and the error says so. API tools are not checked: they ask nothing on screen.
@@ -357,9 +362,10 @@ A numbered draft in the input box can look like a prompt, which is why every wai
 that cannot be read counts as no prompt. Not checked yet: the rename and init items typed at start-up, pattern
 rules, text the renderer sends, and the Esc of the ETA overrun and the keep-warm sleep. An open prompt looks like
 silence, so a compact queued in mid-turn can start to wait at it, and is typed right after the answer while the
-turn goes on. A CLI that is killed or crashes
-while a message waits sends no paste-off code, so Helm does not see that it quit and the text could be
-typed into the shell.
+turn goes on. A killed CLI is not noticed when it dies without a wait before the write, or in the second or two
+between the snapshot and the write, nor when the user started it by hand in a plain shell session. When its dead
+dialog still reads as an open prompt, nothing is typed, but at the limit the sender hears of an open choice, not
+of a CLI that quit.
 In the first 60 s of a CLI without a readiness hook, Helm takes a choice screen for a start-up prompt: a
 message is then refused at once, with the start-up wording, instead of waiting.
 

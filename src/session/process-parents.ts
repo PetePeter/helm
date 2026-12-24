@@ -10,13 +10,13 @@ const TIMEOUT_MS = 5_000;
 const BURST_MS = 25;
 
 /** The parent pid of every running process. */
-export function listProcessParents(): Promise<Set<number>> {
+export function listProcessParents(timeoutMs = TIMEOUT_MS): Promise<Set<number>> {
   const [file, args] = process.platform === 'win32'
     ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
       'Get-CimInstance Win32_Process -Property ParentProcessId | ForEach-Object { $_.ParentProcessId }']] as const
     : ['ps', ['-Ao', 'ppid=']] as const;
   return new Promise((resolve, reject) => {
-    execFile(file, [...args], { timeout: TIMEOUT_MS, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
+    execFile(file, [...args], { timeout: timeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
       if (error) reject(error);
       else resolve(new Set(String(stdout).split(/\s+/).filter(Boolean).map(Number)));
     });

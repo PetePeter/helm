@@ -20,20 +20,24 @@ const PROMPT = `\x1b[H\x1b[2J${copilotCommandApproval}`;
 const COMPOSER = '\x1b[H\x1b[2Jworking on it\r\n> ';
 /** The CLI left: paste mode off, and the shell's own prompt on a cleared screen. */
 const QUIT = '\x1b[?2004l\x1b[2J\x1b[HC:\\work>';
+/** The CLI was killed: it said nothing, so paste mode still looks on, and the shell's prompt follows the dead dialog. */
+const KILLED = '\r\n\r\nC:\\work>';
+const SHELL_PID = 7;
 
 let nextId = 0;
 
-function build(onWrite: (data: string, print: (data: string) => void) => void = () => {}) {
+function build(onWrite: (data: string, print: (data: string) => void) => void = () => {}, os?: { command: string; parents: () => Promise<Set<number>> }) {
   // The delivery lock is process-wide: its own session per test keeps them apart.
   const session: SessionInfo = { id: `s${nextId++}`, name: 'One', cliType: 'copilot', processId: 1 };
   const writes: string[] = [];
   let print: (data: string) => void = () => {};
   const ptyManager = new PtyManager({ spawn: () => ({
-    pid: 7, resize: () => {}, kill: () => {}, onExit: () => {},
+    pid: SHELL_PID, resize: () => {}, kill: () => {}, onExit: () => {},
     onData: (cb: (data: string) => void) => { print = cb; },
     write: (data: string) => { writes.push(data); onWrite(data, print); },
-  }) as any });
-  ptyManager.spawn({ sessionId: session.id, command: '' });
+  }) as any }, os && { read: os.parents });
+  ptyManager.spawn({ sessionId: session.id, command: os?.command ?? '' });
+  writes.length = 0;
   print('\x1b[?2004h');
   print(COMPOSER);
   const shared = {
@@ -205,6 +209,125 @@ describe('a message to a session at a choice prompt', () => {
     expect(textWrites(writes)).toEqual([]);
     await later(SESSION_CHOICE_WAIT_MS);
     await sent;
+  });
+});
+
+describe('a CLI that is killed, which sends no paste-off code, while a message waits', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  /** A process snapshot takes a while, as the real one does. */
+  const snapshot = (pids: () => number[], ms = 1_500) => vi.fn(() =>
+    new Promise<Set<number>>(resolve => { setTimeout(() => resolve(new Set(pids())), ms); }));
+  const OTHER_PID = 99;
+
+  it.each([['before the text', 0], ['before the Enter', 1]])('nothing more is typed when it waits %s', async (_when, written) => {
+    const { send, writes, print } = build((data, show) => { if (data.includes('hello')) show(PROMPT); },
+      { command: 'copilot', parents: snapshot(() => [OTHER_PID]) });
+    if (!written) print(PROMPT);
+    const sent = send('hello');
+    await later(3_000);
+    print(KILLED);
+    await later(10_000);
+    expect(await sent).toBeInstanceOf(CliExitedError);
+    expect(textWrites(writes)).toHaveLength(written);
+    expect(enters(writes)).toEqual([]);
+  });
+
+  it('nothing is typed when the first snapshot fails and the second shows the bare shell', async () => {
+    const answersOfSystem = [[], [OTHER_PID]];
+    const parents = snapshot(() => answersOfSystem.shift()!);
+    const { send, writes, print } = build(answers, { command: 'copilot', parents });
+    print(PROMPT);
+    const sent = send('hello');
+    await later(1_000);
+    print(KILLED);
+    await later(10_000);
+    expect(await sent).toBeInstanceOf(CliExitedError);
+    expect(parents).toHaveBeenCalledTimes(2);
+    expect(writes).toEqual([]);
+  });
+
+  it('drops what is queued behind it too, until a CLI is up again', async () => {
+    let running = [OTHER_PID];
+    const { send, writes, print } = build(answers, { command: 'copilot', parents: snapshot(() => running) });
+    print(PROMPT);
+    const sent = [send('hello one'), send('hello two')];
+    await later(3_000);
+    print(KILLED);
+    await later(10_000);
+    for (const outcome of await Promise.all(sent)) expect(outcome).toBeInstanceOf(CliExitedError);
+    const afterwards = send('hello three');
+    await later(10_000);
+    expect(await afterwards).toBeInstanceOf(CliExitedError);
+    expect(writes).toEqual([]);
+
+    running = [OTHER_PID, SHELL_PID];
+    print(COMPOSER);
+    const next = send('hello again');
+    await later(5_000);
+    expect(await next).toMatchObject({ status: 'confirmed' });
+    expect(textWrites(writes)).toHaveLength(1);
+  });
+
+  it.each([
+    ['the CLI still runs', 'copilot', [OTHER_PID, SHELL_PID]],
+    ['both snapshots failed', 'copilot', []],
+    ['the session is a plain shell', 'cmd', [OTHER_PID]],
+  ])('the message is delivered once when %s', async (_case, command, pids) => {
+    // Slower than the time left: the snapshot must not use up the wait of a prompt that was answered in time.
+    const { send, writes, print } = build(answers, { command, parents: snapshot(() => pids, 4_000) });
+    print(PROMPT);
+    const sent = send('hello', SESSION_CHOICE_WAIT_MS);
+    await later(SESSION_CHOICE_WAIT_MS - 1_500);
+    expect(writes).toEqual([]);
+    print(COMPOSER);
+    await later(10_000);
+    expect(await sent).toMatchObject({ status: 'confirmed' });
+    expect(writes).toEqual(['\x1b[200~hello\x1b[201~', '\r']);
+  });
+
+  it('keeps holding when the next prompt opens during the snapshot', async () => {
+    const { send, writes, print } = build(answers, { command: 'copilot', parents: snapshot(() => [SHELL_PID]) });
+    print(PROMPT);
+    const sent = send('hello');
+    await later(1_000);
+    print(COMPOSER);
+    await later(1_000);
+    print(PROMPT);
+    await later(60_000);
+    expect(writes).toEqual([]);
+    print(COMPOSER);
+    await later(10_000);
+    expect(await sent).toMatchObject({ status: 'confirmed' });
+    expect(textWrites(writes)).toHaveLength(1);
+  });
+
+  it('holds the Enter when the next prompt opens during a quick snapshot', async () => {
+    let onAsked = () => {};
+    const parents = vi.fn(() => { onAsked(); return new Promise<Set<number>>(resolve => { setTimeout(() => resolve(new Set([SHELL_PID])), 100); }); });
+    const { send, writes, print } = build((data, show) => { if (data.includes('hello')) show(PROMPT); else answers(data, show); },
+      { command: 'copilot', parents });
+    const sent = send('hello');
+    await later(1_000);
+    onAsked = () => { onAsked = () => {}; setTimeout(() => print(PROMPT), 50); };
+    print(COMPOSER);
+    await later(60_000);
+    expect(parents).toHaveBeenCalledTimes(1);
+    expect(enters(writes)).toEqual([]);
+    print(COMPOSER);
+    await later(10_000);
+    expect(await sent).toMatchObject({ status: 'confirmed' });
+    expect(enters(writes)).toHaveLength(1);
+  });
+
+  it('asks the system nothing for a message that did not wait', async () => {
+    const parents = snapshot(() => [SHELL_PID]);
+    const { send } = build(answers, { command: 'copilot', parents });
+    const sent = send('hello');
+    await later(1_000);
+    expect(await sent).toMatchObject({ status: 'confirmed' });
+    expect(parents).not.toHaveBeenCalled();
   });
 });
 

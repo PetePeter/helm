@@ -209,6 +209,7 @@ export async function deliverPromptSequenceToSession(input: {
     readScreen: () => ptyManager.getTerminalViewport(sessionId),
     isAlive: () => ptyManager.has(sessionId),
     hasCliExited: () => ptyManager.hasCliLeftShell(sessionId),
+    isShellBare: () => ptyManager.isShellBare(sessionId),
     ...(input.isCancelled ? { isCancelled: input.isCancelled } : {}),
   }, input.choicePrompt ?? { limitMs: USER_CHOICE_WAIT_MS });
   /** Whether it had to wait. */

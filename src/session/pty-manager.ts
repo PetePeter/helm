@@ -19,6 +19,8 @@ import { TerminalReplayBuffer } from './terminal-replay-buffer.js';
 import { TerminalOutputBuffer, type TerminalOutputMode, type TerminalTail } from './terminal-output-buffer.js';
 import { TerminalScreenBuffer, type TerminalScreenTail } from './terminal-screen-buffer.js';
 import { FreshPtyTrees } from './pty-tree-end.js';
+import { ParentProbe } from './process-parents.js';
+import { launchesPlainShell } from './startup-prompt-gate.js';
 
 const esmRequire = createRequire(import.meta.url);
 
@@ -122,6 +124,8 @@ export class PtyManager extends EventEmitter {
   private factory: PtyFactory;
   /** Real terminals only: an injected factory's pids are not processes of ours. */
   private freshTrees?: FreshPtyTrees;
+  /** Real terminals only, for the same reason, unless a test brings its own. */
+  private parentProbe?: Pick<ParentProbe, 'read'>;
   /** Marks a session active on stdin. Injected so PtyManager stays free of StateDetector. */
   private activityMarker?: (sessionId: string) => void;
   /** False for a session that may not receive stdin (frozen). Injected so PtyManager stays free of SessionManager. */
@@ -145,8 +149,9 @@ export class PtyManager extends EventEmitter {
   /** One-shot exit handlers, bound to the process they were set for. */
   private exitInterceptors = new Map<string, { pty: PtyProcess; handler: (exitCode: number) => boolean }>();
 
-  constructor(factory?: PtyFactory) {
+  constructor(factory?: PtyFactory, parentProbe?: Pick<ParentProbe, 'read'>) {
     super();
+    this.parentProbe = parentProbe ?? (factory ? undefined : new ParentProbe());
     if (factory) {
       this.factory = factory;
     } else {
@@ -448,6 +453,20 @@ export class PtyManager extends EventEmitter {
   /** Whether the session's CLI announced bracketed paste and has since dropped it (see BracketedPasteTracker.hasExited). */
   hasCliLeftShell(sessionId: string): boolean {
     return this.ptys.has(sessionId) && this.bracketedPaste.hasExited(sessionId);
+  }
+
+  /**
+   * Whether the operating system says that the CLI Helm started is gone and only its shell is left: how a killed
+   * CLI looks, which could not turn paste mode off. Slow (a process snapshot, over a second). False when that is
+   * not known: two snapshots failed, or the session has no CLI of its own (a plain shell, an adopted process).
+   */
+  async isShellBare(sessionId: string): Promise<boolean> {
+    const pty = this.ptys.get(sessionId);
+    if (!pty || !this.parentProbe || launchesPlainShell(this.launchCommands.get(sessionId))) return false;
+    // Every real snapshot has parents in it: an empty one failed, most likely on a busy machine, so ask once more.
+    let parents = await this.parentProbe.read();
+    if (parents.size === 0) parents = await this.parentProbe.read();
+    return parents.size > 0 && this.ptys.get(sessionId) === pty && !parents.has(pty.pid);
   }
 
   /** Give a CLI that is still starting a short while to turn bracketed paste on; returns the mode after it. */
