@@ -43,6 +43,7 @@ flowchart LR
 | **Placeholder tile clicked** | The session comes back from main into the tile. |
 | **Main placeholder clicked** | The grid window is raised and the tile focused. |
 | **Closing the grid window** | Every session in it returns to main. |
+| **Close Helm** (confirmed in the main window) | Closes every window, grids included, saves and quits. The next start shows the sessions in main. |
 | **A session closes** | Its tile and chip leave at once; the last one closes the window. |
 
 Ctrl+Tab, Ctrl+1..9 (the session slots), the D-pad and the list's mouse wheel in main **skip**

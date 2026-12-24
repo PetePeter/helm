@@ -22,7 +22,7 @@ import { FreshPtyTrees } from './pty-tree-end.js';
 import { ParentProbe } from './process-parents.js';
 import { launchesPlainShell } from './startup-prompt-gate.js';
 
-/** All the waiting a quit does for terminals. Below 5 s: main-app.ts caps the cleanup there, and node-pty then kills by bare pid. */
+/** All the waiting a quit does for terminals. Below 5 s: app-quit.ts caps the cleanup there, and node-pty then kills by bare pid. */
 const CLOSE_LIMIT_MS = 3_000;
 /** Until then terminals close in turn. The rest close together and have what is left of the limit. */
 const CLOSE_IN_TURN_MS = 2_000;
