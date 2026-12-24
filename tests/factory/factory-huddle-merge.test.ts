@@ -142,7 +142,7 @@ describe('merging a huddle: helpers into the lead, the lead onto the target', ()
   });
 
   it('shows a helper\'s part in the notebook as taken by it, until the part is merged', async () => {
-    const { h, plan, sm, spawn, merge } = await huddleTeam();
+    const { h, plan, sm, worker, spawn, merge } = await huddleTeam();
     const members = () => planHuddle(h.planManager.getItem(plan.id)!, id => h.sessions.get(id) as never).members.map(s => s.id);
     const memory = new MemoryManager({
       resolveSessionProject: () => h.project.id, resolveSessionPlan: id => h.planManager.claimedPlanFor(id)?.id ?? null, membersOfPlan: members,
@@ -151,7 +151,17 @@ describe('merging a huddle: helpers into the lead, the lead onto the target', ()
     h.service.setMemoryManager(memory, {} as never, undefined, pool);
 
     await expect(spawn({ part: 'the parser' })).rejects.toThrow(/joinHuddle/);
-    const helper = await spawn({ joinHuddle: true, part: 'the parser, src/parse.ts' });
+    const ask = (tldr: string) => memory.createForSession(worker.sessionId, { kind: 'question', tldr, content: tldr }).id;
+    const [asked, other] = [ask('Who writes the parser?'), ask('Is the cache stale?')];
+    const before = h.sessions.size;
+    await expect(spawn({ joinHuddle: true, part: 'the parser', partNoteId: 'nope' })).rejects.toThrow(/not an open question/);
+    expect(h.sessions.size).toBe(before);
+    const helper = await spawn({ joinHuddle: true, part: 'the parser, src/parse.ts', partNoteId: asked });
+    // The part replaces the question it answers; the other one stays open. Settled here, for the rest of the test.
+    expect(pool.poolOf(plan.id).map(note => note.id)).not.toContain(asked);
+    expect(pool.poolOf(plan.id).map(note => note.id)).toContain(other);
+    await expect(spawn({ joinHuddle: true, part: 'the parser again', partNoteId: asked })).rejects.toThrow(/not an open question/);
+    memory.setDormant(other, true);
     expect(pool.poolOf(plan.id)).toMatchObject([{ kind: 'question', tldr: 'Part: the parser, src/parse.ts', taken: { sessionId: helper.sessionId } }]);
     await vi.waitFor(() => expect(h.delivered.find(d => d.sessionId === helper.sessionId)?.text).toContain('Your part is: the parser, src/parse.ts'));
 

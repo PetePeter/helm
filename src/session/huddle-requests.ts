@@ -71,7 +71,7 @@ export class HuddleRequests {
     const noteIds = questions.map(question => this.deps.addQuestion(caller.id, question));
     this.write(factory.id, open => [...open, { planId: plan.id, plan: planName, sessionId: caller.id, workers: input.workers, why, noteIds, at: (this.deps.now ?? Date.now)() }]);
 
-    const managerTold = await this.tell(this.managerOf(caller), caller, requestText(caller, plan, planName, input.workers, why, questions));
+    const managerTold = await this.tell(this.managerOf(caller), caller, requestText(caller, plan, planName, input.workers, why, questions.map((text, index) => ({ text, noteId: noteIds[index]! }))));
     return {
       ok: true, plan: planName, noteIds, managerTold,
       detail: managerTold
@@ -99,7 +99,10 @@ export class HuddleRequests {
 
   /** One more worker joined: the request waits on for the others it asked for, and ends with the last. */
   joined(factoryId: string, planId: string): void {
-    if (!this.factories().get(factoryId)?.huddleRequests?.some(open => open.planId === planId)) return;
+    const request = this.factories().get(factoryId)?.huddleRequests?.find(open => open.planId === planId);
+    if (!request) return;
+    // The request ends, but who asked and why stays with the plan for as long as the huddle lasts.
+    this.deps.planManager.setHuddle(planId, { askedBy: request.sessionId, name: this.deps.getSession(request.sessionId)?.name ?? request.sessionId, why: request.why, at: request.at });
     this.write(factoryId, open => open
       .map(entry => entry.planId === planId ? { ...entry, workers: entry.workers - 1 } : entry)
       .filter(entry => entry.workers > 0));
@@ -170,13 +173,13 @@ function cleanInput(input: HuddleRequestInput): { why: string; questions: string
   return { why, questions };
 }
 
-function requestText(worker: SessionInfo, plan: PlanItem, planName: string, workers: number, why: string, questions: readonly string[]): string {
+function requestText(worker: SessionInfo, plan: PlanItem, planName: string, workers: number, why: string, questions: ReadonlyArray<{ text: string; noteId: string }>): string {
   return [
     `"${worker.name}" asks for a huddle on ${planName} "${plan.title}": ${workers} more worker${workers === 1 ? '' : 's'}.`,
     `Why: ${why}`,
     'To find out (in the plan\'s notebook):',
-    ...questions.map(question => `- ${question}`),
-    `Start each one with factory_spawn (roleId worker, planId ${planName}, joinHuddle true). No free slot? Leave it: the request waits in factory_status until you do.`,
+    ...questions.map(({ text, noteId }) => `- ${text} (note ${noteId})`),
+    `Start each one with factory_spawn (roleId worker, planId ${planName}, joinHuddle true). To investigate, that is all. To write a part of the plan, add part (what, and its files) and partNoteId (the note above that it answers). No free slot? Leave it: the request waits in factory_status until you do.`,
     `Decline only for limits, quota, or parts that edit the same files: factory_huddle_decline (planId ${planName}). The worker keeps working meanwhile.`,
   ].join('\n');
 }

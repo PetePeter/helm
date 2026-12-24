@@ -92,7 +92,7 @@ async function loadPlans(sessionId: string): Promise<ChipBarPlan[]> {
   try { activePlans = cwd ? (plansClient.planGetAllDoingForDir ? await plansClient.planGetAllDoingForDir(cwd) : await plansClient.planDoingForSession(cwd)) : []; } catch { activePlans = []; }
   try { if (cwd) readyPlans = await plansClient.planStartableForDir(cwd); } catch { readyPlans = []; }
   return [
-    ...activePlans.filter((plan) => ACTIVE_PLAN_STATUSES.has(toChipStatus(plan.status))).map((plan) => ({ id: plan.id, humanId: plan.humanId, title: plan.title, type: plan.type as 'bug' | 'feature' | 'research' | undefined, status: toChipStatus(plan.status), sessionId: plan.sessionId, sessionClaims: plan.sessionClaims })),
+    ...activePlans.filter((plan) => ACTIVE_PLAN_STATUSES.has(toChipStatus(plan.status))).map((plan) => ({ id: plan.id, humanId: plan.humanId, title: plan.title, type: plan.type as 'bug' | 'feature' | 'research' | undefined, status: toChipStatus(plan.status), sessionId: plan.sessionId, sessionClaims: plan.sessionClaims, huddle: plan.huddle })),
     ...readyPlans.map((plan) => ({ id: plan.id, humanId: plan.humanId, title: plan.title, type: plan.type as 'bug' | 'feature' | 'research' | undefined, status: 'ready' as const })),
   ];
 }

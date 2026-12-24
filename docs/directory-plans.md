@@ -386,6 +386,8 @@ Sequence and Blocked by load the plan's own folder (`usePlanEditorLinks`), becau
 
 A plan that more than one session has claimed shows its lead plus a count, `<lead> +2`, on its list row, on its chip under the terminal, and on the session row of **every** member, active or not. With one session these places look as they do without sharing. The editor names everyone (see On this plan above).
 
+When two or more of them are a factory's workers in a [huddle](software-factory.md#huddles-several-workers-on-one-plan), the same places say `Huddle, 3 workers`. The tooltip names everyone, the lead first, and who asked for the huddle and why.
+
 Claims hold ids only. `renderer/plans/plan-team.ts` turns them into names from the live session list, so a rename shows at once and a closed or unknown session reads "Unknown session", never a raw id. `PlanTeamBadge.vue` draws the label in all three places. Every update rides on `plan:changed`; the chip bar and the popped-out planner reload on a change in any folder, because a worktree shows plans that belong to its project's folder.
 
 ## Plan Badges & Chips

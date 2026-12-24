@@ -17,7 +17,7 @@ import {
   loadPlanSequences,
   savePlanSequences,
 } from './persistence.js';
-import type { PlanItem, PlanDependency, DirectoryPlan, PlanStatus, SettablePlanStatus, PlanType, PlanSize, PlanSequence, PlanTask, PlanTransition, PlanSessionClaim } from '../types/plan.js';
+import type { PlanItem, PlanDependency, DirectoryPlan, PlanStatus, SettablePlanStatus, PlanType, PlanSize, PlanSequence, PlanTask, PlanTransition, PlanHuddleReason, PlanSessionClaim } from '../types/plan.js';
 import { isStartable, PLAN_STATUSES, SETTABLE_PLAN_STATUSES } from '../types/plan.js';
 import { normalizePlanClaims, withoutRetiredPlanFlags, withoutSequenceMemory } from './plan-persistence.js';
 import { mergePlanTask } from './operator-tasks.js';
@@ -696,6 +696,16 @@ export class PlanManager extends EventEmitter {
     return true;
   }
 
+  /** Note who asked for the huddle on this plan, and why. Kept while at least two sessions are on it. */
+  setHuddle(id: string, huddle: PlanHuddleReason): boolean {
+    const item = this.items.get(id);
+    if (!item || this.claimsOf(item).length < 2) return false;
+    item.huddle = { ...huddle };
+    savePlanFile(item, this.paths?.plansDir);
+    this.emit('plan:changed', item.dirPath);
+    return true;
+  }
+
   /** Remove one member, promoting the next oldest claimant without changing lifecycle timestamps. */
   releaseClaim(id: string, sessionId: string): boolean {
     const item = this.items.get(id);
@@ -1265,11 +1275,13 @@ export class PlanManager extends EventEmitter {
     }
     item.sessionClaims = unique.map(claim => ({ ...claim }));
     item.sessionId = unique[0].sessionId;
+    if (unique.length < 2) delete item.huddle;
   }
 
   private clearClaims(item: PlanItem): void {
     delete item.sessionId;
     delete item.sessionClaims;
+    delete item.huddle;
   }
 
   /** Recompute ready status for all non-terminal items in a directory.

@@ -349,7 +349,8 @@ graph LR
   with it. It is in the worker's brief, and in the plan's notebook as a question that worker has taken
   (`src/session/plan-notes/part-note.ts`), so everyone sees who has what. The merge sets the note aside; a
   worker that closes without one returns it to the pool. It is not a fact, because an assignment is no
-  knowledge to keep after the plan. Without `part` a worker investigates and its notes are the result.
+  knowledge to keep after the plan. `partNoteId` names the open question the part answers, usually one from the
+  huddle request: the part's note replaces it, and it is set aside. Without `part` a worker investigates and its notes are the result.
 - **A joined worker merges into the lead**: `factory_merge` on it makes a merge commit in the lead's worktree,
   then removes the joined worktree and branch and closes the worker. It does not complete the plan, count
   toward a UAT round or push, and its merge log entry has no `planId`. `plan_complete` by it is refused.
@@ -358,11 +359,13 @@ graph LR
 - **The lead's own work is never touched**: the merge is refused, with nothing changed, while the lead is
   mid-turn (with the usual wait and idle message), has uncommitted changes or an open sync, or has a reviewer
   testing in its worktree. The lead is frozen during the merge and goes on afterwards. A lead whose session is
-  gone does not stop the merge while its worktree is there.
+  gone does not stop the merge while its worktree is there, unless it left uncommitted work.
 - **Nothing of a joined worker is lost**: `factory_merge` and `factory_cleanup` refuse while it has uncommitted
   changes or new files, naming them (ignored files are build output). `factory_cleanup` also refuses one with
   commits, and closes one without; the plan stays open. The files are checked again right before the
   worktree is removed, and the same holds for a joined worker that crashed or is already closed.
+- **Nor of a lead**: `factory_cleanup` refuses a lead, open or closed, while another worker leads next or already
+  works on its branch. Without commits the branch would count as landed, and the folder would go with its new files.
 - **One review**: a reviewer is refused for a joined worker, and for the lead while a joined worker has commits
   it lacks. Order: merge the helpers, then review, sync and land the lead.
 - **Known limit**: a file that a left-over process writes into a joined worker's folder after its session was
@@ -372,8 +375,43 @@ graph LR
   the result lists them, to be closed. The landing commit has a `Helm-Landed` trailer for every joined branch
   still there, so the sweep can prove that one a locked folder kept alive has landed, and deletes it.
 - **A joined worker that crashed** keeps its branch; the next worker that joins takes it up again.
-- **If the lead goes**, the next claimant leads by order but still may not land, and the lead's branch is
-  kept. Handing the work over is not built yet.
+- **If the lead goes**, the next worker takes over; see below.
+
+- **When to huddle**: for parts that can be written separately in different files, for a hard bug with several
+  possible causes (each worker tests one), or when the lead is still stuck after its own attempts. Not for a
+  small plan, nor for parts that edit the same files. The briefs of the worker, the sequence manager and the
+  factory manager say so (`HUDDLE_WHEN` in `src/session/role-manager.ts`).
+
+#### When the lead goes
+
+A lead goes by a crash, an exit, or `session_close`, which is allowed only while another worker of the huddle can
+take over. A CLI switch or the lead's own landing is no change of lead. The logic is in `src/session/huddle-handover.ts`.
+
+```mermaid
+sequenceDiagram
+    participant N as Next worker (-h2)
+    participant H as Helm
+    participant M as Manager
+    H->>N: you lead now: commit, then factory_sync
+    H->>M: who leads next
+    N->>H: factory_sync
+    H->>H: merge the lead's branch into -h2 (conflicts are resolved here)
+    H->>H: lead's branch moves forward to -h2, worktree switches to it, -h2 is deleted
+    H-->>N: the lead's branch is yours
+    H->>M: review and land that session
+```
+
+- **Who**: the first live joined worker by claim, once no live session is on the lead's branch (`nextLead`). Nothing
+  is stored, so it holds after a restart: the worker's role text says it at every start and prompt until it has taken over.
+- **The branch keeps its name** and only moves forward, to the commit the new lead's worktree already stands on. No
+  file changes, its CLI goes on, and the other helpers, the review and the landing work as before. Until the
+  takeover nobody can join or land. The new lead's folder keeps its `-h2` name.
+- **The old lead's worktree** is removed when it is clean. With uncommitted changes, new files or an open merge it is
+  only detached from the branch: no file is touched, and Helm names the folder and the files to the new lead and
+  the manager. It stays until somebody removes it. The reply of `session_close` names the files too (`changeOfLead`).
+- **A reviewer in the old worktree** holds the takeover until it is closed.
+- **Cut off halfway**, the next `factory_sync` finishes it.
+- **Nobody left to take over**: the next `factory_spawn` on the plan takes the branch up, in the folder it is in.
 
 **The user can write to a plan** ([plan-chat.md](plan-chat.md)). The message goes to the sessions on it, and its
 sequence manager gets a copy; without one, whoever started those sessions does. The copy asks for nothing, but the
@@ -403,6 +441,9 @@ stateDiagram-v2
   a restart. `factory_status` shows it as `huddleRequests`: plan, who asked (`askedBy`), why, how many workers
   are still wanted, since when. The field is absent when there are none.
 - **Accepting** is adding the workers. With one free slot the manager adds one, and the rest keeps waiting.
+  Who asked and why then stays on the plan (`PlanItem.huddle`) until fewer than two sessions are on it, also
+  after a restart. The plan card shows it, and `factory_status` as `huddles`: plan, lead, number of workers,
+  `askedBy`, `why`. A huddle the manager starts unasked has no `askedBy` and `why`.
 - **Declining** is for limits, quota, or parts that edit the same files (`because`), always with a `detail`. The
   worker gets both. Only the worker's own manager or the factory manager can decline.
 - **Refused**, before any note is written: a session that is no worker, a joined worker, more workers than the
@@ -741,7 +782,7 @@ After Helm relaunches, each restored factory manager gets one message about two 
 `factory_status` (MCP) and `factory:status` (IPC) return one shape, `FactoryStatus` in
 `src/types/factory.ts`: per factory its settings, `workerCount`, `readyCount`
 (startable plans of the project), `intake` / `intakeCount` (see Intake below), `paused`,
-the open `asks` (oldest first) and the last few `settledAsks`, open `huddleRequests` (see Asking for a huddle), and `members` nested by who spawned whom (roots: the factory
+the open `asks` (oldest first) and the last few `settledAsks`, open `huddleRequests` and running `huddles` (see Asking for a huddle), and `members` nested by who spawned whom (roots: the factory
 manager and attached ad hoc sessions). Live state (dot, mission, ETA, preview) is not
 repeated: the UI joins on `sessionId` with the session store. `factory:changed` pushes
 the same shape, debounced, when a factory or a member's session changes. The desktop uses

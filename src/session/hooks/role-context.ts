@@ -6,6 +6,8 @@
  */
 import type { Factory, RoleDefinition } from '../../types/factory.js';
 import type { SessionInfo } from '../../types/session.js';
+import type { PlanItem } from '../../types/plan.js';
+import { nextLead, nextLeadText } from '../huddle-handover.js';
 import { FACTORY_MANAGER_ROLE_ID, SEQUENCE_MANAGER_ROLE_ID } from '../role-manager.js';
 
 export interface RoleContextInput {
@@ -18,6 +20,8 @@ export interface RoleContextInput {
   plan: { humanId?: string; title: string } | null;
   /** The sequence a sequence manager runs, when recorded. */
   sequence?: { title: string } | null;
+  /** The lead of its huddle is gone and this session is next, but has not taken over the branch yet. */
+  leadsNext?: boolean;
 }
 
 /**
@@ -79,7 +83,8 @@ export function renderRoleStart(input: RoleContextInput): string {
   lines.push(`- Target branch of the factory: ${factory.targetBranch}`);
   lines.push(`You may message: ${MESSAGING[role.id] ?? 'sessions inside this factory. Nobody outside it.'}`);
   const finishing = session.factoryLeadBranch ? FINISHING_JOINED : FINISHING[role.id];
-  if (finishing) lines.push(`How to finish: ${finishing}`);
+  if (input.leadsNext) lines.push(nextLeadText(session.factoryLeadBranch!));
+  else if (finishing) lines.push(`How to finish: ${finishing}`);
   if (role.skills.length > 0) lines.push(`Activate your role skills now with skill_activate: ${role.skills.join(', ')}. They come on top of the skills Helm already offers.`);
   return lines.join('\n');
 }
@@ -93,6 +98,7 @@ export function renderRolePrompt(input: RoleContextInput): string {
   else if (role.id === FACTORY_MANAGER_ROLE_ID) parts.push(`factory ${factory.name}`);
   if (parent) parts.push(`parent ${shortRole(parent.roleId)} ${parent.name}`);
   if (branch) parts.push(`branch ${branch}`);
+  if (input.leadsNext) parts.push('the lead is gone and you lead next: commit, then call factory_sync to take over its branch');
   return `[HELM_ROLE] ${parts.join(' · ')}`;
 }
 
@@ -113,11 +119,14 @@ export function escalationOf(input: RoleContextInput | null): string | null {
   }
 }
 
+type ClaimedPlan = { humanId?: string; title: string } | PlanItem;
+
 export interface RoleContextSources {
   getRole: (roleId: string) => RoleDefinition | null;
   getFactory: (factoryId: string) => Factory | null;
   getSession: (sessionId: string) => SessionInfo | null;
-  getClaimedPlan: (sessionId: string) => { humanId?: string; title: string } | null;
+  getAllSessions?: () => readonly SessionInfo[];
+  getClaimedPlan: (sessionId: string) => ClaimedPlan | null;
   getSequence?: (sequenceId: string) => { title: string } | null;
 }
 
@@ -125,9 +134,9 @@ export interface RoleContextSources {
 export function roleSourcesOf(runtime: {
   roleManager: { get(roleId: string): RoleDefinition | null };
   factoryManager: { get(factoryId: string): Factory | null };
-  sessionManager: { getSession(sessionId: string): SessionInfo | null | undefined };
+  sessionManager: { getSession(sessionId: string): SessionInfo | null | undefined; getAllSessions?(): readonly SessionInfo[] };
   planManager: {
-    claimedPlanFor(sessionId: string): { humanId?: string; title: string } | null | undefined;
+    claimedPlanFor(sessionId: string): ClaimedPlan | null | undefined;
     getSequence(sequenceId: string): { title: string } | null;
   };
 }): RoleContextSources {
@@ -135,6 +144,7 @@ export function roleSourcesOf(runtime: {
     getRole: roleId => runtime.roleManager.get(roleId),
     getFactory: factoryId => runtime.factoryManager.get(factoryId),
     getSession: sessionId => runtime.sessionManager.getSession(sessionId) ?? null,
+    getAllSessions: () => runtime.sessionManager.getAllSessions?.() ?? [],
     getClaimedPlan: sessionId => runtime.planManager.claimedPlanFor(sessionId) ?? null,
     getSequence: sequenceId => runtime.planManager.getSequence(sequenceId),
   };
@@ -154,11 +164,15 @@ export function resolveRoleContext(session: SessionInfo, sources: RoleContextSou
   const role = sources.getRole(session.factoryRoleId);
   const factory = sources.getFactory(session.factoryId);
   if (!role || !factory) return null;
+  const plan = sources.getClaimedPlan(session.id);
+  const leadsNext = !!session.factoryLeadBranch && !!plan && 'status' in plan
+    && nextLead(plan, session.factoryLeadBranch, (sources.getAllSessions?.() ?? []).filter(s => s.factoryId === factory.id))?.id === session.id;
   const parent = session.createdBySessionId ? sources.getSession(session.createdBySessionId) : null;
   return {
     session, role, factory,
     parent: parent ? { name: parent.name, ...(parent.factoryRoleId ? { roleId: parent.factoryRoleId } : {}) } : null,
-    plan: sources.getClaimedPlan(session.id),
+    plan,
+    ...(leadsNext ? { leadsNext } : {}),
     sequence: session.factorySequenceId ? sources.getSequence?.(session.factorySequenceId) ?? null : null,
   };
 }

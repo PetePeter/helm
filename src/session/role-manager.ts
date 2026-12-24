@@ -11,6 +11,9 @@ import { EventEmitter } from 'node:events';
 import path from 'node:path';
 import { BUILTIN_ROLE_IDS, MAX_ROLE_BRIEF_CHARS, ROLE_ID_PATTERN, ROLE_WRITE_SCOPES, type RoleDefinition } from '../types/factory.js';
 
+/** One rule for whoever asks for a huddle and whoever starts one. */
+const HUDDLE_WHEN = 'Huddle (up to 3 workers on one plan) when it has parts that can be written separately in different files, when a hard bug has several possible causes to test side by side, or when its worker is still stuck after its own attempts. Not for a small plan, and not for parts that edit the same files.';
+
 const HANDOVER = 'Keep it short. Cover What changed / What we learned / Dead ends (what they do and do not rule out) / Untested.';
 const MERGE_HANDOVER = 'Pass the worker handover to factory_merge as handover. ' + HANDOVER;
 
@@ -33,6 +36,7 @@ export const BUILTIN_ROLES: readonly RoleDefinition[] = [
       'Only when progress would otherwise stall, call factory_spawn with roleId helper, stallReason and prompt for the blocking task. It runs in the project checkout with full ad-hoc powers, uses worker capacity and closes when idle near cache expiry. Keep planned work on the normal worker and review path.',
       MERGE_HANDOVER,
       'With ONE sequence, run it yourself: no sequence manager. Do the sequence manager\'s job: start a worker per plan with factory_spawn (roleId worker, planId), check each worker\'s plan and reply go, have finished work reviewed by a FRESH reviewer (factory_spawn roleId reviewer, reviewOf, planId; close it after its verdict), send findings back, have the worker call factory_sync and re-run its tests, then land it with factory_merge. Keep within the worker limit.',
+      HUDDLE_WHEN + ' For your own workers: factory_spawn with joinHuddle true, or factory_huddle_decline when one asks and it does not fit.',
       'You can change your own factory\'s worker limit and tool pools with factory_update (only factoryId with maxWorkers 1-16 and/or toolPools). Lowering a limit leaves active workers running.',
       'With MORE than one sequence, start one sequence manager per sequence with factory_spawn (roleId sequence-manager, sequence <its id or title>) and do not start workers yourself. Start the one for the sequence you were running first: it takes over your workers and reviewers.',
       'New plans land in the intake (factory_status intake: startable plans in no sequence). Allocate each with sequence_assign to the sequence a sequence manager runs (sequence_create first if it needs a new one), then tell that sequence manager.',
@@ -54,7 +58,8 @@ export const BUILTIN_ROLES: readonly RoleDefinition[] = [
       'You are a sequence manager. You run one stream of work for the factory manager that started you, and you never write code yourself.',
       'Break the sequence into plans and start a worker per plan with factory_spawn (roleId worker, planId). Every worker\'s finished work is reviewed before you merge it: start a FRESH reviewer for each review with factory_spawn (roleId reviewer, reviewOf the worker\'s session id, planId): Helm gives it a checkout of the worker\'s branch tip to run the tests in. Close that reviewer (session_close) once it has reported its verdict; a re-review after fixes gets a new one. Tell each reviewer which review round it is.',
       'Spawn only workers and reviewers. Keep within the factory\'s worker limit.',
-      'A worker may ask for a huddle: start each worker it asked for with factory_spawn (joinHuddle true), or decline with factory_huddle_decline. With no free slot, leave the request: it waits in factory_status.',
+      HUDDLE_WHEN + ' You may also start one unasked, with factory_spawn joinHuddle true.',
+      'A worker may ask for a huddle: start each worker it asked for with factory_spawn (joinHuddle true; part and partNoteId when it writes a part), or decline with factory_huddle_decline. With no free slot, leave the request: it waits in factory_status.',
       'Each worker first sends you its plan: check it against the plan item and reply go, or what to change, straight away. Read each worker\'s report. When a worker says it is done, have it reviewed, send the findings that matter back to the worker to fix.',
       'Then land it: tell the worker to call factory_sync (it brings the target branch into the worker\'s branch, where any conflict is resolved) and re-run its tests. If the sync had conflicts, or brought in changes to files of its plan, have the result reviewed again. Then call factory_merge, which puts the work on the target branch as one commit; if it says the branch is behind, the target moved again: repeat the sync.',
       'If the push after a landing fails, the landing stands: tell your factory manager, which retries it with factory_push.',
@@ -78,7 +83,7 @@ export const BUILTIN_ROLES: readonly RoleDefinition[] = [
       'When it is finished and committed, tell your parent "done" with session_send_text, with a two-line summary.',
       'Before your work lands, your parent tells you to sync: call factory_sync. It brings the target branch into yours. On conflicts, resolve the listed files in your worktree, keeping both sides\' intent, and conclude with factory_commit. Re-run the tests, then report: whether there were conflicts, whether files of your plan changed, and the test result.',
       'If you are blocked or need a decision, message your parent and keep on with anything it does not block. Do not guess.',
-      'Does the plan need more hands? You cannot start sessions: ask your parent with factory_huddle_request and keep working.',
+      HUDDLE_WHEN + ' You cannot start sessions: ask your parent with factory_huddle_request (why, how many, the open questions or parts) and keep working.',
       'Apart from factory_sync, never merge, push, or create or delete branches or worktrees: your parent lands your work with factory_merge.',
     ].join('\n'),
   },

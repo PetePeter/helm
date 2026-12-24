@@ -10,7 +10,7 @@ const props = withDefaults(defineProps<{
   title: string;
   type?: 'bug' | 'feature' | 'research';
   status: 'planning' | 'ready' | 'coding' | 'review' | 'blocked' | 'done' | 'suggested';
-  /** Who is on the plan; several sessions show as "<lead> +N". */
+  /** Who is on the plan; several sessions show as "<lead> +N", a huddle as "Huddle, N workers". */
   claims?: PlanClaims;
   compact?: boolean;
   interactive?: boolean;

@@ -333,7 +333,7 @@ async function refreshPlanCounts(): Promise<void> {
         const planRef = plan.humanId ? `${plan.humanId} · ${plan.title}` : plan.title;
         state.workingPlanLabels.set(session.id, `${prefix} ${planRef}`);
         state.workingPlanTooltips.set(session.id, plan.stateInfo ? `${planRef}\n${plan.stateInfo}` : planRef);
-        if ((plan.sessionClaims?.length ?? 0) > 1) state.workingPlanClaims.set(session.id, plan.sessionClaims!);
+        if ((plan.sessionClaims?.length ?? 0) > 1) state.workingPlanClaims.set(session.id, { sessionClaims: plan.sessionClaims, huddle: plan.huddle });
         else state.workingPlanClaims.delete(session.id);
       } else {
         state.workingPlanLabels.delete(session.id);

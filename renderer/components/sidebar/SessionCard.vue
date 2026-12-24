@@ -17,7 +17,7 @@ import type { ContextUsageSample, SessionContextUsageSnapshot, SessionEta, Sessi
 import { contextMenu, showSessionMenu } from '../../stores/modal-bridge.js';
 import ContextRing from './ContextRing.vue';
 import SessionRowChips from './SessionRowChips.vue';
-import type { PlanSessionClaim } from '../../../src/types/plan.js';
+import type { PlanClaims } from '../../plans/plan-team.js';
 import PlanTeamBadge from '../common/PlanTeamBadge.vue';
 import type { SessionTodo } from '../../../src/types/todo.js';
 import Badge from '../common/Badge.vue';
@@ -101,7 +101,7 @@ export interface SessionCardProps {
   workingPlanLabel: string;
   workingPlanTooltip: string;
   /** Set when several sessions share the working plan: every member's row shows "<lead> +N". */
-  workingPlanClaims?: PlanSessionClaim[];
+  workingPlanClaims?: PlanClaims;
   isActive: boolean;
   isFocused: boolean;
   focusColumn: SessionCardFocusColumn;
@@ -724,7 +724,7 @@ function onCardClick(e: MouseEvent): void {
           :aria-label="stateFlag"
         >{{ stateIcon }}</span>
         <SessionMetaText :text="metaText" />
-        <PlanTeamBadge v-if="workingPlanClaims" :plan="{ sessionClaims: workingPlanClaims }" class="session-plan-team" />
+        <PlanTeamBadge v-if="workingPlanClaims" :plan="workingPlanClaims" class="session-plan-team" />
         <!-- Selected row only: what did not fit on line 1, at line 2's end so the row keeps its height. -->
         <div v-if="showExtras" class="session-extras">
           <SessionRowChips

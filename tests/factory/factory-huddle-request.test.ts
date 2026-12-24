@@ -7,6 +7,7 @@ import { HARD_DENY_TOOLS } from '../../src/mcp/peer/inbound-call-gate.js';
 import { callMcpTool, type McpToolDispatcherDeps } from '../../src/mcp/tools/dispatcher.js';
 import { loadFactories, saveFactories } from '../../src/session/factory-persistence.js';
 import { MemoryManager } from '../../src/session/memory-manager.js';
+import { PlanManager } from '../../src/session/plan-manager.js';
 import { NotePool } from '../../src/session/plan-notes/note-pool.js';
 import { makeFactoryHarness, spawnSm, trunkTeam } from './factory-harness.js';
 
@@ -71,6 +72,7 @@ describe('asking for a huddle', () => {
     const text = h.delivered.map(message => message.text).join('');
     for (const part of [plan.humanId!, ASK.why, ...ASK.questions, 'joinHuddle', 'factory_huddle_decline']) expect(text).toContain(part);
     const open = pool.poolOf(plan.id);
+    for (const part of ['partNoteId', ...open.map(note => note.id)]) expect(text).toContain(part);
     expect(open.map(note => [note.kind, note.tldr, note.sessionId])).toEqual(ASK.questions.map(question => ['question', question, worker]));
     expect(waiting(factory.id)).toEqual([expect.objectContaining({
       planId: plan.id, plan: plan.humanId, sessionId: worker, askedBy: 'Name of w1', why: ASK.why, workers: 2, noteIds: open.map(note => note.id),
@@ -188,5 +190,29 @@ describe('how a request ends', () => {
     h.factories.update(factory.id, { maxWorkers: 3 });
     await help();
     expect(waiting(factory.id)).toBeUndefined();
+  });
+
+  it('leaves who asked and why with the huddle for as long as it lasts', { timeout: 120_000 }, async () => {
+    const { h, factory, plan, sm, worker } = await trunkTeam();
+    const { call } = withMemory(h);
+    h.factories.update(factory.id, { maxWorkers: 3 });
+    const huddles = () => h.service.factoryStatus({ factoryId: factory.id }).factories[0]!.huddles;
+    const join = async () => (await h.service.factorySpawn(sm.sessionId, { planId: plan.humanId!, roleId: 'worker', cliTypeId: 'claude-code', joinHuddle: true })).sessionId;
+    const lead = h.sessions.get(worker.sessionId)!.name;
+    const running = { planId: plan.id, plan: plan.humanId, lead };
+    expect(huddles()).toBeUndefined();
+
+    await call(worker.sessionId, 'factory_huddle_request', { ...ASK, workers: 1 });
+    const helper = await join();
+    expect(huddles()).toEqual([{ ...running, workers: 2, askedBy: lead, why: ASK.why }]);
+    // Read back from disk, as after a restart.
+    expect(new PlanManager(h.projectStore, h.paths).getItem(plan.id)?.huddle).toMatchObject({ askedBy: worker.sessionId, name: lead, why: ASK.why });
+
+    h.planManager.releaseClaimsForSession(helper);
+    expect(huddles()).toBeUndefined();
+    // The manager starts the next one unasked: the old reason is not its reason.
+    h.sessionManager.removeSession(helper, { force: true });
+    await join();
+    expect(huddles()).toEqual([{ ...running, workers: 2 }]);
   });
 });

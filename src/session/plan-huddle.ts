@@ -38,7 +38,7 @@ export function huddleLeadFor(planName: string, workers: readonly SessionInfo[],
   if (!workers.length) throw new Error(`Plan ${planName} has no live worker to join: start its first worker without joinHuddle.`);
   // The lead's branch is what the others are cut from, so a joined worker cannot stand in for it.
   const lead = workers.find(w => w.factoryBranch && !w.factoryLeadBranch);
-  if (!lead) throw new Error(`The lead of plan ${planName} is gone, so there is no lead branch to join from. Its branch is kept.`);
+  if (!lead) throw new Error(`The lead of plan ${planName} is gone, and "${workers[0]!.name}" leads next but has not taken over its branch yet: it commits and calls factory_sync, then this worker can join.`);
   if (lead.factoryId !== factoryId) throw new Error(`Plan ${planName} is worked on by another factory ("${lead.name}"): only that factory can add workers to it.`);
   if (workers.length >= HUDDLE_MAX_WORKERS) throw new Error(`Plan ${planName} already has ${workers.length} of ${HUDDLE_MAX_WORKERS} workers: close one first.`);
   return lead as SessionInfo & { factoryBranch: string };

@@ -182,6 +182,19 @@ export interface FactoryHuddleRequest {
   at: number;
 }
 
+/** A plan several workers are on. `askedBy` and `why` are absent when the manager started it unasked. */
+export interface FactoryHuddle {
+  planId: string;
+  /** The plan's P-id. */
+  plan: string;
+  /** Name of the worker that leads. */
+  lead: string;
+  /** The lead included. */
+  workers: number;
+  askedBy?: string;
+  why?: string;
+}
+
 /** A settled ask: when, and the manager's note of the answer, if it gave one. */
 export interface FactorySettledAsk extends FactoryPending {
   settledAt: number;
@@ -273,6 +286,8 @@ export interface FactoryNode {
   settledAsks: FactorySettledAsk[];
   /** Open huddle requests with the name of who asked, oldest first; absent when there are none. */
   huddleRequests?: Array<FactoryHuddleRequest & { askedBy: string }>;
+  /** Plans with a huddle at work; absent when there are none. */
+  huddles?: FactoryHuddle[];
   /** Recent merges, oldest first. */
   merges: FactoryMerge[];
   /** The event log, newest first: derived merge/ask events plus the recorded ones (capped; see EVENTS_KEPT). */

@@ -1,19 +1,27 @@
 <script setup lang="ts">
 /**
- * "<lead> +2" for a plan several sessions work on (card, chip, session row).
+ * "<lead> +2" for a plan several sessions work on (card, chip, session row), or
+ * "Huddle, 3 workers" when they are a factory's workers on it together.
  * Renders nothing for one session or none, so those places look unchanged.
  */
 import { computed } from 'vue';
 import { state } from '../../state.js';
-import { planMembers, type PlanClaims } from '../../plans/plan-team.js';
+import { huddleReason, huddleSize, planMembers, type PlanClaims } from '../../plans/plan-team.js';
 
 const props = defineProps<{ plan: PlanClaims }>();
 const members = computed(() => planMembers(props.plan, state.sessions));
+const workers = computed(() => huddleSize(props.plan, state.sessions));
+const tooltip = computed(() => {
+  const names = members.value.map((member, index) => workers.value && index === 0 ? `${member.name} (lead)` : member.name);
+  const reason = workers.value ? huddleReason(props.plan, state.sessions) : null;
+  return [`On this plan: ${names.join(', ')}`, ...(reason ? [reason] : [])].join('\n');
+});
 </script>
 
 <template>
-  <span v-if="members.length > 1" class="plan-team" :title="`On this plan: ${members.map(m => m.name).join(', ')}`">
-    <span class="plan-team__lead">{{ members[0]!.name }}</span>{{ ' ' }}<span class="plan-team__more">+{{ members.length - 1 }}</span>
+  <span v-if="members.length > 1" class="plan-team" :title="tooltip">
+    <span v-if="workers" class="plan-team__lead">Huddle, {{ workers }} workers</span>
+    <template v-else><span class="plan-team__lead">{{ members[0]!.name }}</span>{{ ' ' }}<span class="plan-team__more">+{{ members.length - 1 }}</span></template>
   </span>
 </template>
 

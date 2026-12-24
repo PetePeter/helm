@@ -1,16 +1,17 @@
 /**
- * The session row's "<lead> +N": on every member's row, active or not, and
+ * The session row's "<lead> +N", or "Huddle, N workers": on every member's row, active or not, and
  * absent when the session works its plan alone.
  * @vitest-environment jsdom
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { nextTick } from 'vue';
+import HuddleReason from '../../../renderer/components/common/HuddleReason.vue';
 import SessionList from '../../../renderer/components/sidebar/SessionList.vue';
 import { state } from '../../../renderer/state.js';
 
 const session = (id: string, name: string) => ({ id, name, cliType: 'claude-code', processId: 1 });
-const claims = (...ids: string[]) => ids.map((sessionId, i) => ({ sessionId, claimedAt: i + 1 }));
+const claims = (...ids: string[]) => ({ sessionClaims: ids.map((sessionId, i) => ({ sessionId, claimedAt: i + 1 })) });
 
 function mountList() {
   return mount(SessionList, {
@@ -58,6 +59,26 @@ describe('session row plan team', () => {
     await nextTick();
     expect(badge(w, 'c').text()).toBe('Alpha +1');
     expect(badge(w, 'b').exists()).toBe(false);
+  });
+
+  it('calls factory workers on one plan a huddle, and says who asked for it and why', async () => {
+    const branches: Record<string, object> = { a: { factoryBranch: 'P-1-x' }, b: { factoryBranch: 'P-1-x-h2', factoryLeadBranch: 'P-1-x' } };
+    state.sessions = state.sessions.map(s => ({ ...s, ...branches[s.id] }));
+    // Gamma only shares the plan: no worker of the huddle.
+    const plan = { ...claims('a', 'b', 'c'), huddle: { askedBy: 'gone', name: 'Old lead', why: 'Two causes to check', at: 1 } };
+    state.workingPlanClaims.set('b', plan);
+    const w = mountList();
+    expect(badge(w, 'b').text()).toBe('Huddle, 2 workers');
+    expect(badge(w, 'b').attributes('title')).toBe('On this plan: Alpha (lead), Beta, Gamma\nAsked for by Old lead: Two causes to check');
+    expect(mount(HuddleReason, { props: { plan } }).text()).toBe('Asked for by Old lead: Two causes to check');
+    // Started by the manager: no reason to show.
+    expect(mount(HuddleReason, { props: { plan: claims('a', 'b') } }).text()).toBe('');
+
+    state.sessions = state.sessions.filter(s => s.id !== 'b');
+    await nextTick();
+    state.workingPlanClaims.set('a', claims('a', 'c'));
+    await nextTick();
+    expect(badge(w, 'a').text()).toBe('Alpha +1');
   });
 
   it('leaves a lone session row as it was', () => {

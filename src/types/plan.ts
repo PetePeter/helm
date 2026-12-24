@@ -60,6 +60,16 @@ export interface PlanSessionClaim {
   claimedAt: number;
 }
 
+/** Who asked for the huddle on a plan, and why. A huddle its manager started unasked has none. */
+export interface PlanHuddleReason {
+  /** The session that asked. */
+  askedBy: string;
+  /** Its name then, for when it is gone. */
+  name: string;
+  why: string;
+  at: number;
+}
+
 /** A single plan item (node in the DAG). */
 export interface PlanItem {
   /** Unique identifier (UUID v4) */
@@ -96,6 +106,8 @@ export interface PlanItem {
   sessionId?: string;
   /** All sessions working this plan, oldest first. The first entry is the legacy sessionId lead. */
   sessionClaims?: PlanSessionClaim[];
+  /** Set when a requested huddle starts; gone once fewer than two sessions are on the plan. */
+  huddle?: PlanHuddleReason;
   /** Creation timestamp */
   createdAt: number;
   /** Timestamp when the current lifecycle status last changed. */

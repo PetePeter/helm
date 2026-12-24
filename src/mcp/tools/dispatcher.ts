@@ -1199,6 +1199,7 @@ export async function callMcpTool(
           ...(args.reviewOf !== undefined ? { reviewOf: asString(args.reviewOf, 'reviewOf must be a string') } : {}),
           ...(args.joinHuddle !== undefined ? { joinHuddle: asBoolean(args.joinHuddle, 'joinHuddle must be a boolean') } : {}),
           ...(args.part !== undefined ? { part: asString(args.part, 'part must be a string') } : {}),
+          ...(args.partNoteId !== undefined ? { partNoteId: asString(args.partNoteId, 'partNoteId must be a string') } : {}),
           ...(args.uatRound !== undefined ? { uatRound: asBoolean(args.uatRound, 'uatRound must be a boolean') } : {}),
         });
       case 'factory_status':

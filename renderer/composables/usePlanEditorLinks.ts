@@ -52,7 +52,7 @@ export function usePlanEditorLinks(planId: Ref<string | null>, active: Ref<boole
     if (!id || !active.value) { claims.value = {}; return; }
     try {
       const item = await plansClient.planGetItem?.(id) as PlanItem | null;
-      if (token === claimsToken) claims.value = { sessionId: item?.sessionId, sessionClaims: item?.sessionClaims };
+      if (token === claimsToken) claims.value = { sessionId: item?.sessionId, sessionClaims: item?.sessionClaims, huddle: item?.huddle };
     } catch { /* keep the last known members */ }
   }
 

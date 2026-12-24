@@ -2253,8 +2253,12 @@ export class HelmControlService extends EventEmitter {
     return this.sessionService.renameSession(sessionRef, name);
   }
 
-  closeSession(sessionRef: string) {
-    return this.sessionService.closeSession(sessionRef);
+  /** Closing the lead of a huddle also says who leads next, and which of its files are not in the branch. */
+  async closeSession(sessionRef: string) {
+    const session = this.sessionManager.getSession(sessionRef) ?? this.sessionManager.getAllSessions().find(s => s.name === sessionRef);
+    const change = session?.factoryId ? await this.factoryService.changeOfLead(session) : null;
+    const closed = await this.sessionService.closeSession(sessionRef);
+    return change ? { ...closed, changeOfLead: change } : closed;
   }
 
   setSessionLocked(sessionRef: string, locked: boolean) {

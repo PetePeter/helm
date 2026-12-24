@@ -2012,6 +2012,7 @@ export const MCP_TOOLS: McpTool[] = [
         uatRound: { type: 'boolean', description: 'Worker only: this plan is its sequence\'s UAT round. Every uatEvery plans landed (factory_status), Helm refuses other workers in the sequence until the round lands; the round worker gets Helm\'s UAT brief plus the factory\'s uatPrompt.' },
         joinHuddle: { type: 'boolean', description: 'Worker only: join the live worker already on this plan. Without it a plan with a live worker is refused. The first worker leads; the new one gets its own branch, cut from the lead\'s branch. It investigates (its notes are the result; close it with factory_cleanup) or, with part, writes that part, which factory_merge brings into the lead\'s branch. At most 3 workers per plan; each uses a normal worker slot.' },
         part: { type: 'string', description: 'With joinHuddle: the part of the plan this worker writes, and its files, in one short text (at most 300 characters). Give each worker different files. It goes in the worker\'s brief and in the plan\'s notebook, as taken by it.' },
+        partNoteId: { type: 'string', description: 'With part: id of the open question in the plan\'s notebook that this part answers (a huddle request lists them). The part\'s own note replaces it, so it does not stay open beside it.' },
         cliTypeId: { type: 'string', description: 'CLI type id or name (the engine). When the factory has a tool pool for the role (set by the user, each tool with its own cap), the pool decides and this is only a preference; required only without a pool. Before choosing, read the role\'s pool (factory_status toolPools): a tool\'s prompt says when to use it, so pick the one whose prompt fits this task.' },
         name: { type: 'string', description: 'Display name: the work, never the role (the row\'s badge shows the role; a leading role word is stripped). Defaults to the plan (P-number and title) or the sequence.' },
         prompt: { type: 'string', description: 'Instruction after the role brief; defaults to a task naming the work.' },
@@ -2035,7 +2036,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'factory_status',
     title: 'Factory Status',
-    description: 'The Software Factory tree as data: per factory its settings, worker and ready-plan counts, the question it is waiting on (if any), open huddle requests (who asked, why, how many workers are still wanted), and its members nested by who spawned whom (factory manager -> sequence managers -> workers; attached ad hoc sessions are roots). Live state (activity, mission, ETA) is not repeated: look sessions up with session_get.',
+    description: 'The Software Factory tree as data: per factory its settings, worker and ready-plan counts, the question it is waiting on (if any), open huddle requests (who asked, why, how many workers are still wanted), huddles at work (plan, lead, how many workers, who asked and why), and its members nested by who spawned whom (factory manager -> sequence managers -> workers; attached ad hoc sessions are roots). Live state (activity, mission, ETA) is not repeated: look sessions up with session_get.',
     inputSchema: {
       type: 'object',
       properties: { projectId: { type: 'string' }, factoryId: { type: 'string' } },

@@ -5,7 +5,7 @@
  * compatibility alias for non-Vue modules still being migrated.
  */
 
-import type { PlanSessionClaim } from '../src/types/plan.js';
+import type { PlanClaims } from './plans/plan-team.js';
 import type { ActivityLevel, ContextUsageSample, SessionContextUsageSnapshot, SessionEta, SessionQuotaUsageSnapshot, UserPromptSource } from '../src/types/session.js';
 
 export interface Session {
@@ -28,6 +28,9 @@ export interface Session {
   title?: string;
   cliSessionName?: string;
   currentPlanId?: string;
+  /** A factory worker's own branch, and the branch it joined a huddle on (session/huddle-members.ts). */
+  factoryBranch?: string;
+  factoryLeadBranch?: string;
   lastOutputAt?: number;
   windowId?: number;
   state?: string;
@@ -132,7 +135,7 @@ export interface AppState {
   /** Per-session working plan tooltip */
   workingPlanTooltips: Map<string, string>;
   /** Everyone on a session's working plan, only when several sessions share it. */
-  workingPlanClaims: Map<string, PlanSessionClaim[]>;
+  workingPlanClaims: Map<string, PlanClaims>;
   /** Per-session pending pattern schedule time string (e.g. "9:00 PM") */
   pendingSchedules: Map<string, string>;
   /** Sessions whose terminal is currently in a grid window (the main window shows a placeholder). */
