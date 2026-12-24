@@ -9,7 +9,7 @@ import type { ConfigLoader } from '../../config/loader.js';
 import { type SessionState, type SessionInfo, VALID_SESSION_STATES } from '../../types/session.js';
 import type { NotificationManager } from '../../session/notification-manager.js';
 import { spawnConfiguredSession } from '../../session/configured-session-spawn.js';
-import { unsentInput } from '../../session/unsent-input.js';
+import { isTerminalReport, unsentInput } from '../../session/unsent-input.js';
 import { logger } from '../../utils/logger.js';
 import type { WindowManager } from '../window-manager.js';
 import type { PtyWriteOptions } from '../../session/delivery-context.js';
@@ -201,8 +201,8 @@ export function setupPtyHandlers(
         if (session?.interactionChannel === 'remote') {
           sessionManager.updateSession(sessionId, { interactionChannel: 'desktop' });
         }
-        // The user typing into an operator-started session takes it over.
-        if (session?.reportsTo) sessionManager.updateSession(sessionId, { reportsTo: undefined });
+        // The user typing into an operator-started session takes it over; a terminal that got the focus does not.
+        if (session?.reportsTo && !isTerminalReport(data)) sessionManager.updateSession(sessionId, { reportsTo: undefined });
         // Enter submits a prompt: a hookless session's timer restarts here.
         // A frozen session dropped the keys, so no prompt was submitted.
         if (session && !session.frozen && data.includes('\r')) {

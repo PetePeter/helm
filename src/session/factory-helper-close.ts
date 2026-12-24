@@ -89,14 +89,18 @@ export class HelperCloser {
 
   private isDue(session: SessionInfo): boolean {
     const { helperReport: report } = session;
-    if (session.frozen || session.locked || session.activityLevel === 'active' || session.pendingSubagents) return false;
+    // A resumed CLI is green for ten minutes with no turn running; its report still says it is done.
+    const onlyResumed = Boolean(report && session.reportsTo && session.resumedIdle);
+    if (session.frozen || session.locked || (session.activityLevel === 'active' && !onlyResumed) || session.pendingSubagents) return false;
     if (report?.awaitingReply || this.deps.hasWaitingTodo(session.id) || this.deps.hasUnsentInput(session.id)) return false;
     const now = this.deps.now();
     if (session.activityLevel === undefined && now - this.startedAt < HELPER_QUIET_MS) return false;
     // The cache limit must not cut the manager's time to answer short: after a long job it has already passed.
     // Without reportsTo the user took the helper over: the report was not for them.
     if (report && session.reportsTo) {
-      const quietSince = Math.max(report.at, session.lastPromptAt ?? 0, session.lastActiveAt ?? 0, this.startedAt);
+      // lastActiveAt then follows what its idle terminal prints; lastPromptAt is the resume itself.
+      const lastActiveAt = onlyResumed ? 0 : session.lastActiveAt ?? 0;
+      const quietSince = Math.max(report.at, session.lastPromptAt ?? 0, lastActiveAt, this.startedAt);
       return now - quietSince >= HELPER_QUIET_MS;
     }
     const anchor = session.lastPromptAt ?? session.createdAt;

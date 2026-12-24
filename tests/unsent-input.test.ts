@@ -17,6 +17,8 @@ describe('UnsentInput', () => {
     ['text dropped with Ctrl+C', ['hi', '\x03'], false],
     ['cursor keys', ['\x1b[A', '\x1b[1;5C', '\x1bOP', '\x1b[3~'], false],
     ['focus and mouse reports', ['\x1b[I', '\x1b[O', '\x1b[<35;20;10M'], false],
+    ['a colour, version or device answer of the terminal', ['\x1b]11;rgb:1e1e/1e1e/1e1e\x1b\\', '\x1bP>|xterm.js(5.5.0)\x1b\\', '\x1b[>0;276;0c'], false],
+    ['a typed letter and then such an answer', ['h', '\x1b]11;rgb:1e1e/1e1e/1e1e\x1b\\'], true],
     ['a lone Esc', ['\x1b'], false],
   ])('%s', (_name, data, expected) => {
     expect(after(...data)).toBe(expected);

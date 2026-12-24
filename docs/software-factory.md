@@ -1056,7 +1056,12 @@ a CLI whose hooks are installed.
   lapses when it never reported. After a report only the 5 quiet minutes count, so its manager has time
   to answer. A new prompt withdraws the report (`helperReport`, persisted): that work needs its own
   report. A prompt or a second report that fails to arrive leaves the earlier report in place.
-  A restored helper is quiet at the earliest 5 minutes after Helm started.
+  A restored helper is quiet at the earliest 5 minutes after Helm started. Its resume turns the dot
+  green with no turn running, so until a prompt, a tool call or a new report shows work (`resumedIdle`,
+  runtime only) neither the dot nor its terminal's output holds a reported helper open: it closes
+  5 minutes after the resume.
+  Typing into a helper takes it over (`reportsTo` is cleared) and ends the 5-minute rule. What the
+  terminal sends by itself, such as a focus report when it is clicked, does not (`isTerminalReport`).
   - Never closed by Helm: a helper that is active, frozen or locked, shows a busy hint or an open
     choice on its screen, has text in its composer, has a waiting to-do, or asked its manager
     something (`expectsResponse`) and got no answer yet.

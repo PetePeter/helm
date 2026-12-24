@@ -185,9 +185,12 @@ export class HookTracker {
         this.facts.set(sessionId, { turns: 0, toolCounts: new Map(), filesTouched: new Set() });
         this.touchCache(sessionId, event.event);
         this.clearStall(sessionId);
+        // A clear or a compaction can come in the middle of the work.
+        if (!['clear', 'compact'].includes(event.source?.toLowerCase() ?? '')) this.setResumedIdle(sessionId, true);
         break;
 
       case 'UserPromptSubmit':
+        this.setResumedIdle(sessionId, false);
         this.getOrCreateFacts(sessionId).turns++;
         this.submitSignal.record(sessionId, this.now());
         unsentInput.clear(sessionId);
@@ -198,12 +201,14 @@ export class HookTracker {
         break;
 
       case 'PreToolUse':
+        this.setResumedIdle(sessionId, false);
         this.touchCache(sessionId, event.event);
         this.clearStall(sessionId);
         this.deps.onTurnWorking?.(sessionId);
         break;
 
       case 'PostToolUse':
+        this.setResumedIdle(sessionId, false);
         this.recordToolUse(sessionId, event);
         this.touchCache(sessionId, event.event);
         this.clearStall(sessionId);
@@ -250,6 +255,12 @@ export class HookTracker {
   private touchCache(sessionId: string, event: string): void {
     this.deps.sessionManager.updateSession(sessionId, { lastPromptAt: this.now() });
     this.deps.stateDetector.markHookActivity(sessionId, `hook ${event}`);
+  }
+
+  /** Written only when it changes: a tool hook comes with every call. */
+  private setResumedIdle(sessionId: string, idle: boolean): void {
+    if ((this.deps.sessionManager.getSession(sessionId)?.resumedIdle ?? false) === idle) return;
+    this.deps.sessionManager.updateSession(sessionId, { resumedIdle: idle || undefined });
   }
 
   /**

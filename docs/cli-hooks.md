@@ -218,7 +218,9 @@ flowchart LR
   `activity-change` events PTY timing does, so dots, question flow and phone
   alerts are updated. A hooked session ignores PTY input and output for the
   dot; with no hook for 10 min (an Esc interrupt sends no Stop) it goes blue on
-  its own, so nothing can stick it green. See
+  its own, so nothing can stick it green. A start or resume greens it with no
+  turn running: `resumedIdle` marks that until the first prompt, tool call or
+  report, and only the factory helper close rule reads it. See
   [terminal-architecture.md](terminal-architecture.md#activity-dots).
 - **Stalls** — Claude-only `StopFailure` (Claude registers it in
   `hooks.events`; Codex and Copilot have no equivalent event) is the turn

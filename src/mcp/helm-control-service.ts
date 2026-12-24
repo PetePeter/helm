@@ -1874,7 +1874,8 @@ export class HelmControlService extends EventEmitter {
   private async reportToManager<T>(helper: SessionInfo, awaitingReply: boolean, send: () => Promise<T>): Promise<T> {
     const before = helper.helperReport;
     const report: HelperReport = { at: Date.now(), awaitingReply };
-    this.sessionManager.updateSession(helper.id, { helperReport: report });
+    // A report is work, also from a CLI without prompt or tool hooks.
+    this.sessionManager.updateSession(helper.id, { helperReport: report, resumedIdle: undefined });
     try {
       return await send();
     } catch (error) {

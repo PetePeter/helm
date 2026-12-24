@@ -182,6 +182,8 @@ export interface SessionInfo {
   helperForFactoryId?: string;
   /** A helper's last message to its manager, until the helper gets a new prompt. Decides when Helm closes it (factory-helper-close.ts). Persists. */
   helperReport?: HelperReport;
+  /** Its CLI was started or resumed and has shown no work since, so a green dot only means the start (factory-helper-close.ts). Runtime only. */
+  resumedIdle?: boolean;
   /** A helper's checkout when it started, as git status lines: anything beyond them may be its unsaved work. Persists. */
   helperCheckout?: string[];
   /** A factory manager or sequence manager that has put a question to the user (factory_ask) and appears as its own row until factory_settle. Persists. */
