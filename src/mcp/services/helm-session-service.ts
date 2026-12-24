@@ -655,12 +655,12 @@ export class HelmSessionService {
       cliType: session.cliType,
       cliTypeName: this.configLoader.getCliTypeLabel(session.cliType),
       workingDir: session.workingDir,
-      returnedLines: Math.max(rawLength, strippedLength, screen?.length ?? 0),
+      returnedLines: Math.max(rawLength, strippedLength, screen?.screen.length ?? 0),
       ptyRunning: this.ptyManager.has(session.id),
       ...(tail.lastOutputAt !== undefined ? { lastOutputAt: tail.lastOutputAt } : {}),
       ...(tail.raw ? { raw: tail.raw } : {}),
       ...(tail.stripped ? { stripped: tail.stripped } : {}),
-      ...(screen ? { screen } : {}),
+      ...screen,
     };
   }
 

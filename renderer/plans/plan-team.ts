@@ -35,8 +35,14 @@ function shownName(session: Session | undefined): string | undefined {
 }
 
 /** How many factory workers are in the plan's huddle; 0 when it has none. */
-export function huddleSize(plan: PlanClaims, sessions: readonly Session[]): number {
+function huddleSize(plan: PlanClaims, sessions: readonly Session[]): number {
   return huddleWorkers(planMembers(plan, sessions).flatMap(member => sessions.find(entry => entry.id === member.sessionId) ?? [])).length;
+}
+
+/** "Huddle, 3 workers"; null when the plan has no huddle. */
+export function huddleText(plan: PlanClaims, sessions: readonly Session[]): string | null {
+  const workers = huddleSize(plan, sessions);
+  return workers ? `Huddle, ${workers} workers` : null;
 }
 
 /** Who asked for the huddle and why; null for one its manager started. */

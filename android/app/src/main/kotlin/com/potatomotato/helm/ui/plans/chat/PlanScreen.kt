@@ -16,6 +16,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.potatomotato.helm.R
 import com.potatomotato.helm.ble.LinkState
 import com.potatomotato.helm.data.PlanConversation
+import com.potatomotato.helm.data.PlanPerson
 import com.potatomotato.helm.link.PlanChatClient
 import com.potatomotato.helm.notify.AlertRouter
 import com.potatomotato.helm.ui.components.LoadNote
@@ -24,17 +25,22 @@ import com.potatomotato.helm.ui.plans.labelRes
 import kotlinx.coroutines.awaitCancellation
 
 /** The places one plan has. [Plan] is the plan detail as it always was. */
-enum class PlanTab { Chat, Notebook, Plan }
+enum class PlanTab { Chat, Terminal, Notebook, Plan }
 
 private val PlanTab.labelRes: Int
     get() = when (this) {
         PlanTab.Chat -> R.string.plan_tab_chat
+        PlanTab.Terminal -> R.string.session_tab_terminal
         PlanTab.Notebook -> R.string.plan_tab_notebook
         PlanTab.Plan -> R.string.plan_tab_plan
     }
 
+/** Whether the plan has its tabs, or is the detail alone. */
+internal fun planTabsShown(supported: Boolean?, conversation: PlanConversation): Boolean =
+    supported == true || (supported == null && conversation.view != null)
+
 /**
- * An open plan: its conversation, its notebook and [detail].
+ * An open plan: its conversation, the [terminal] of a session on it, its notebook and [detail].
  *
  * A Helm without plan conversations, or one that does not let this phone read
  * them, refuses the first read; then [detail] is the whole screen, as before.
@@ -49,13 +55,14 @@ internal fun PlanScreen(
     alerts: AlertRouter,
     linkState: LinkState,
     modifier: Modifier = Modifier,
+    terminal: @Composable (PlanPerson) -> Unit,
     detail: @Composable (Modifier) -> Unit,
 ) {
     if (planId == null) return detail(modifier)
     val supported by client.state.supported.collectAsState()
     val plans by client.state.plans.collectAsState()
     val conversation = plans[planId] ?: client.state.of(planId)
-    val tabs = supported == true || (supported == null && conversation.view != null)
+    val tabs = planTabsShown(supported, conversation)
 
     WatchPlan(client, planId, tab, linkState)
     ReportViewedPlan(alerts, planId.takeIf { tabs && tab == PlanTab.Chat })
@@ -65,6 +72,7 @@ internal fun PlanScreen(
             TabRow(tabs = PlanTab.entries, selected = tab, labelRes = { it.labelRes }, onSelect = onTab)
             when (tab) {
                 PlanTab.Chat -> PlanChatTab(planId, conversation, client, linkState, Modifier.weight(1f))
+                PlanTab.Terminal -> PlanTerminalTab(planId, conversation, client, Modifier.weight(1f), terminal)
                 PlanTab.Notebook -> PlanNotebookTab(planId, conversation, client, Modifier.weight(1f))
                 PlanTab.Plan -> detail(Modifier.weight(1f))
             }
@@ -75,14 +83,16 @@ internal fun PlanScreen(
     }
 }
 
-/** "3 sessions · Coding", once the conversation has said so. */
+/** "Huddle, 3 workers · Coding" or "3 sessions · Coding", once the conversation has said so. */
 @Composable
 internal fun planSubtitle(client: PlanChatClient, planId: String?): String? {
     val plans by client.state.plans.collectAsState()
     val view = planId?.let { plans[it]?.view } ?: return null
     val status = stringResource(view.plan.status.labelRes)
     if (view.members.isEmpty()) return status
-    return pluralStringResource(R.plurals.plan_chat_sessions, view.members.size, view.members.size) + " · " + status
+    val who = if (view.plan.huddle > 0) stringResource(R.string.plan_chat_huddle, view.plan.huddle)
+    else pluralStringResource(R.plurals.plan_chat_sessions, view.members.size, view.members.size)
+    return "$who · $status"
 }
 
 /** Reads the visible part on arrival, on every new link and after every notice; nothing while the app is away. */
@@ -90,7 +100,8 @@ internal fun planSubtitle(client: PlanChatClient, planId: String?): String? {
 private fun WatchPlan(client: PlanChatClient, planId: String, tab: PlanTab, linkState: LinkState) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val linked = linkState == LinkState.Linked
-    // The Plan tab reads the conversation once too: it is how a first visit learns whether there is one.
+    // Every other tab reads the conversation: Terminal shows who is on the plan, and a first visit to
+    // Plan learns from it whether there is one.
     val surface = if (tab == PlanTab.Notebook) PlanChatClient.Surface.Notebook else PlanChatClient.Surface.Chat
     LaunchedEffect(client, lifecycle, planId, surface, linked) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {

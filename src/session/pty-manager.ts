@@ -17,7 +17,7 @@ import {
 import { BracketedPasteTracker } from './bracketed-paste-tracker.js';
 import { TerminalReplayBuffer } from './terminal-replay-buffer.js';
 import { TerminalOutputBuffer, type TerminalOutputMode, type TerminalTail } from './terminal-output-buffer.js';
-import { TerminalScreenBuffer } from './terminal-screen-buffer.js';
+import { TerminalScreenBuffer, type TerminalScreenTail } from './terminal-screen-buffer.js';
 import { FreshPtyTrees } from './pty-tree-end.js';
 
 const esmRequire = createRequire(import.meta.url);
@@ -626,7 +626,7 @@ export class PtyManager extends EventEmitter {
   }
 
   /** Read the emulator's current screen and scrollback, after its PTY writes settle. */
-  getTerminalScreenTail(sessionId: string, lines: number): Promise<string[]> {
+  getTerminalScreenTail(sessionId: string, lines: number): Promise<TerminalScreenTail> {
     return this.terminalScreenBuffer.tail(sessionId, lines);
   }
 

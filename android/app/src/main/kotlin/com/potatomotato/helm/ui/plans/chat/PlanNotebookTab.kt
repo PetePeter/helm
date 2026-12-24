@@ -83,7 +83,7 @@ internal fun PlanNotebookTab(planId: String, conversation: PlanConversation, cli
                         OpenNote(note, first = note.id == notebook.next?.id, now = now)
                     }
                     section(R.string.plan_notebook_facts, notebook.facts) { SettledNote(it) }
-                    section(R.string.plan_notebook_dead_ends, notebook.deadEnds) { SettledNote(it) }
+                    section(R.string.plan_notebook_dead_ends, notebook.deadEnds) { SettledNote(it, where = it.scope) }
                     section(R.string.plan_notebook_other, notebook.other) { SettledNote(it) }
                 }
             }
@@ -131,9 +131,9 @@ private fun OpenNote(note: PlanNote, first: Boolean, now: Long) {
 }
 
 @Composable
-private fun SettledNote(note: PlanNote) {
+private fun SettledNote(note: PlanNote, where: String? = null) {
     val more = if (note.quote != null) stringResource(R.string.plan_note_evidence) else null
-    NoteCard(note, note.author == null, authorOf(note, listOfNotNull(note.source)), AnnotatedString(more.orEmpty()))
+    NoteCard(note, note.author == null, authorOf(note, listOfNotNull(where, note.source)), AnnotatedString(more.orEmpty()))
 }
 
 @Composable
@@ -146,11 +146,11 @@ private fun authorOf(note: PlanNote, rest: List<String>): AnnotatedString {
     }
 }
 
-/** A tap opens what the note leaves out: its detail and why it is believed. Lime border and tint: the user wrote it. */
+/** A tap opens what the note leaves out: its detail, where it holds and why it is believed. Lime border and tint: the user wrote it. */
 @Composable
 private fun NoteCard(note: PlanNote, fromUser: Boolean, left: AnnotatedString, right: AnnotatedString) {
     var expanded by rememberSaveable(note.id) { mutableStateOf(false) }
-    val hasMore = note.detail != null || note.quote != null
+    val hasMore = note.detail != null || note.quote != null || note.scope != null
     val shape = RoundedCornerShape(HelmRadius.Md)
     val kind = noteKind(note.kind)
     Column(
@@ -174,6 +174,9 @@ private fun NoteCard(note: PlanNote, fromUser: Boolean, left: AnnotatedString, r
         )
         if (expanded) {
             note.detail?.let { Text(it, color = HelmColors.Txt, style = MaterialTheme.typography.bodySmall) }
+            note.scope?.let {
+                Text(stringResource(R.string.plan_note_scope, it), color = HelmColors.Dim, style = MaterialTheme.typography.bodySmall)
+            }
             note.quote?.let {
                 Text(stringResource(R.string.plan_note_quote, it), color = HelmColors.Terminal, style = MaterialTheme.typography.bodySmall)
             }

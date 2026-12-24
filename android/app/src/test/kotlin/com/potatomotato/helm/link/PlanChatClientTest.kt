@@ -9,8 +9,13 @@ import com.potatomotato.helm.data.PlanChatRepository
 import com.potatomotato.helm.data.PlanChatTarget
 import com.potatomotato.helm.data.PlanConversation
 import com.potatomotato.helm.data.PlanSend
+import com.potatomotato.helm.data.Snapshot
 import com.potatomotato.helm.data.minutesLeft
 import com.potatomotato.helm.link.PlanChatClient.Surface
+import com.potatomotato.helm.ui.Destination
+import com.potatomotato.helm.ui.HelmHomeState
+import com.potatomotato.helm.ui.plans.chat.PlanTab
+import com.potatomotato.helm.ui.watchedTerminal
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -233,6 +238,69 @@ class PlanChatClientTest {
         )
         assertEquals(2, reply.factsAdded)
         assertEquals(2, reply.author.colour)
+    }
+
+    @Test
+    fun `only the picked session's terminal is read, and only while its tab shows`() {
+        val home = HelmHomeState().apply { openPlan(PLAN) }
+        fun watched() = watchedTerminal(home, client.planChat.state.plans.value, client.planChat.state.supported.value)
+        client.planChat.show(PLAN, Surface.Chat)
+        answer(view(members = listOf("a", "b")))
+        client.planChat.state.pick(PLAN, PlanChatTarget.Session("b"))
+        assertNull("Chat is showing", watched())
+
+        home.planTab = PlanTab.Terminal
+        assertEquals("b", watched())
+        client.planChat.state.pick(PLAN, PlanChatTarget.Session("a"))
+        assertEquals("a", watched())
+        client.planChat.state.pick(PLAN, PlanChatTarget.Question)
+        assertNull("nobody is picked", watched())
+
+        client.planChat.state.pick(PLAN, PlanChatTarget.Session("a"))
+        home.toThread()
+        assertNull("the plan is closed", watched())
+        home.navigateTo(Destination.PlanDetail)
+        client.planChat.refresh(PLAN, Surface.Chat)
+        answer(view(members = listOf("b")))
+        assertNull("the picked session left; no other one takes its place", watched())
+
+        client.planChat.state.pick(PLAN, PlanChatTarget.Session("b"))
+        assertEquals("b", watched())
+        client.planChat.refresh(PLAN, Surface.Chat)
+        refuse(HelmClient.MOBILE_DENY_MESSAGE)
+        assertNull("only the detail is on screen", watched())
+    }
+
+    @Test
+    fun `a session's screen is never shown as another one's, and keys go to the one named`() {
+        fun shown(id: String) = client.workspace.control.terminal.value.of(id)
+        client.sessions.watchTerminal("a")
+        val late = sent.last().getString("id")
+        answer("""{"screen":["of a"]}""")
+        assertEquals(listOf("of a"), (shown("a") as Snapshot.Lines).lines)
+        assertEquals("b is picked, but not read yet", Snapshot.Idle, shown("b"))
+
+        client.sessions.watchTerminal("b")
+        client.sessions.sendTerminal("b", "{Up}")
+        assertEquals("b", params().getString("sessionId"))
+        client.onInbound("""{"v":1,"t":"result","id":"$late","result":{"screen":["late a"]}}""".toByteArray())
+        assertFalse(shown("b") is Snapshot.Lines)
+        assertEquals(Snapshot.Idle, shown("a"))
+    }
+
+    @Test
+    fun `a dead end says where it holds, and a huddle how many work in it`() {
+        client.planChat.show(PLAN, Surface.Notebook)
+        answer(
+            """{"plan":{"id":"p1","title":"T","status":"coding","open":true,"huddle":3},"open":[],"facts":[],"other":[],
+              "deadEnds":[{"id":"1","kind":"deadend","text":"a","at":1,"scope":"tried 30 s on Wi-Fi"},{"id":"2","kind":"deadend","text":"b","at":1}]}""",
+        )
+        assertEquals(listOf("tried 30 s on Wi-Fi", null), held.notebook!!.deadEnds.map { it.scope })
+        assertEquals(3, held.notebook!!.plan.huddle)
+
+        client.planChat.show(PLAN, Surface.Chat)
+        answer(view(members = listOf("a", "b")))
+        assertEquals("an older Helm says nothing, so it is no huddle", 0, held.view!!.plan.huddle)
     }
 
     @Test

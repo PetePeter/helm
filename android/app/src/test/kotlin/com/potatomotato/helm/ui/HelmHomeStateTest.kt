@@ -163,9 +163,9 @@ class HelmHomeStateTest {
         assertNull("it would hide the plan", state.openWalkthroughId)
         assertFalse(state.todosSheetOpen)
 
-        state.planTab = PlanTab.Notebook
+        state.planTab = PlanTab.Terminal
         val saved = with(HelmHomeState.Saver) { SaverScope { true }.save(state) }
-        assertEquals(PlanTab.Notebook, HelmHomeState.Saver.restore(saved!!)?.planTab)
+        assertEquals(PlanTab.Terminal, HelmHomeState.Saver.restore(saved!!)?.planTab)
     }
 
     @Test

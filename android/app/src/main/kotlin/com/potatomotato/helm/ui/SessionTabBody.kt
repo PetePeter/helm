@@ -32,7 +32,7 @@ internal fun SessionTabBody(
         )
 
         SessionTab.Terminal -> TerminalScreen(
-            snapshot = state.snapshot,
+            snapshot = state.terminal.of(session.id),
             onInput = actions.session.onTerminalInput,
             onChat = { actions.session.onSelectTab(SessionTab.Chat) },
             onAttach = { insert -> actions.chat.onAttach(session.id, insert) },

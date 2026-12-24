@@ -21,13 +21,23 @@ class ControlRepositoryTest {
     @Test
     fun `a stripped tail becomes the lines on screen, in order`() {
         control.snapshotRequested(200)
-        assertEquals(Snapshot.Loading(200), control.snapshot.value)
+        assertEquals(Snapshot.Loading(200), control.terminal.value.snapshot)
 
         control.snapshotArrived(tail("$ npm test", "5312 passed", ""), requested = 200)
 
         assertEquals(
             Snapshot.Lines(listOf("$ npm test", "5312 passed", ""), 200),
-            control.snapshot.value,
+            control.terminal.value.snapshot,
+        )
+    }
+
+    @Test
+    fun `a rendered screen keeps the row its cursor is on`() {
+        control.snapshotArrived(JSONObject("""{"screen":["$ ls","a.txt","",""],"cursorRow":2}"""), requested = 50)
+
+        assertEquals(
+            Snapshot.Lines(listOf("$ ls", "a.txt", "", ""), 50, cursorRow = 2),
+            control.terminal.value.snapshot,
         )
     }
 
@@ -39,7 +49,7 @@ class ControlRepositoryTest {
         // answered something else; an empty list would read as "nothing has run".
         control.snapshotArrived(JSONObject("""{"returnedLines":0,"raw":["x"]}"""), requested = 50)
 
-        assertTrue(control.snapshot.value is Snapshot.Failed)
+        assertTrue(control.terminal.value.snapshot is Snapshot.Failed)
     }
 
     @Test

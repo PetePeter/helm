@@ -7,6 +7,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { huddleWorkers } from '../huddle-members.js';
 import { isCheckedKind, isOpenKind } from '../memory-kind-policy.js';
 import type { MemoryManager, MemoryWrite } from '../memory-manager.js';
 import type { NotePool } from '../plan-notes/note-pool.js';
@@ -400,10 +401,22 @@ export class PlanChat extends EventEmitter {
     const end = before === undefined ? entries.length : Math.max(0, entries.findIndex((entry) => entry.id === before));
     const start = Math.max(0, end - limit);
     return {
-      plan: planView(plan),
+      plan: this.planView(plan),
       members: this.membersView(plan),
       entries: entries.slice(start, end).map((entry) => this.entryView(plan, entry)),
       more: start > 0,
+    };
+  }
+
+  private planView(plan: PlanItem): PlanChatPlan {
+    const huddle = huddleWorkers(this.liveMembers(plan)).length;
+    return {
+      id: plan.id,
+      ...(plan.humanId ? { humanId: plan.humanId } : {}),
+      title: plan.title,
+      status: plan.status,
+      open: isOpen(plan),
+      ...(huddle ? { huddle } : {}),
     };
   }
 
@@ -471,7 +484,7 @@ export class PlanChat extends EventEmitter {
     const view = (list: MemoryRecord[]) => list.map((note) => this.noteView(plan, note));
     const settled = notes.filter((note) => !open.includes(note.id)).sort((a, b) => b.updatedAt - a.updatedAt);
     return {
-      plan: planView(plan),
+      plan: this.planView(plan),
       open: view(open.map((id) => notes.find((note) => note.id === id)).filter((note) => note !== undefined)),
       facts: view(settled.filter((note) => note.kind === 'fact')),
       deadEnds: view(settled.filter((note) => note.kind === 'deadend')),
@@ -511,10 +524,6 @@ export class PlanChat extends EventEmitter {
 
 export function isOpen(plan: PlanItem): boolean {
   return !plan.archivedAt && plan.status !== 'done';
-}
-
-function planView(plan: PlanItem): PlanChatPlan {
-  return { id: plan.id, ...(plan.humanId ? { humanId: plan.humanId } : {}), title: plan.title, status: plan.status, open: isOpen(plan) };
 }
 
 function union(list: readonly string[] | undefined, ...added: string[]): string[] {

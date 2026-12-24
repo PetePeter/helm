@@ -166,7 +166,10 @@ removes.
   of the mic/call circle (the uploaded file's path lands at the caret). Everything goes out as
   `session_send_input` sequence syntax. Send types the draft literally (braces
   doubled) and presses Enter; an empty send is a bare Enter. Input re-reads
-  the screen at once. Long lines scroll sideways, never wrap.
+  the screen at once. Long lines scroll sideways, never wrap. The view follows
+  the last row with text, or the cursor (`cursorRow`, only sent while it is
+  visible) when it is lower, so a
+  short terminal stays in sight above the keyboard.
   Ctrl is a one-shot latch: armed, it chords with the next key or typed letter.
   Chat's 🖥 button jumps here.
 
@@ -328,9 +331,9 @@ stays as it was.
 `plan_list` (the full-record list whose 419 KB reply once broke the link) is
 still never called.
 
-### A plan's Chat and Notebook tabs
+### A plan's Chat, Terminal and Notebook tabs
 
-An open plan has three tabs: **Chat**, **Notebook** and **Plan** (the detail above). It opens on Chat.
+An open plan has four tabs: **Chat**, **Terminal**, **Notebook** and **Plan** (the detail above). It opens on Chat.
 What a message to a plan does, and the calls behind it, are in [plan-chat.md](plan-chat.md); this is the
 phone's side.
 
@@ -340,6 +343,11 @@ phone's side.
   The box names the target, also while there is text in it. The choice stays after sending and is remembered per plan. When the picked
   session leaves, it goes back to *Everyone*; the text in the box stays and is never sent by itself. Dictated
   words go to whoever was picked when the mic was pressed, or stay in the box when that changed meanwhile.
+- **Terminal** shows the live terminal of the session picked in the strip, with the same screen, keys and
+  message box as a session's own Terminal tab. The pick is the one Chat uses. Keys go to the session on screen;
+  what was typed but not sent is dropped when you pick another. It is read only while the tab shows. When the
+  session leaves the plan, the tab asks for another pick.
+- **Notebook.** A dead end also says where it holds. A tap on a note shows the rest of it.
 - **Colours.** Helm gives each person a number. `ui/theme/PlanPersonColors.kt` turns it into the same colour
   as the desktop's `renderer/plans/plan-person-colors.ts`; a test compares the two. Lime is only the user.
 - **Sending.** The bubble shows at once and carries the message's id. When no answer came it stays as *Not

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import PlanConversation from '../../../renderer/components/plan-chat/PlanConversation.vue';
 import ItemEditor from '../../../renderer/components/panels/ItemEditor.vue';
+import { state } from '../../../renderer/state.js';
 import type {
   PlanChatEntryView, PlanChatMember, PlanChatReadInput, PlanChatSendInput, PlanNotebookNote,
 } from '../../../src/types/plan-chat.js';
@@ -244,5 +245,43 @@ describe('plan editor tabs', () => {
     await tab('Details').trigger('click');
     expect((wrapper.get('.item-editor-label').element as HTMLInputElement).value).toBe('Half-typed title');
     expect(wrapper.text()).toContain('Unsaved');
+  });
+
+  it('says who asked for the huddle and why while it lasts, and calls only factory workers a huddle', async () => {
+    const sessionsBefore = state.sessions;
+    let planChanged = () => {};
+    let huddle: object | undefined = { askedBy: 'a', name: 'Alpha', why: 'Two causes to check', at: 1 };
+    Object.assign((window as any).gamepadCli, {
+      planGetItem: async () => ({ id: 'p1', dirPath: 'd', sessionClaims: members.map((m) => ({ sessionId: m.sessionId, claimedAt: 1 })), huddle }),
+      onPlanChanged: (callback: () => void) => { planChanged = callback; return () => {}; },
+    });
+    try {
+      state.sessions = [
+        { id: 'a', name: 'Alpha', cliType: 'x', processId: 1, factoryBranch: 'P-1' },
+        { id: 'b', name: 'Beta', cliType: 'x', processId: 2, factoryBranch: 'P-1-h2', factoryLeadBranch: 'P-1' },
+        { id: 'c', name: 'Gamma', cliType: 'x', processId: 3 },
+      ];
+      members = [ALPHA, BETA, GAMMA];
+      wrapper = mount(ItemEditor, {
+        attachTo: document.body,
+        props: { visible: true, sessionId: '', planId: 'p1', initialLabel: 'Title', initialText: 'Body', planStatus: 'coding', planCallbacks: { onSave: () => {}, onDelete: () => {} } },
+      });
+      await flushPromises();
+      await wrapper.findAll('[role="tab"]').find((el) => el.text() === 'Conversation')!.trigger('click');
+      await flushPromises();
+      const head = () => wrapper.get('.plan-conversation__head').text();
+      expect(head()).toContain('Huddle, 2 workers · coding');
+      expect(head()).toContain('Asked for by Alpha: Two causes to check');
+
+      // The helper left: the two that remain only share the plan.
+      members = [ALPHA, GAMMA];
+      huddle = undefined;
+      planChanged();
+      await moved();
+      expect(head()).toContain('2 sessions · coding');
+      expect(head()).not.toMatch(/Huddle|Asked for/);
+    } finally {
+      state.sessions = sessionsBefore;
+    }
   });
 });

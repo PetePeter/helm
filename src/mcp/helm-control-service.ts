@@ -320,6 +320,8 @@ export interface SessionTerminalTailResponse {
   raw?: string[];
   stripped?: string[];
   screen?: string[];
+  /** With `screen`: the index of the cursor's row in it; absent while the cursor is hidden. */
+  cursorRow?: number;
 }
 
 export interface SessionInfoResponse {

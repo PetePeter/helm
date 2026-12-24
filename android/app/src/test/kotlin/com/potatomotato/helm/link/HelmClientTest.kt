@@ -1023,18 +1023,18 @@ class HelmClientTest {
         assertFalse(client.sessions.readTerminal("s1", 0))
 
         assertTrue(sent.isEmpty())
-        assertTrue(client.workspace.control.snapshot.value is Snapshot.Failed)
+        assertTrue(client.workspace.control.terminal.value.snapshot is Snapshot.Failed)
     }
 
     @Test
     fun `a snapshot result lands as lines and a refusal lands as a failure`() {
         client.sessions.readTerminal("s1", 50)
         client.onInbound(resultFor(lastCallId(), """{"stripped":["$ ls","a.txt"]}"""))
-        assertEquals(Snapshot.Lines(listOf("$ ls", "a.txt"), 50), client.workspace.control.snapshot.value)
+        assertEquals(Snapshot.Lines(listOf("$ ls", "a.txt"), 50), client.workspace.control.terminal.value.snapshot)
 
         client.sessions.readTerminal("s1", 50)
         client.onInbound(errorFor(lastCallId(), "Tool not permitted"))
-        assertTrue(client.workspace.control.snapshot.value is Snapshot.Failed)
+        assertTrue(client.workspace.control.terminal.value.snapshot is Snapshot.Failed)
     }
 
     @Test
@@ -1044,7 +1044,7 @@ class HelmClientTest {
 
         client.sessions.watchTerminal("s1")
 
-        assertEquals(listOf("$ ls"), (client.workspace.control.snapshot.value as Snapshot.Lines).lines)
+        assertEquals(listOf("$ ls"), (client.workspace.control.terminal.value.snapshot as Snapshot.Lines).lines)
     }
 
     @Test
@@ -1055,7 +1055,7 @@ class HelmClientTest {
         client.sessions.watchTerminal("s1")
         client.onInbound(errorFor(lastCallId(), "Helm did not answer"))
 
-        val shown = client.workspace.control.snapshot.value as Snapshot.Lines
+        val shown = client.workspace.control.terminal.value.snapshot as Snapshot.Lines
         assertEquals(listOf("$ ls"), shown.lines)
         assertTrue(shown.stale)
     }
@@ -1068,7 +1068,7 @@ class HelmClientTest {
 
         client.onInbound(resultFor(late, """{"screen":["s1 text"]}"""))
 
-        assertFalse(client.workspace.control.snapshot.value is Snapshot.Lines)
+        assertFalse(client.workspace.control.terminal.value.snapshot is Snapshot.Lines)
     }
 
     @Test
@@ -1089,7 +1089,7 @@ class HelmClientTest {
 
         client.sessions.watchTerminal("s1")
 
-        assertTrue(client.workspace.control.snapshot.value is Snapshot.Failed)
+        assertTrue(client.workspace.control.terminal.value.snapshot is Snapshot.Failed)
     }
 
     @Test
@@ -1100,7 +1100,7 @@ class HelmClientTest {
 
         client.onInbound(resultFor(sheet, """{"screen":["s1 tail"]}"""))
 
-        assertFalse(client.workspace.control.snapshot.value is Snapshot.Lines)
+        assertFalse(client.workspace.control.terminal.value.snapshot is Snapshot.Lines)
     }
 
     @Test

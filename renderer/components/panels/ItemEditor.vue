@@ -424,7 +424,7 @@ defineExpose({ handleButton, hasUnsavedChanges: getHasUnsavedChanges });
 
     <!-- The form stays mounted behind the conversation, so half-typed details survive a look at the other tab. -->
     <div v-if="planId && tab === 'conversation'" ref="conversationRef" class="item-editor-conversation">
-      <PlanConversation ref="conversation" :plan-id="planId" />
+      <PlanConversation ref="conversation" :plan-id="planId" :claims="links.claims.value" />
     </div>
     <div v-show="tab === 'details'" class="item-editor-columns">
       <div ref="fieldsRef" class="item-editor-fields">

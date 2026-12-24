@@ -80,7 +80,8 @@ sealed interface PlanChatEntry {
     data class Helm(override val id: String, override val at: Long, override val text: String) : PlanChatEntry
 }
 
-data class PlanChatPlan(val id: String, val title: String, val status: PlanStatus, val open: Boolean)
+/** [huddle]: how many workers its huddle has; 0 without one, and from an older Helm. */
+data class PlanChatPlan(val id: String, val title: String, val status: PlanStatus, val open: Boolean, val huddle: Int)
 
 data class PlanChatView(
     val plan: PlanChatPlan,
@@ -104,6 +105,8 @@ data class PlanNote(
     /** Came back too often: no session can take it for now. */
     val stuck: Boolean,
     val tries: Int,
+    /** Where it holds: what was tried, on what. */
+    val scope: String?,
     val quote: String?,
     val source: String?,
 )
@@ -166,6 +169,7 @@ object PlanChatWire {
             title = plan.string("title").orEmpty(),
             status = PlanStatus.of(plan.string("status")),
             open = plan.opt("open") == true,
+            huddle = plan.int("huddle"),
         )
     }
 
@@ -240,6 +244,7 @@ object PlanChatWire {
             releasesAt = taken?.time("releasesAt"),
             stuck = json.opt("stuck") == true,
             tries = json.int("tries"),
+            scope = json.string("scope")?.takeIf(String::isNotBlank),
             quote = evidence?.string("quote")?.takeIf(String::isNotBlank),
             source = evidence?.string("source")?.takeIf(String::isNotBlank),
         )

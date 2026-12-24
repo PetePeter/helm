@@ -3,6 +3,7 @@
 import { computed, nextTick, ref, toRef } from 'vue';
 import AppButton from '../common/AppButton.vue';
 import EmptyState from '../common/EmptyState.vue';
+import HuddleReason from '../common/HuddleReason.vue';
 import TerminalPane from '../dock/TerminalPane.vue';
 import PillTabs from '../settings/primitives/PillTabs.vue';
 import PlanChatComposer from './PlanChatComposer.vue';
@@ -10,9 +11,12 @@ import PlanChatMembers from './PlanChatMembers.vue';
 import PlanChatThread from './PlanChatThread.vue';
 import PlanNotebook from './PlanNotebook.vue';
 import { usePlanChat } from '../../composables/usePlanChat.js';
+import { huddleText, type PlanClaims } from '../../plans/plan-team.js';
+import { state } from '../../state.js';
 import { getTerminalManager } from '../../runtime/terminal-provider.js';
 
-const props = defineProps<{ planId: string }>();
+/** `claims`: who is on the plan and who asked for its huddle, kept current by the plan editor. */
+const props = withDefaults(defineProps<{ planId: string; claims?: PlanClaims }>(), { claims: () => ({}) });
 const chat = usePlanChat(toRef(props, 'planId'));
 const { plan, members, entries, more, notebook, readError, notebookError, sendError, sending, loadingOlder, target, draft } = chat;
 const thread = ref<InstanceType<typeof PlanChatThread> | null>(null);
@@ -30,7 +34,7 @@ const pickedSession = computed(() => target.value.kind === 'session' ? target.va
 const teamText = computed(() => {
   const count = members.value.length;
   if (count === 0) return 'Nobody on it';
-  return count === 1 ? '1 session' : `Huddle, ${count} sessions`;
+  return huddleText(props.claims, state.sessions) ?? (count === 1 ? '1 session' : `${count} sessions`);
 });
 
 function pickMember(sessionId: string): void {
@@ -66,6 +70,7 @@ async function send(): Promise<void> {
       <header class="plan-conversation__head">
         <strong class="plan-conversation__title">{{ plan.title }}</strong>
         <span class="plan-conversation__team">{{ teamText }} · {{ plan.status }}</span>
+        <HuddleReason :plan="claims" class="plan-conversation__reason" />
       </header>
       <div class="plan-conversation__columns">
         <div class="plan-conversation__column plan-conversation__column--members">
@@ -114,6 +119,7 @@ async function send(): Promise<void> {
 .plan-conversation__head { display: flex; min-width: 0; flex: none; align-items: baseline; gap: var(--spacing-md); padding: 10px var(--spacing-md); border-bottom: 1px solid var(--border); background: var(--bg-secondary); }
 .plan-conversation__title { overflow: hidden; font-size: var(--font-size-md); text-overflow: ellipsis; white-space: nowrap; }
 .plan-conversation__team { flex: none; color: var(--text-secondary); }
+.plan-conversation__reason { flex: 0 1 auto; margin-left: auto; }
 .plan-conversation__columns { display: grid; min-height: 0; flex: 1; grid-template-columns: minmax(150px, 18fr) minmax(0, 49fr) minmax(200px, 33fr); }
 .plan-conversation__column { display: flex; min-width: 0; min-height: 0; flex-direction: column; border-right: 1px solid var(--border); }
 .plan-conversation__column--notebook { border-right: 0; }

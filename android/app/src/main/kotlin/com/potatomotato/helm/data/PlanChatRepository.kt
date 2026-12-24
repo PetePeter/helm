@@ -16,6 +16,10 @@ data class PlanConversation(
 ) {
     val target: PlanChatTarget get() = memory.target
     val sends: List<PlanSend> get() = memory.sends
+
+    /** The picked session, while it is on the plan. */
+    val picked: PlanChatMember?
+        get() = (target as? PlanChatTarget.Session)?.let { to -> view?.members?.firstOrNull { it.person.sessionId == to.sessionId } }
 }
 
 /** Every plan conversation this phone has opened. Answers come from several threads, so writes are synchronized. */

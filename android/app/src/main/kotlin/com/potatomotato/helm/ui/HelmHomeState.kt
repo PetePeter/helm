@@ -150,6 +150,10 @@ internal class HelmHomeState {
     val watchedTerminalSessionId: String?
         get() = selectedSessionId.takeIf { destination == Destination.Thread && sessionTab == SessionTab.Terminal }
 
+    /** The plan whose Terminal tab is showing, or null. Its picked session is then the one live-read. */
+    val terminalPlanId: String?
+        get() = openPlanId.takeIf { destination == Destination.PlanDetail && planTab == PlanTab.Terminal }
+
     /** A normal session entry opens chat, while leaving the current destination alone. */
     fun selectSession(sessionId: String) {
         selectedSessionId = sessionId

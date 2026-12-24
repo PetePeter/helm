@@ -6,21 +6,21 @@
  */
 import { computed } from 'vue';
 import { state } from '../../state.js';
-import { huddleReason, huddleSize, planMembers, type PlanClaims } from '../../plans/plan-team.js';
+import { huddleReason, huddleText, planMembers, type PlanClaims } from '../../plans/plan-team.js';
 
 const props = defineProps<{ plan: PlanClaims }>();
 const members = computed(() => planMembers(props.plan, state.sessions));
-const workers = computed(() => huddleSize(props.plan, state.sessions));
+const huddle = computed(() => huddleText(props.plan, state.sessions));
 const tooltip = computed(() => {
-  const names = members.value.map((member, index) => workers.value && index === 0 ? `${member.name} (lead)` : member.name);
-  const reason = workers.value ? huddleReason(props.plan, state.sessions) : null;
+  const names = members.value.map((member, index) => huddle.value && index === 0 ? `${member.name} (lead)` : member.name);
+  const reason = huddle.value ? huddleReason(props.plan, state.sessions) : null;
   return [`On this plan: ${names.join(', ')}`, ...(reason ? [reason] : [])].join('\n');
 });
 </script>
 
 <template>
   <span v-if="members.length > 1" class="plan-team" :title="tooltip">
-    <span v-if="workers" class="plan-team__lead">Huddle, {{ workers }} workers</span>
+    <span v-if="huddle" class="plan-team__lead">{{ huddle }}</span>
     <template v-else><span class="plan-team__lead">{{ members[0]!.name }}</span>{{ ' ' }}<span class="plan-team__more">+{{ members.length - 1 }}</span></template>
   </span>
 </template>

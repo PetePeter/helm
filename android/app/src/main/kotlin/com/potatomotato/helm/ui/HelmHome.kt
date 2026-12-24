@@ -96,7 +96,7 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
         }.toMap()
     }
     val capabilities by client.workspace.capabilities.state.collectAsState()
-    val snapshot by client.workspace.control.snapshot.collectAsState()
+    val terminal by client.workspace.control.terminal.collectAsState()
     val requestedLines by client.workspace.control.requestedLines.collectAsState()
     val notice by client.workspace.control.notice.collectAsState()
     val directories by client.workspace.control.directories.collectAsState()
@@ -398,7 +398,7 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
             operator = operator,
             liveCall = liveCall,
             notificationsEnabled = notificationsEnabled,
-            snapshot = snapshot,
+            terminal = terminal,
             requestedLines = requestedLines,
             directories = directories,
             directoriesError = directoriesError,

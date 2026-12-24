@@ -149,7 +149,9 @@ internal fun HelmHomeEffects(client: HelmClient, appContext: Context, state: Hel
         ?: (state.operator as? OperatorSummary.On)?.id?.takeIf { home.homeTab == HomeTab.Helm }
     val viewedChat = onScreenThread?.takeIf { home.destination == Destination.Thread }
     ReportViewedChat(client, viewedChat)
-    WatchTerminal(client, home.watchedTerminalSessionId?.takeIf { !transferring })
+    val planChats by client.planChat.state.plans.collectAsState()
+    val planChatSupported by client.planChat.state.supported.collectAsState()
+    WatchTerminal(client, watchedTerminal(home, planChats, planChatSupported).takeIf { !transferring })
     LaunchedEffect(onScreenThread, home.destination) {
         val reading = home.destination == Destination.Thread ||
             home.destination == Destination.ArtifactDetail || home.destination == Destination.ArtifactEditor

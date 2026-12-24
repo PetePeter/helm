@@ -114,9 +114,22 @@ data class ArtifactLanding(val action: SessionAction, val artifactId: String?)
 sealed interface Snapshot {
     data object Idle : Snapshot
     data class Loading(val lines: Int) : Snapshot
-    /** [stale]: a live read failed after this screen landed — kept, but no longer current. */
-    data class Lines(val lines: List<String>, val requested: Int, val stale: Boolean = false) : Snapshot
+    /**
+     * [stale]: a live read failed after this screen landed — kept, but no longer current.
+     * [cursorRow]: the cursor's index in [lines]; null from a desktop that does not say.
+     */
+    data class Lines(
+        val lines: List<String>,
+        val requested: Int,
+        val stale: Boolean = false,
+        val cursorRow: Int? = null,
+    ) : Snapshot
     data class Failed(val message: String) : Snapshot
+}
+
+/** What was last read, and of which session: one value, so no screen can show it under another name. */
+data class TerminalRead(val sessionId: String? = null, val snapshot: Snapshot = Snapshot.Idle) {
+    fun of(sessionId: String): Snapshot = if (sessionId == this.sessionId) snapshot else Snapshot.Idle
 }
 
 /**
@@ -131,8 +144,9 @@ sealed interface Snapshot {
  * the JVM.
  */
 class ControlRepository {
-    private val _snapshot = MutableStateFlow<Snapshot>(Snapshot.Idle)
-    val snapshot: StateFlow<Snapshot> = _snapshot.asStateFlow()
+    /** [TerminalRead.sessionId] is also the wanted session: an answer for any other one is late and must not paint. */
+    private val _terminal = MutableStateFlow(TerminalRead())
+    val terminal: StateFlow<TerminalRead> = _terminal.asStateFlow()
 
     private val _notice = MutableStateFlow<ActionNotice?>(null)
     val notice: StateFlow<ActionNotice?> = _notice.asStateFlow()
@@ -208,19 +222,12 @@ class ControlRepository {
         _spawnInFlight.value = false
     }
 
+    @Synchronized
     fun snapshotRequested(lines: Int, sessionId: String? = null) {
-        watchedSession = sessionId
         live = false
-        _snapshot.value = Snapshot.Loading(lines)
+        _terminal.value = TerminalRead(sessionId, Snapshot.Loading(lines))
         _requestedLines.value = lines
     }
-
-    /**
-     * The session the Terminal tab is live-reading. Answers for any other
-     * session are late replies from before a switch and must not paint.
-     */
-    @Volatile
-    private var watchedSession: String? = null
 
     /** The wanted read is the Terminal tab's live one, whose failure keeps the screen. */
     @Volatile
@@ -233,16 +240,18 @@ class ControlRepository {
      * new session, or a non-live read, starts from Loading: that text is not
      * this tab's.
      */
+    @Synchronized
     fun terminalWatched(sessionId: String, lines: Int) {
-        if (watchedSession != sessionId || !live || _snapshot.value == Snapshot.Idle) _snapshot.value = Snapshot.Loading(lines)
-        watchedSession = sessionId
+        if (!live || _terminal.value.of(sessionId) == Snapshot.Idle) {
+            _terminal.value = TerminalRead(sessionId, Snapshot.Loading(lines))
+        }
         live = true
     }
 
     /** Whether the Terminal tab is live-reading [sessionId] right now. */
-    fun isWatchingTerminal(sessionId: String): Boolean = live && watchedSession == sessionId
+    fun isWatchingTerminal(sessionId: String): Boolean = live && _terminal.value.sessionId == sessionId
 
-    private fun isLate(sessionId: String?): Boolean = sessionId != null && sessionId != watchedSession
+    private fun isLate(sessionId: String?): Boolean = sessionId != null && sessionId != _terminal.value.sessionId
 
     /**
      * Take a `session_read_terminal` result. Prefer the rendered `screen` from
@@ -250,6 +259,7 @@ class ControlRepository {
      * that do not support screen mode. A payload with neither array is a failure,
      * not an empty screen.
      */
+    @Synchronized
     fun snapshotArrived(result: Any?, requested: Int, sessionId: String? = null) {
         if (isLate(sessionId)) return
         val response = result as? JSONObject
@@ -262,22 +272,27 @@ class ControlRepository {
                 result,
             )
         }
-        _snapshot.value = if (lines == null) {
+        paint(if (lines == null) {
             Snapshot.Failed(UNREADABLE_TAIL)
         } else {
-            Snapshot.Lines((0 until lines.length()).map { lines.optString(it) }, requested)
-        }
+            Snapshot.Lines(
+                (0 until lines.length()).map { lines.optString(it) },
+                requested,
+                cursorRow = (response?.opt("cursorRow") as? Number)?.toInt(),
+            )
+        })
     }
 
     /** A failed live read keeps the screen it had, marked stale; anything else is a failure. */
+    @Synchronized
     fun snapshotFailed(message: String, sessionId: String? = null) {
         if (isLate(sessionId)) return
-        val current = _snapshot.value
-        _snapshot.value = if (live && current is Snapshot.Lines) current.copy(stale = true) else Snapshot.Failed(message)
+        val current = _terminal.value.snapshot
+        paint(if (live && current is Snapshot.Lines) current.copy(stale = true) else Snapshot.Failed(message))
     }
 
-    fun clearSnapshot() {
-        _snapshot.value = Snapshot.Idle
+    private fun paint(snapshot: Snapshot) {
+        _terminal.value = _terminal.value.copy(snapshot = snapshot)
     }
 
     fun noticed(action: SessionAction, outcome: ActionOutcome) {

@@ -41,7 +41,7 @@ import com.potatomotato.helm.data.SequenceList
 import com.potatomotato.helm.ui.sequences.LaneTools
 import com.potatomotato.helm.data.SessionAction
 import com.potatomotato.helm.data.ShareState
-import com.potatomotato.helm.data.Snapshot
+import com.potatomotato.helm.data.TerminalRead
 import com.potatomotato.helm.data.SpawnMachine
 import com.potatomotato.helm.data.StagedAttachment
 import com.potatomotato.helm.data.TimeAsk
@@ -85,7 +85,7 @@ internal data class PhoneScaffoldState(
     val operator: OperatorSummary,
     val liveCall: VoiceCallService.Call?,
     val notificationsEnabled: Boolean,
-    val snapshot: Snapshot,
+    val terminal: TerminalRead,
     val requestedLines: Int,
     val directories: List<HelmDirectory>,
     val directoriesError: String?,
@@ -292,6 +292,7 @@ internal fun phoneScaffoldActions(input: PhoneActionContext): PhoneScaffoldActio
                 client.sessions.spawn(dirPath, cliType, name, home.planSpawn?.prompt, machineId)
             },
             onRetryDirectories = { machineId -> client.workspace.refreshDirectories(machineId) },
+            onPlanTerminalInput = client.sessions::sendTerminal,
             onReadTerminal = { lines -> open?.let { client.sessions.readTerminal(it.id, lines) } },
             onRefreshPlan = {
                 home.openPlanId?.let { planId ->
@@ -565,6 +566,8 @@ internal data class PhoneDestinationActions(
     val onRefreshMachine: (String?) -> Unit,
     val onSpawn: (String, String, String, String?) -> Unit,
     val onRetryDirectories: (String?) -> Unit,
+    /** Keys for the session named, which is the one on screen. */
+    val onPlanTerminalInput: (sessionId: String, sequence: String) -> Unit,
     val onReadTerminal: (Int) -> Unit,
     val onRefreshPlan: () -> Unit,
     val planDetailActions: PlanDetailActions,

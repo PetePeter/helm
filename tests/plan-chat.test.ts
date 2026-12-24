@@ -118,6 +118,16 @@ describe('the conversation of a plan', () => {
     expect(entry(entryId)).toMatchObject({ seen: { count: 2, of: 2 } });
   });
 
+  it('says how many work in the huddle, and nothing for sessions that only share the plan', () => {
+    expect(read().plan).not.toHaveProperty('huddle');
+    runtime.sessionManager.updateSession('a', { factoryBranch: 'P-1' });
+    runtime.sessionManager.updateSession('b', { factoryBranch: 'P-1-h2', factoryLeadBranch: 'P-1' });
+    runtime.planManager.claimPlan(planId, 'c');
+    expect(read().members).toHaveLength(3);
+    expect(read().plan.huddle).toBe(2);
+    expect(runtime.planChat.notebook({ planId }).plan.huddle).toBe(2);
+  });
+
   it('keeps messages that do not fit one hook, in order, and reaches Copilot and API sessions', async () => {
     for (const n of [1, 2]) send(`message ${n} ${'x'.repeat(3_500)}`);
     const first = await toolUse('a');
@@ -283,6 +293,25 @@ describe('the conversation of a plan', () => {
     expect(entry('request-1')).toMatchObject({ waiting: 'left', target: { sessionId: 'b', name: 'name-b' } });
     expect(helmLines()).toEqual([expect.stringContaining('is frozen'), expect.stringContaining('left the plan')]);
     expect(() => send('And now?', { kind: 'session', sessionId: 'b' })).toThrow('no longer on this plan');
+  });
+
+  it('passes over a session that is out of quota, and says when a message waits for one', async () => {
+    const quota = (id: string, out: boolean) =>
+      runtime.sessionManager.updateSession(id, { hookStall: out ? { at: 1, reason: 'rate_limit' } : undefined });
+    quota('a', true);
+    const { entryId } = send('How far are you?');
+    expect(entry(entryId)).not.toHaveProperty('waiting');
+    expect(await toolUse('b')).toContain('You give the user the one answer');
+    runtime.planChat.reply('b', 'Half way', entryId);
+
+    expect(send('Look at the log', { kind: 'session', sessionId: 'a' })).toMatchObject({ waiting: 'quota' });
+    quota('b', true);
+    expect(send('Anybody?')).toMatchObject({ waiting: 'unavailable' });
+    expect(helmLines()).toEqual(['name-a is out of quota. Your message waits for it.', expect.stringContaining('Everybody on this plan')]);
+
+    quota('a', false);
+    expect(await toolUse('a')).toMatch(/Look at the log[\s\S]*Anybody\?/);
+    for (const id of ['request-2', 'request-3']) expect(entry(id)).not.toHaveProperty('waiting');
   });
 
   it('keeps each colour while sessions join and leave', () => {

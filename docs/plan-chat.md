@@ -111,7 +111,8 @@ Skip a `from` you do not know.
 `members` has the sessions on the plan now, the lead first: `activity`, `frozen`, `outOfQuota`, and `taken`,
 the note it works on. `taken.releasesAt` is when Helm takes the note back; show it as minutes left. It moves with
 new evidence, and is absent when no limit is known; the notes in the notebook carry it too. `plan.open: false`
-means the plan is done: show the conversation, hide the input.
+means the plan is done: show the conversation, hide the input. `plan.huddle` is how many workers its huddle
+has: "Huddle, 3 workers". It is absent without a huddle and from an older Helm; then say how many sessions are on it.
 
 **Colours.** Each person has a `colour`: 1, 2, 3 and so on. It is decided here, so desktop and phone agree; each
 screen maps the numbers to its own palette and repeats it past the end. A session keeps its number while
@@ -160,6 +161,8 @@ That message is the one notification; the `planChat` notice must stay silent.
 The plan editor has two tabs, Details and Conversation; the app remembers the last one. Conversation shows who is
 on the plan, the chat, and the notebook.
 
+- **The header** says "Huddle, 3 workers" by the same rule as the plan's row, or else how many sessions are on the plan.
+  When a worker asked for the huddle, it also says who and why.
 - **Badges** choose the target: Everyone, Question, or one session. A click on a session on the left picks its badge.
   The choice stays after sending and is remembered per plan.
 - **The picked session leaves:** the badge goes back to Everyone. The text stays in the box and is not sent.

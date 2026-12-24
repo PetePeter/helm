@@ -5,6 +5,7 @@ import com.potatomotato.helm.data.HelmPlanSequence
 import com.potatomotato.helm.data.PlanWrite
 import com.potatomotato.helm.link.HelmClient
 import com.potatomotato.helm.ui.plans.chat.PlanScreen
+import com.potatomotato.helm.ui.plans.chat.PlanTab
 import com.potatomotato.helm.ui.plans.chat.planSubtitle
 import com.potatomotato.helm.ui.plans.PlanDetailActions
 import androidx.activity.compose.BackHandler
@@ -25,6 +26,7 @@ import com.potatomotato.helm.ui.control.SpawnScreen
 import com.potatomotato.helm.ui.pairing.AwaitingDesktopScreen
 import com.potatomotato.helm.ui.pairing.DesktopsScreen
 import com.potatomotato.helm.ui.sequences.SequenceDetail
+import com.potatomotato.helm.ui.terminal.TerminalScreen
 
 internal enum class PhoneScaffoldSurface { Root, Session, FullScreen }
 
@@ -114,6 +116,15 @@ internal fun PhoneDestinationContent(state: PhoneScaffoldState, actions: PhoneSc
                     alerts = state.alerts,
                     linkState = state.linkState,
                     modifier = Modifier.weight(1f),
+                    terminal = { person ->
+                        TerminalScreen(
+                            snapshot = state.terminal.of(person.sessionId),
+                            onInput = { action.onPlanTerminalInput(person.sessionId, it) },
+                            onChat = { home.planTab = PlanTab.Chat },
+                            onAttach = { insert -> actions.chat.onAttach(person.sessionId, insert) },
+                            placeholder = stringResource(R.string.plan_terminal_placeholder, person.name),
+                        )
+                    },
                 ) { detail ->
                     com.potatomotato.helm.ui.plans.PlanDetail(
                         plan = plan,
@@ -149,7 +160,7 @@ internal fun PhoneDestinationContent(state: PhoneScaffoldState, actions: PhoneSc
         Destination.Snapshot -> {
             BackHandler(onBack = action.onBackToThread)
             SnapshotScreen(
-                snapshot = state.snapshot,
+                snapshot = state.terminal.snapshot,
                 requestedLines = state.requestedLines,
                 linkState = state.linkState,
                 onPull = action.onReadTerminal,

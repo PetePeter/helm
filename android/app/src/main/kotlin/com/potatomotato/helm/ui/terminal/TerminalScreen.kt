@@ -39,6 +39,7 @@ import com.potatomotato.helm.ui.components.HelmIcons
 import com.potatomotato.helm.ui.components.Hairline
 import com.potatomotato.helm.ui.control.Placeholder
 import com.potatomotato.helm.ui.control.Tail
+import com.potatomotato.helm.ui.control.followedRows
 import com.potatomotato.helm.ui.theme.HelmColors
 import com.potatomotato.helm.ui.theme.HelmRadius
 import com.potatomotato.helm.ui.theme.HelmSpacing
@@ -60,6 +61,7 @@ internal fun TerminalScreen(
     onInput: (String) -> Unit,
     onChat: () -> Unit,
     onAttach: ((insert: (path: String) -> Unit) -> Unit)?,
+    placeholder: String = stringResource(R.string.terminal_placeholder),
 ) {
     // The actions are rebuilt on every recomposition — each poll is one — so
     // the keyboard must outlive them or an armed Ctrl would silently reset.
@@ -71,7 +73,7 @@ internal fun TerminalScreen(
     Column(modifier = Modifier.fillMaxSize().background(HelmColors.Bg)) {
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (snapshot) {
-                is Snapshot.Lines -> Tail(snapshot.lines, follow = true)
+                is Snapshot.Lines -> Tail(followedRows(snapshot.lines, snapshot.cursorRow), follow = true)
                 is Snapshot.Failed -> Placeholder(snapshot.message, HelmColors.Danger)
                 is Snapshot.Loading -> Placeholder(stringResource(R.string.snapshot_loading, snapshot.lines))
                 Snapshot.Idle -> Unit
@@ -117,7 +119,7 @@ internal fun TerminalScreen(
                 draft = TextFieldValue()
             },
             allowEmpty = true,
-            placeholderRes = R.string.terminal_placeholder,
+            placeholder = placeholder,
         )
     }
 }

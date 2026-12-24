@@ -817,12 +817,16 @@
     <string name="plan_note_stuck">Stuck</string>
     <string name="plan_note_tries">put back %1$d×</string>
     <string name="plan_note_evidence">Evidence ›</string>
+    <string name="plan_note_scope">Applies to: %1$s</string>
     <string name="plan_note_quote">“%1$s”</string>
     <string name="plan_notebook_open">Open, %1$d</string>
     <string name="plan_notebook_facts">Facts, %1$d</string>
     <string name="plan_notebook_dead_ends">Dead ends, %1$d</string>
     <string name="plan_notebook_other">Answered and other, %1$d</string>
     <string name="plan_notebook_empty">Nothing in the notebook yet.</string>
+    <string name="plan_terminal_pick">Pick a session above to see its terminal.</string>
+    <string name="plan_terminal_placeholder">Type into %1$s’s terminal</string>
+    <string name="plan_chat_huddle">Huddle, %1$d workers</string>
     <plurals name="plan_chat_sessions">
         <item quantity="one">%d session</item>
         <item quantity="other">%d sessions</item>

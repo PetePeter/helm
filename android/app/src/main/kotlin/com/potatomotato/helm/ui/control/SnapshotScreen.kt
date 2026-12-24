@@ -22,6 +22,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -95,6 +98,14 @@ fun SnapshotScreen(
 }
 
 /**
+ * The rows the live Terminal tab follows: down to the last one with text, or to
+ * the cursor when it is lower. A terminal that is not full ends in blank rows;
+ * following those pushed the text out of the small view above the keyboard.
+ */
+internal fun followedRows(lines: List<String>, cursorRow: Int?): List<String> =
+    lines.take(maxOf(lines.indexOfLast { it.isNotBlank() }, cursorRow ?: -1) + 1)
+
+/**
  * [follow]: keep the last line in view as new screens land - the Terminal
  * tab's live read, where the bottom is where the prompt is.
  */
@@ -105,7 +116,9 @@ internal fun Tail(lines: List<String>, follow: Boolean = false) {
     // screen itself never scrolls horizontally.
     val horizontal = rememberScrollState()
     val list = rememberLazyListState()
-    if (follow) LaunchedEffect(lines) { if (lines.isNotEmpty()) list.scrollToItem(lines.lastIndex) }
+    // The keyboard shrinks the view from below, so a new height scrolls too.
+    val height by remember { derivedStateOf { list.layoutInfo.viewportSize.height } }
+    if (follow) LaunchedEffect(lines, height) { if (lines.isNotEmpty()) list.scrollToItem(lines.lastIndex) }
 
     LazyColumn(
         state = list,

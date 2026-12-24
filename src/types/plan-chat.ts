@@ -78,6 +78,8 @@ export interface PlanChatPlan {
   status: PlanStatus;
   /** Whether the user can still write to it. */
   open: boolean;
+  /** How many workers its huddle has. Absent: it has none. */
+  huddle?: number;
 }
 
 export interface PlanChatView {

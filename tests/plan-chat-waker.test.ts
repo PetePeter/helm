@@ -127,6 +127,21 @@ describe('waking sessions for the user\'s message', () => {
       expect(woken()).toEqual(['b']);
     });
 
+    it('wakes the next one when the lead is out of quota, and the picked one once it can work again', async () => {
+      const stall = { at: 1, reason: 'rate_limit' };
+      add('a', { hookStall: stall }); add('b');
+      send('How far are you?');
+      await vi.advanceTimersByTimeAsync(SETTLED);
+      expect(woken()).toEqual(['b']);
+      read('b');
+      send('Stop the test', { kind: 'session', sessionId: 'a' });
+      await vi.advanceTimersByTimeAsync(SETTLED);
+      expect(woken()).toEqual([]);
+      update('a', { hookStall: undefined });
+      await vi.advanceTimersByTimeAsync(SETTLED);
+      expect(woken()).toEqual(['a']);
+    });
+
     it('wakes the first member for a question nobody has taken, once', async () => {
       add('a'); add('b');
       send('Is the saver on?', { kind: 'question' });
