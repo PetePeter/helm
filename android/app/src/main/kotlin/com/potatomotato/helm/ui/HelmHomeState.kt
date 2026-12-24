@@ -1,5 +1,6 @@
 package com.potatomotato.helm.ui
 
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -105,6 +106,10 @@ internal class HelmHomeState {
     var collapsedLanes by mutableStateOf(emptySet<String>())
     /** Folded session-list groups; shared with navigation so a swipe never lands on a hidden row. */
     var collapsedSessionGroups by mutableStateOf(emptySet<String>())
+
+    /** The phone list's scroll place. Here because an open chat takes the list off screen. */
+    var sessionListState = LazyListState()
+        private set
 
     /** The session-list filter; HelmHome seeds it from the device store on first composition. */
     var sessionListFilter by mutableStateOf(SessionListFilter.All)
@@ -369,6 +374,8 @@ internal class HelmHomeState {
                     it.factoryReturn?.sessionId.orEmpty(), it.factoryReturn?.sessionTab?.name.orEmpty(),
                     it.factoryReturn?.homeTab?.name.orEmpty(), it.openWalkthroughId.orEmpty(),
                     if (it.broadcastOpen) "1" else "0", it.planTab.name,
+                    it.sessionListState.firstVisibleItemIndex.toString(),
+                    it.sessionListState.firstVisibleItemScrollOffset.toString(),
                 )
             },
             restore = { saved ->
@@ -393,6 +400,10 @@ internal class HelmHomeState {
                     openWalkthroughId = saved.getOrNull(23)?.ifEmpty { null }
                     broadcastOpen = saved.getOrNull(24) == "1"
                     planTab = PlanTab.entries.firstOrNull { it.name == saved.getOrNull(25) } ?: PlanTab.Chat
+                    sessionListState = LazyListState(
+                        saved.getOrNull(26)?.toIntOrNull() ?: 0,
+                        saved.getOrNull(27)?.toIntOrNull() ?: 0,
+                    )
                     factoryReturn = saved[20].ifEmpty { null }?.let { id ->
                         val returnTab = SessionTab.entries.firstOrNull { it.name == saved[21] } ?: SessionTab.Plans
                         val returnHome = HomeTab.entries.firstOrNull { it.name == saved[22] } ?: HomeTab.Sessions

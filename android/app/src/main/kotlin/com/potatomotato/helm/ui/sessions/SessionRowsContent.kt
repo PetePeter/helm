@@ -10,11 +10,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,11 +48,20 @@ internal fun SessionRowsContent(
     compact: Boolean = false,
     /** The desktop's factory summaries: the FM and SM rows' progress bars. */
     factories: List<FactorySummary> = emptyList(),
+    /** Pass one that outlives this list to come back to the same place. */
+    listState: LazyListState = rememberLazyListState(),
 ) {
     val rows = remember(sessions, collapsedGroups) { SessionRows.build(sessions, collapsedGroups) }
     val etas = remember(rows) { rows.mapNotNull { (it as? RowEntry.Session)?.session?.eta } }
     val nowMs = rememberEtaNow(etas)
-    val listState = rememberLazyListState()
+    // Before the next measure, while the layout info still tells what was on
+    // screen: also when the list returns after its rows changed out of sight.
+    SideEffect {
+        val visible = listState.layoutInfo.visibleItemsInfo.map { SessionListPlace.VisibleRow(it.index, it.key) }
+        val offset = listState.firstVisibleItemScrollOffset
+        SessionListPlace.correction(visible, offset, rows.map { it.listKey })
+            ?.let { listState.requestScrollToItem(it, offset) }
+    }
     LaunchedEffect(selectedId, rows) {
         rows.indexOfFirst { it is RowEntry.Session && it.session.id == selectedId }
             .takeIf { it >= 0 }
@@ -60,11 +71,11 @@ internal fun SessionRowsContent(
     LazyColumn(state = listState, modifier = modifier.fillMaxSize().background(HelmColors.Bg)) {
         for (entry in rows) {
             when (entry) {
-                is RowEntry.Header -> item(key = "header:${entry.key}") {
+                is RowEntry.Header -> item(key = entry.listKey) {
                     ProjectHeader(entry.label, entry.collapsed, entry.count) { onToggleGroup(entry.key) }
                 }
 
-                is RowEntry.Session -> item(key = entry.session.id) {
+                is RowEntry.Session -> item(key = entry.listKey) {
                     SessionRow(
                         session = entry.session,
                         unreadCount = unread[entry.session.id] ?: 0,

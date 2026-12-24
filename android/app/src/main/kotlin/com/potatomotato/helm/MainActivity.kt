@@ -49,6 +49,7 @@ import com.potatomotato.helm.voice.PttKey
 import com.potatomotato.helm.voice.VoiceCallService
 import com.potatomotato.helm.voice.sharedPttKeyBindingStore
 import com.potatomotato.helm.notify.PendingOpen
+import com.potatomotato.helm.ui.pairing.PairingGate
 import com.potatomotato.helm.ui.components.GhostButton
 import com.potatomotato.helm.ui.components.PermissionRationale
 import com.potatomotato.helm.ui.components.PrimaryButton
@@ -266,7 +267,12 @@ private fun HelmRoot() {
 
     LaunchedEffect(Unit) { HelmLinkService.start(context) }
 
-    when (val pairing = HelmPairing.state.collectAsState().value) {
+    PairingGate(HelmPairing.state.collectAsState().value, home = { HelmHome() }) { pairing -> PairingInterruption(pairing) }
+}
+
+@Composable
+private fun PairingInterruption(pairing: PairingState) {
+    when (pairing) {
         // The SAS is the only moment that must interrupt whatever else is on
         // screen: an unanswered prompt is a link that never completes.
         is PairingState.Comparing -> Interstitial {
@@ -331,10 +337,8 @@ private fun HelmRoot() {
             }
         }
 
-        // Idle and Linked both land on the session list: it carries the link
-        // state itself, so "no desktop yet" is a state of the real screen rather
-        // than a separate placeholder the user has to wait out.
-        else -> HelmHome()
+        // Not interruptions: PairingGate shows the home screen for these.
+        PairingState.Idle, is PairingState.Linked -> Unit
     }
 }
 

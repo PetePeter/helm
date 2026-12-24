@@ -169,6 +169,16 @@ class HelmHomeStateTest {
     }
 
     @Test
+    fun `the session list keeps its place through recreation`() {
+        val state = HelmHomeState()
+        state.sessionListState.requestScrollToItem(7, 40)
+
+        val restored = roundTrip(state).sessionListState
+
+        assertEquals(7 to 40, restored.firstVisibleItemIndex to restored.firstVisibleItemScrollOffset)
+    }
+
+    @Test
     fun `call target follows chat while preserving current destination`() {
         val state = populatedState()
         val before = state.snapshot()

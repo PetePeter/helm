@@ -24,8 +24,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -54,7 +52,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -269,24 +266,24 @@ fun ChatScreen(
     val clipboard = LocalClipboardManager.current
     BackHandler(enabled = selecting) { selectedKeys = emptyList() }
 
-    // Follow the conversation, but only from the bottom. A user who has scrolled
-    // up is READING; yanking them back on every arriving message — or on a
-    // reconnect that delivers a backlog — loses their place. So "following" is
-    // decided when a scroll SETTLES, never from the layout after a message has
-    // already landed (by then the new bubble has pushed the bottom away). A
+    // Follow the conversation, but only from the bottom (see ChatFollow). That
+    // is decided when a scroll SETTLES, never from the layout after a message
+    // has already landed (by then the new bubble has pushed the bottom away). A
     // thread with no remembered spot starts following, which is also what
     // anchors it at the newest bubble. The first emission is the idle state at
     // composition, before the list has measured — not a scroll — so it's dropped.
-    var following by remember(sessionId) { mutableStateOf(scrollSpot == null) }
+    val follow = remember(sessionId) {
+        ChatFollow(startsAtEnd = scrollSpot == null, tailKey = messages.lastOrNull()?.key)
+    }
     LaunchedEffect(listState) {
         snapshotFlow { listState.isScrollInProgress }
             .drop(1)
             .filter { !it }
             .collect {
-                following = !listState.canScrollForward
+                follow.settled(atEnd = !listState.canScrollForward)
                 ChatScrollMemory.Process.settle(
                     sessionId,
-                    atEnd = following,
+                    atEnd = follow.following,
                     index = listState.firstVisibleItemIndex,
                     offset = listState.firstVisibleItemScrollOffset,
                 )
@@ -299,23 +296,26 @@ fun ChatScreen(
     //
     // A programmatic jump starts and ends inside one frame, so the settle
     // watcher above never sees it — every jump declares "following" itself.
+    val lastIndex by rememberUpdatedState(messages.lastIndex)
     suspend fun jumpToEnd() {
-        listState.scrollToBottom(messages.lastIndex)
-        following = true
+        listState.scrollToBottom(lastIndex)
+        follow.settled(atEnd = true)
         ChatScrollMemory.Process.settle(sessionId, atEnd = true, index = 0, offset = 0)
     }
     val tail = messages.lastOrNull()
     LaunchedEffect(tail?.key, tail?.text?.length, tail?.attachment != null) {
-        if (tail != null && (following || tail.fromPhone)) jumpToEnd()
+        if (tail != null && follow.onTail(tail.key, tail.fromPhone)) jumpToEnd()
     }
 
-    // The keyboard opening shrinks the thread from the bottom, which on its own
-    // leaves the newest lines hidden behind where the composer just was. Reading
-    // (not consuming) the IME inset is allowed — insets stay owned by HelmTheme;
-    // see InsetsOwnedByThemeTest for the line between the two.
-    val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
-    LaunchedEffect(imeBottom) {
-        if (imeBottom > 0 && messages.isNotEmpty()) jumpToEnd()
+    // The keyboard, or a draft growing by a line, shrinks the thread from the
+    // bottom, which on its own hides the newest lines.
+    LaunchedEffect(listState) {
+        var before = 0
+        snapshotFlow { listState.layoutInfo.viewportSize.height }.collect { now ->
+            val jump = follow.onHeight(before, now)
+            before = now
+            if (jump && lastIndex >= 0) jumpToEnd()
+        }
     }
 
     // No app bar here: the session's chrome (title, link badge, back, overflow,
@@ -385,7 +385,7 @@ fun ChatScreen(
                             }
                         }
                         val swipeHint = earlierUnreadSessions > 0 || laterUnreadSessions > 0
-                        if (!following && messages.isNotEmpty()) {
+                        if (!follow.following && messages.isNotEmpty()) {
                             JumpToBottomButton(
                                 onClick = { swipeScope.launch { jumpToEnd() } },
                                 modifier = Modifier

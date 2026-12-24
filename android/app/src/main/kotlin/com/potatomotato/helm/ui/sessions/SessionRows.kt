@@ -13,16 +13,22 @@ import kotlin.math.roundToInt
  * it, are failures no screenshot review reliably catches.
  */
 sealed interface RowEntry {
+    /** The row's identity in the lazy list, whatever its position. */
+    val listKey: String
 
     /**
      * A project (or, for Remote rows, machine; or factory) group heading. [count]
      * is the group's size, collapsed or not. [key] is what the collapsed set
      * holds — a factory's is prefixed so it never folds a same-named project.
      */
-    data class Header(val label: String, val collapsed: Boolean, val count: Int, val key: String = label) : RowEntry
+    data class Header(val label: String, val collapsed: Boolean, val count: Int, val key: String = label) : RowEntry {
+        override val listKey get() = "header:$key"
+    }
 
     /** One session row; [depth] and [role] are set only inside a factory group. */
-    data class Session(val session: HelmSession, val depth: Int = 0, val role: FactoryRole? = null) : RowEntry
+    data class Session(val session: HelmSession, val depth: Int = 0, val role: FactoryRole? = null) : RowEntry {
+        override val listKey get() = session.id
+    }
 }
 
 /** The list filter, mirroring the desktop's: factory members, everything else, or both. */

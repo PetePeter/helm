@@ -47,6 +47,9 @@ removes.
   A session with a mission shows it as a dim third line that scrolls like a
   ticker when it does not fit (`MissionTicker`), so each row says what the
   session is for at a glance; with system animations off it holds still.
+  Back from a chat the list stands where it was left; one row that moved meanwhile does not take the
+  list along (`SessionListPlace`). A reconnect replaces the home screen for a moment; `PairingGate` keeps
+  the open chat and the list's place through it.
 - **PC stats** — a row directly under the Sessions header (`ui/sessions/PcStatsRow.kt`): how busy the
   linked PC is, not the phone ([pc-stats.md](pc-stats.md)). CPU and RAM with a graph of the last 2 hours,
   each local disk with its percent only. A missing slot in a graph stays empty; a real 0 gets a sliver.
@@ -110,6 +113,8 @@ removes.
   Threads survive an app restart (saved with their catch-up cursor; a send still
   `Sending` when the app died comes back `Failed`), so only newer messages are
   fetched — see [chat-fan-out.md](chat-fan-out.md).
+  A thread follows new messages, the keyboard and a growing draft only from the bottom. Scrolled up it stays
+  put until you send or tap the jump button (`ChatFollow`).
   Bubbles cap at three quarters of the width, and the URLs in them are tappable
   (see **Links** below). The composer's mic is **push-to-talk**: hold it and the
   recogniser's partials land in the draft at the caret, each guess replacing the

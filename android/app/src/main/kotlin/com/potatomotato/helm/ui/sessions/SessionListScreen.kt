@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -73,6 +75,7 @@ fun SessionListScreen(
     factories: List<com.potatomotato.helm.data.FactorySummary> = emptyList(),
     /** The PC stats row, directly under the app bar; draws nothing when there is nothing to show. */
     pcStats: @Composable () -> Unit = {},
+    listState: LazyListState = rememberLazyListState(),
 ) {
     val keyboardFocus = LocalKeyboardFocusState.current
 
@@ -113,6 +116,7 @@ fun SessionListScreen(
             onLongPress = onLongPress,
             modifier = Modifier.weight(1f).fillMaxWidth(),
             factories = factories,
+            listState = listState,
         )
 
         NewSessionButton(capabilities = capabilities, spawnInFlight = spawnInFlight, onClick = onNewSession)
