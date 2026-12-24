@@ -155,7 +155,7 @@ describe('a role holder reads and writes files only inside its own worktree', ()
 
   it('refuses the usual ways to name a file elsewhere: Helm\'s config, .git, ~, variables, a link out', () => {
     const { h, gate } = withWorktree();
-    for (const filePath of [join(dirname(h.paths.rolesFile), 'settings.yaml'), join(h.paths.rolesFile, 'x.json'), inside(h, '.git', 'config'), '~/.ssh/id_ed25519', '$HOME/.ssh/id', '%USERPROFILE%\\.ssh\\id', '../outside.txt', 'C:\\Windows\\win.ini']) {
+    for (const filePath of [join(dirname(h.paths.rolesFile), 'settings.yaml'), join(h.paths.rolesFile, 'x.json'), inside(h, '.git', 'config'), '~/.ssh/id_ed25519', '$HOME/.ssh/id', '%USERPROFILE%\\.ssh\\id', '../outside.txt', process.platform === 'win32' ? 'C:\\Windows\\win.ini' : '/etc/hosts']) {
       expect(() => gate('artifact_create', { title: 't', kind: 'markdown', filePath }, 'wt-worker'), filePath).toThrow(/worktree/);
     }
   });

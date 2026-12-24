@@ -14,7 +14,8 @@ const restorePointScript = path.join(projectRoot, 'scripts', 'create-live-restor
 function makeAppDataBase(): string {
   const base = fs.mkdtempSync(path.join(tmpdir(), 'helm-live-restore-point-'));
   roots.push(base);
-  return base;
+  // macOS has no variable for the app-data folder: it always lies below HOME.
+  return process.platform === 'darwin' ? path.join(base, 'Library', 'Application Support') : base;
 }
 
 function write(root: string, relativePath: string, content: string): void {
@@ -26,7 +27,7 @@ function write(root: string, relativePath: string, content: string): void {
 function runRestorePoint(appDataBase: string): { destination: string; manifest: Record<string, unknown> } {
   const env = { ...process.env };
   if (process.platform === 'win32') env.APPDATA = appDataBase;
-  else if (process.platform === 'darwin') env.HOME = appDataBase;
+  else if (process.platform === 'darwin') env.HOME = path.resolve(appDataBase, '..', '..');
   else env.XDG_CONFIG_HOME = appDataBase;
   const output = execFileSync(process.execPath, [restorePointScript], {
     cwd: projectRoot,

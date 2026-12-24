@@ -14,7 +14,7 @@ import { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { EOL, tmpdir } from 'node:os';
 
 // Resolved from this file, not the cwd: the suite runs from other checkouts' roots too.
 const SHIM_PATH = fileURLToPath(new URL('../../../src/config/hooks/helm-hook-shim.py', import.meta.url));
@@ -203,7 +203,7 @@ describe.skipIf(python === null)('helm-hook-shim.py', () => {
     }, JSON.stringify(payload));
     await helm.close();
 
-    expect(result).toMatchObject({ code: 0, stdout: 'USER:claude-1 | CTX 8% 17k/200k\r\n', stderr: '' });
+    expect(result).toMatchObject({ code: 0, stdout: `USER:claude-1 | CTX 8% 17k/200k${EOL}`, stderr: '' });
     expect(helm.requests.map((request) => JSON.parse(request))).toEqual([{
       session_id: 'claude-1',
       context_window: payload.context_window,
@@ -225,7 +225,7 @@ describe.skipIf(python === null)('helm-hook-shim.py', () => {
       },
     }));
 
-    expect(result).toMatchObject({ code: 0, stdout: 'USER:claude-1\r\n', stderr: '' });
+    expect(result).toMatchObject({ code: 0, stdout: `USER:claude-1${EOL}`, stderr: '' });
   });
 
   it('ignores a backup argument that is not a Helm statusline backup name, so it cannot read an arbitrary file', async () => {
@@ -249,6 +249,6 @@ describe.skipIf(python === null)('helm-hook-shim.py', () => {
       context_window: { current_usage: { input_tokens: 1000, output_tokens: 0 }, context_window_size: 200_000 },
     }));
 
-    expect(result).toMatchObject({ code: 0, stdout: 'USER:standalone\r\n', stderr: '' });
+    expect(result).toMatchObject({ code: 0, stdout: `USER:standalone${EOL}`, stderr: '' });
   });
 });

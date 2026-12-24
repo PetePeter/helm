@@ -9,6 +9,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { resolveThroughLinks } from '../utils/sandbox-path-guard.mjs';
 import { lockingProcesses } from './file-locks.js';
 
 const GIT_TIMEOUT_MS = 60_000;
@@ -118,9 +119,9 @@ export async function registeredWorktrees(repoDir: string): Promise<string[]> {
   return listing.split('\n').filter(line => line.startsWith('worktree ')).map(line => normalize(line.slice('worktree '.length).trim()));
 }
 
+/** Off Windows, links are followed: git reports real paths, and macOS reaches even its temp folder through a link. */
 function normalize(path: string): string {
-  const resolved = resolve(path);
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  return process.platform === 'win32' ? resolve(path).toLowerCase() : resolveThroughLinks(path);
 }
 
 /** Registered worktrees as git reports them: path and branch (absent when detached). */

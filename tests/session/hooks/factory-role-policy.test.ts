@@ -22,6 +22,8 @@ import type { SessionInfo } from '../../../src/types/session';
 const RESTRICTED = ['sequence-manager', 'worker', 'reviewer'];
 const role = (id: string): RoleDefinition => BUILTIN_ROLES.find(r => r.id === id)!;
 const WORKTREE = join(process.cwd(), 'wt', 'P-1-thing');
+/** Absolute on every platform: `x:/a` is an ordinary relative name on macOS and Linux. */
+const elsewhere = (file: string) => (process.platform === 'win32' ? `x:/${file}` : `/x/${file}`);
 
 function pre(toolName: string, toolInput?: Record<string, unknown>, patch: Partial<HookEvent> = {}): HookEvent {
   return { cli: 'claude', event: 'PreToolUse', helmSessionId: 's', receivedAt: 0, raw: {}, toolName, ...(toolInput ? { toolInput } : {}), ...patch };
@@ -41,7 +43,7 @@ describe('write:worktree (worker)', () => {
     const outside = decide(pre('Write', { file_path: join(WORKTREE, '..', '..', 'README.md') }), 'worker');
     expect(outside.decision).toBe('deny');
     expect(outside.reason).toContain(WORKTREE);
-    expect(decide(pre('Edit', { file_path: 'x:/elsewhere/a.ts' }), 'worker').decision).toBe('deny');
+    expect(decide(pre('Edit', { file_path: elsewhere('a.ts') }), 'worker').decision).toBe('deny');
     expect(decide(pre('Edit', { file_path: '../../main-checkout/a.ts' }, { cwd: WORKTREE }), 'worker').decision).toBe('deny');
   });
 
@@ -58,7 +60,7 @@ describe('write:worktree (worker)', () => {
   it('reads every file a codex apply_patch touches, and one stray file denies the lot', () => {
     const patch = (...files: string[]) => ({ input: files.map(f => `*** Update File: ${f}\n@@\n-a\n+b`).join('\n') });
     expect(decide(pre('apply_patch', patch(join(WORKTREE, 'a.ts'), join(WORKTREE, 'b.ts')), { cli: 'codex' }), 'worker').decision).toBe('allow');
-    expect(decide(pre('apply_patch', patch(join(WORKTREE, 'a.ts'), 'x:/other/b.ts'), { cli: 'codex' }), 'worker').decision).toBe('deny');
+    expect(decide(pre('apply_patch', patch(join(WORKTREE, 'a.ts'), elsewhere('other/b.ts')), { cli: 'codex' }), 'worker').decision).toBe('deny');
   });
 
   it.each([
@@ -72,7 +74,7 @@ describe('write:worktree (worker)', () => {
     };
     expect(verdict('Sim.Tests\\Sim.Tests.csproj')).toBe('allow');
     expect(verdict(join(WORKTREE, 'a.ts'))).toBe('allow');
-    expect(verdict('x:/other/b.ts')).toBe('deny');
+    expect(verdict(elsewhere('other/b.ts'))).toBe('deny');
     expect(verdict('a.ts', '../../b.ts')).toBe('deny');
     expect(verdict()).toBe('deny');
   });
@@ -85,7 +87,7 @@ describe('write:worktree (worker)', () => {
   });
 
   it('does not touch reads or searches', () => {
-    expect(decide(pre('Read', { file_path: 'x:/anywhere/a.ts' }), 'worker').decision).toBe('allow');
+    expect(decide(pre('Read', { file_path: elsewhere('a.ts') }), 'worker').decision).toBe('allow');
     expect(decide(pre('Grep', { pattern: 'x' }), 'worker').decision).toBe('allow');
   });
 });
@@ -195,7 +197,7 @@ describe('adhoc stays as it was', () => {
   it('allows git push, worktree and writes anywhere with the role absent or adhoc', () => {
     for (const s of [sess(), sess('adhoc')]) {
       expect(decideHookPolicy(pre('Bash', { command: 'git push' }), s, []).decision).toBe('allow');
-      expect(decideHookPolicy(pre('Write', { file_path: 'x:/anywhere' }), s, []).decision).toBe('allow');
+      expect(decideHookPolicy(pre('Write', { file_path: elsewhere('a') }), s, []).decision).toBe('allow');
       expect(decideHookPolicy(pre('Bash'), s, []).decision).toBe('allow');
     }
   });

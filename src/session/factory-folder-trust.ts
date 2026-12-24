@@ -82,19 +82,23 @@ function dialogBody(rows: readonly string[], prompt: FolderTrustPrompt, title: R
  * (no space lost) or at a space, and text may follow it without a gap. So read the rows every way they can be
  * read. The folder shown exists, since a CLI runs in it; when another reading of the same rows, or of these
  * and the next, exists too (`X:\repo` + `-old`), it is unclear which one is meant. A reading of fewer rows is
- * no doubt: the rest of our path would then be dialog text.
+ * no doubt: the rest of our path would then be dialog text. A POSIX path can also wrap right before a `/`, so
+ * a row that starts with one continues the path above it, and only a reading that includes it counts.
  */
 function shownFolder(body: readonly string[], folders: readonly string[]): 'expected' | 'other' | 'none' {
   const starts = body.flatMap((row, index) => (ABSOLUTE_PATH.test(row) ? [index] : []));
   if (starts.length === 0) return 'none';
-  if (starts.length > 1) return 'other';
   const gap = body.indexOf('', starts[0]);
   const run = body.slice(starts[0], gap < 0 ? undefined : gap);
+  const lastStart = starts[starts.length - 1] - starts[0];
+  const continues = (index: number) => index < starts[0] + run.length && body[starts[0]].startsWith('/') && body[index].startsWith('/');
+  if (!starts.slice(1).every(continues)) return 'other';
   if (run.length > MAX_PATH_ROWS) return 'other';
   let readings = [run[0]];
   let found = false;
   for (let row = 0; row < run.length; row++) {
     if (row > 0) readings = readings.flatMap(path => [`${path}${run[row]}`, `${path} ${run[row]}`]);
+    if (row < lastStart) continue;
     const isOurs = (path: string) => folders.some(folder => samePath(path, folder));
     found ||= readings.some(isOurs);
     if (found && readings.some(path => !isOurs(path) && existsSync(path))) return 'other';

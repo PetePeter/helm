@@ -40,6 +40,7 @@ python sendDeploy.py            # Commit, tag, push, upload installer via gh CLI
 - Three outputs, two bundlers: esbuild for main (`dist-electron/main.js`, ESM) and preload (`dist-electron/preload.cjs`, CJS — the preload runs in a context that is not ESM); Vite for the renderer into `dist/renderer/` from `renderer/index.html`
 - Renderer filenames are **unhashed** (`assets/[name].js`) and `emptyOutDir` is off, because Helm can rebuild the renderer while Electron windows are still open — hashing would leave live windows pointing at chunks the build just deleted
 - node-pty is `--external` in the electron esbuild (native addon, not bundled)
+- `postinstall` (`scripts/fix-node-pty-permissions.mjs`) makes node-pty's macOS `spawn-helper` executable: it is published without that bit, and no terminal starts without it. No-op on Windows and Linux
 
 ## Test temp files
 

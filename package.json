@@ -18,6 +18,7 @@
     "sandbox": "node scripts/sandbox.mjs start",
     "sandbox:ctl": "node scripts/sandbox.mjs",
     "sandbox:drive": "node scripts/sandbox-drive.mjs",
+    "postinstall": "node scripts/fix-node-pty-permissions.mjs",
     "pretest": "node scripts/create-live-restore-point.mjs",
     "test": "vitest",
     "typecheck": "tsc --noEmit -p tsconfig.electron.json && vue-tsc --noEmit -p tsconfig.renderer.json",

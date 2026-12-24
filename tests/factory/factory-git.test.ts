@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { holdDir } from './hold-dir.js';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -55,6 +55,20 @@ describe('worktrees', () => {
     await expect(createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-0001-thing', path })).resolves.toEqual({ reused: true });
     expect(readFileSync(join(path, 'work.txt'), 'utf8')).toBe('kept\n');
     expect(await currentBranch(path)).toBe('P-0001-thing');
+  });
+
+  // git reports real paths; macOS reaches its temp folder (/var) through a link, and so can any project.
+  it.runIf(process.platform !== 'win32')('knows a worktree of a project reached through a symlink, also once its directory is gone', async () => {
+    const linked = join(root, 'linked');
+    symlinkSync(root, linked);
+    const linkedRepo = join(linked, 'repo');
+    const path = worktreePathFor(linkedRepo, 'P-0001-thing');
+    const options = { repoDir: linkedRepo, baseBranch: 'main', branch: 'P-0001-thing', path };
+    await createWorktree(options);
+    expect(await worktreeRegistered(linkedRepo, path)).toBe(true);
+    await expect(createWorktree(options)).resolves.toEqual({ reused: true });
+    rmSync(path, { recursive: true });
+    expect(await worktreeRegistered(linkedRepo, path)).toBe(true);
   });
 
   it('counts only tracked changes as uncommitted; untracked and ignored files are listed apart', async () => {

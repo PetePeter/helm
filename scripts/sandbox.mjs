@@ -34,7 +34,7 @@ import { createHmac } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { assertSafeSandboxDir, isMockSandbox, prepareMockSandbox, realAppDataBase } from '../src/utils/sandbox-path-guard.mjs';
 import { installMockClis } from '../tools/mock-cli/cli-types.mjs';
@@ -175,13 +175,15 @@ export function recordedPid(dir) {
   } catch { return null; }
 }
 
+const runPs = (...args) => spawnSync('ps', ['-ww', ...args], { encoding: 'utf8' }).stdout ?? '';
+
 function commandLineOf(pid) {
   if (process.platform === 'win32') {
     const probe = spawnSync('powershell.exe', ['-NoProfile', '-Command',
       `(Get-CimInstance Win32_Process -Filter 'ProcessId=${Number(pid)}').CommandLine`], { encoding: 'utf8' });
     return (probe.stdout ?? '').trim();
   }
-  return (spawnSync('ps', ['-p', String(pid), '-o', 'args='], { encoding: 'utf8' }).stdout ?? '').trim();
+  return runPs('-p', String(pid), '-o', 'args=').trim();
 }
 
 const normalizePath = (value) => String(value).replace(/\//g, '\\').replace(/^"|"$/g, '').toLowerCase();
@@ -189,7 +191,8 @@ const normalizePath = (value) => String(value).replace(/\//g, '\\').replace(/^"|
 /**
  * The `--sandbox=<dir>` a command line carries, or null. A dir with a space reaches the command line in
  * three shapes: the whole argument quoted (`"--sandbox=C:\a b"`, what Node/Windows produce), only the value
- * quoted (`--sandbox="C:\a b"`), or bare. Keyed on the exact flag, never on the word "sandbox".
+ * quoted (`--sandbox="C:\a b"`), or bare. ps never quotes, so a bare POSIX dir runs to the
+ * next flag. Keyed on the exact flag, never on the word "sandbox".
  */
 export function extractSandboxDir(commandLine) {
   const text = String(commandLine ?? '');
@@ -197,7 +200,7 @@ export function extractSandboxDir(commandLine) {
   if (wholeArgument) return wholeArgument[1];
   const quotedValue = /(?:^|\s)--sandbox="([^"]*)"/.exec(text);
   if (quotedValue) return quotedValue[1];
-  const bare = /(?:^|\s)--sandbox=(\S+)/.exec(text);
+  const bare = /(?:^|\s)--sandbox=(\/.*?(?=\s+--|\s*$)|\S+)/.exec(text);
   return bare ? bare[1] : null;
 }
 
@@ -226,6 +229,18 @@ export function parseSandboxProcesses(rows, names = DEFAULT_PROCESS_NAMES) {
   return found;
 }
 
+/**
+ * `pid<TAB>name<TAB>commandLine` rows from two ps listings. Two, because macOS prints the program's whole
+ * path as its name: with a space in it, nothing tells where the name ends and the arguments begin.
+ */
+export function parsePsRows(nameListing, commandListing) {
+  const byPid = (listing) => new Map([...listing.matchAll(/^\s*(\d+)\s+(.*)$/gm)].map((m) => [m[1], m[2].trim()]));
+  const commands = byPid(commandListing);
+  return [...byPid(nameListing)]
+    .filter(([pid]) => commands.has(pid))
+    .map(([pid, name]) => `${pid}\t${basename(name)}\t${commands.get(pid)}`);
+}
+
 const DEFAULT_PROCESS_NAMES = ['electron', 'Helm'];
 
 /** Every running sandbox on this machine (any worktree, any dir), found from live command lines. */
@@ -238,11 +253,7 @@ export function findRunningSandboxes({ names = DEFAULT_PROCESS_NAMES } = {}) {
       + 'ForEach-Object { "{0}`t{1}`t{2}" -f $_.ProcessId, $_.Name, $_.CommandLine }'], { encoding: 'utf8' });
     rows = (probe.stdout ?? '').split(/\r?\n/).filter(Boolean);
   } else {
-    const probe = spawnSync('ps', ['-eo', 'pid=,comm=,args='], { encoding: 'utf8' });
-    rows = (probe.stdout ?? '').split('\n').map((line) => {
-      const m = /^\s*(\d+)\s+(\S+)\s+(.*)$/.exec(line);
-      return m ? `${m[1]}\t${m[2]}\t${m[3]}` : '';
-    }).filter(Boolean);
+    rows = parsePsRows(runPs('-eo', 'pid=,comm='), runPs('-eo', 'pid=,args='));
   }
   return parseSandboxProcesses(rows, names).filter((entry) => entry.pid !== process.pid);
 }

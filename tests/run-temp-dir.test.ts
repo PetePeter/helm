@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -9,6 +9,8 @@ import {
 } from './helpers/run-temp-dir.js';
 
 const DEAD = 'run-0000dead';
+/** A socket path may take only 104 bytes on macOS, which a folder inside this run's own temp folder exceeds. */
+const SHORT_TMP = process.platform === 'win32' ? tmpdir() : realpathSync('/tmp');
 
 let base: string;
 let root: string;
@@ -16,14 +18,17 @@ let outside: string;
 const children: ChildProcess[] = [];
 
 beforeEach(() => {
-  base = mkdtempSync(join(tmpdir(), 'run-temp-'));
+  base = mkdtempSync(join(SHORT_TMP, 'run-temp-'));
   root = join(base, TEST_RUNS_DIR_NAME);
   outside = join(base, 'outside');
   mkdirSync(outside);
   writeFileSync(join(outside, 'keep.txt'), 'keep');
 });
 
-afterEach(() => { for (const child of children.splice(0)) child.kill('SIGKILL'); });
+afterEach(() => {
+  for (const child of children.splice(0)) child.kill('SIGKILL');
+  rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
 
 function makeRun(runId: string): string {
   const dir = join(root, runId);

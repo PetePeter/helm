@@ -41,8 +41,8 @@ describe('change of lead', () => {
     const merged = sh(lead.path, 'rev-parse', 'HEAD');
 
     crash(t, worker.sessionId);
-    expect(await told(t, second.sessionId)).toContain('you lead the plan now');
-    expect(await told(t, sm.sessionId)).toContain('leads its huddle now');
+    await vi.waitFor(async () => expect(await told(t, second.sessionId)).toContain('you lead the plan now'), { timeout: 5_000 });
+    await vi.waitFor(async () => expect(await told(t, sm.sessionId)).toContain('leads its huddle now'), { timeout: 5_000 });
     expect(await told(t, fourth.sessionId)).not.toContain('you lead the plan now');
     expect([second, fourth].map(w => rolePrompt(t, w.sessionId).includes('you lead next'))).toEqual([true, false]);
     await expect(join()).rejects.toThrow(/has not taken over/);

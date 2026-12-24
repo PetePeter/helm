@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolveMobileShareInputPath } from '../src/mobile/mobile-share-inbox.js';
@@ -19,7 +19,7 @@ describe('mobile ComfyUI input path validation', () => {
     const file = join(share, 'source.png');
     writeFileSync(file, Buffer.from([1, 2, 3]));
 
-    expect(resolveMobileShareInputPath(file, inbox)).toBe(file);
+    expect(resolveMobileShareInputPath(file, inbox)).toBe(realpathSync(file));
   });
 
   it('rejects paths outside the inbox', () => {
