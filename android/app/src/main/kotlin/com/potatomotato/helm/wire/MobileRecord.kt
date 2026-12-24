@@ -185,11 +185,9 @@ sealed interface MobileRecord {
         val originId: String? = null,
 
         /**
-         * True ONLY on records streamed from the journal during catch-up — live
-         * fan-out never carries it. Everything in a replay is, by construction,
-         * old news this phone asked to be given, so it files without buzzing.
-         * Absent (the default) means live. The message still reaches the thread
-         * and the unread count either way.
+         * "File this without a notification": true on records streamed from the
+         * journal during catch-up, and on the user's own words when they go out
+         * live. Such a record is also filed when its seq is at or below the cursor.
          */
         val replay: Boolean = false,
 

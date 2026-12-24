@@ -192,7 +192,7 @@ export class MobileChatBridge implements ChatBridge {
     this.now = deps.now ?? Date.now;
   }
 
-  /** Observe chat rows accepted by at least one phone. */
+  /** Observe session replies accepted by at least one phone. The user's own words are silent there, so they do not count. */
   setChatMessageObserver(observer: (sessionId: string) => void): void {
     this.chatMessageObserver = observer;
   }
@@ -339,7 +339,7 @@ export class MobileChatBridge implements ChatBridge {
 
   private journalAndPush(input: ChatRecordInput): ChatSendResult {
     const { seq } = this.deps.journal.append(input);
-    const payload = encodeChat({ ...input, seq });
+    const payload = encodeLiveChat(input, seq);
 
     // Checked AFTER the append, not before: a message no phone was online to
     // take is precisely the one the journal exists to keep. The row below stays
@@ -351,7 +351,7 @@ export class MobileChatBridge implements ChatBridge {
     // Every linked phone gets it; one refusing does not cancel the others.
     const sent = machines.map(machineId => this.send(machineId, payload));
     const carried = sent.some(Boolean);
-    if (carried && input.kind === undefined) this.chatMessageObserver?.(input.sessionId);
+    if (carried && input.kind === undefined && input.originId === undefined) this.chatMessageObserver?.(input.sessionId);
     return carried
       ? { sent: true, saved: true }
       : { sent: false, saved: true, reason: 'No linked phone accepted the message' };
@@ -753,7 +753,7 @@ export class MobileChatBridge implements ChatBridge {
       originId: `${machineId}:${record.id}`,
     });
 
-    const payload = encodeChat({ ...entry.record, seq: entry.seq });
+    const payload = encodeLiveChat(entry.record, entry.seq);
     for (const targetMachineId of this.linkedMachines(profileId, machineId)) {
       this.send(targetMachineId, payload);
     }
@@ -872,6 +872,16 @@ export class MobileChatBridge implements ChatBridge {
       }
     }
   }
+}
+
+/**
+ * A journaled message as it goes out live. An `originId` marks the user's own
+ * words, which must not notify on the user's phone. `replay` is the one flag
+ * every phone build that knows it files silently, so phones already installed
+ * stay quiet without an update.
+ */
+function encodeLiveChat(record: ChatRecordInput, seq: number): Buffer {
+  return encodeChat({ ...record, seq, ...(record.originId !== undefined ? { replay: true } : {}) });
 }
 
 /** Attach report text to the same gated phone message; journalPhoneReply keeps its raw user words. */

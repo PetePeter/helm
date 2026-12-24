@@ -179,10 +179,10 @@ export interface MobileChatRecord {
    */
   originId?: string;
   /**
-   * True ONLY on records streamed from the journal during catch-up — live
-   * fan-out never carries it. It is the phone's cue to file the message without
-   * buzzing: everything in a replay is, by construction, old news. Absent
-   * (the default) means live.
+   * "File this without a notification." Set on records streamed from the
+   * journal during catch-up, and on the user's own words (`originId`) when they
+   * go out live. A phone also files such a record when its seq is at or below
+   * the cursor. Absent (the default) means live news.
    */
   replay?: boolean;
   /**

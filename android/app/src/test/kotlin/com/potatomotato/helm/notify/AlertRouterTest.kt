@@ -347,6 +347,16 @@ class AlertRouterTest {
     }
 
     @Test
+    fun `the user's own words from another device never buzz, the reply does`() {
+        router.onMessage(message(text = "my question").copy(originId = "desktop:t1"))
+        router.onMessage(message(text = "from my tablet").copy(originId = "tablet:c1"))
+        assertTrue(port.shade.isEmpty())
+
+        router.onMessage(message(text = "the answer"))
+        assertEquals("the answer", port.showing("s1")?.text)
+    }
+
+    @Test
     fun `a live message after a replay still buzzes`() {
         router.onMessage(message(text = "old", replay = true))
         router.onMessage(message(text = "fresh"))

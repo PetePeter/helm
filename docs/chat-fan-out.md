@@ -237,8 +237,9 @@ absent.
   (below) — the value is the phone's `session_send_text` call id, prefixed with
   its machineId so two phones that number their calls alike can never drop each
   other's echoes.
-- **`replay: true`** is stamped ONLY on records streamed from the journal during
-  catch-up; live fan-out never carries it.
+- **`replay: true`** means "file this without a notification". It is stamped on
+  records streamed from the journal during catch-up, and on live records with an
+  `originId`: the user's own words are no news to them (below).
 
 ## The journal — why a phone never misses a message
 
@@ -370,11 +371,25 @@ agent bubble would fabricate a speaker the desktop never had.
 ### No buzz on catch-up
 
 Everything in a replay is old news the phone *asked* to be given, so the bridge
-stamps replayed records with `replay: true` — never live fan-out — and the
+stamps replayed records with `replay: true` and the
 phone's `AlertRouter` files them silently. The message still reaches the thread
 and still marks unread; only the notification is suppressed. A hub old enough to
 never send the key degrades to today's behaviour: a backlog replays and buzzes,
 which is annoying but honest.
+
+### No buzz for the user's own words
+
+A record with an `originId` is something the user said: at the desktop (typed or
+spoken), in a broadcast, or on another phone. It belongs in the thread but is no
+news, so the bridge sends it live with `replay: true` as well, which keeps phones
+that are already installed quiet. It also does not count as the "recent chat
+message" that holds back a completion alert. Newer apps check `originId`
+themselves, for the notification and for the unread count; an older app still
+counts such a message as unread.
+
+One accepted edge: after the journal was recreated or the phone moved to another
+profile, an own message that arrives before the phone's cursor reset is filed at
+once and can come again with the full replay, so it shows twice on that phone.
 
 Alerts are **not** journaled. They are only true while they happen; the table
 below is unchanged for them.

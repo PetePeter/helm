@@ -144,7 +144,7 @@ class AlertRouter {
         // happened. The record has already reached the thread and the unread
         // count in HelmClient before this line; only the buzz is suppressed.
         // A broadcast is the user's own words, and one buzz per recipient.
-        if (record.replay || record.broadcast) return
+        if (record.replay || record.broadcast || record.originId != null) return // originId: the user's own words
         post(record, AlertKind.Message)
     }
 

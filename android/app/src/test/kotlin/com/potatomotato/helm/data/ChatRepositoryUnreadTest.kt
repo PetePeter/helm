@@ -80,6 +80,21 @@ class ChatRepositoryUnreadTest {
     }
 
     @Test
+    fun `the user's own words from another device are in the thread but never unread`() {
+        val repository = ChatRepository(MemoryUnreadStore())
+        repository.receive(DESK, chat(text = "from the desk").copy(seq = 1, originId = "desktop:t1"))
+        repository.receive(DESK, chat(text = "from the tablet").copy(seq = 3, originId = "tablet:c1"))
+        // A replayed gap below the cursor takes the other counting path.
+        repository.receive(DESK, chat(text = "missed").copy(seq = 2, originId = "desktop:t2", replay = true))
+
+        assertEquals(listOf("from the desk", "missed", "from the tablet"), repository.thread("s1").map { it.text })
+        assertTrue(repository.unreadCounts.value.isEmpty())
+
+        repository.receive(DESK, chat(text = "the reply").copy(seq = 4))
+        assertEquals(1, repository.unreadCounts.value["s1"])
+    }
+
+    @Test
     fun `counts survive a restart by starting from what the store remembers`() {
         val store = MemoryUnreadStore()
         store.setCount("s1", 4)

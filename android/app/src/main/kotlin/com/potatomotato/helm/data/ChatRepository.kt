@@ -434,8 +434,9 @@ class ChatRepository(
      * never news to them — they typed them.
      */
     private fun countUnread(record: MobileRecord.Chat) {
-        // The user's own notice, once per recipient: no news in any of them.
-        if (record.broadcast) return
+        // An originId marks the user's own words, from whichever device. A
+        // broadcast is the user's own notice, once per recipient.
+        if (record.originId != null || record.broadcast) return
         if (record.sessionId != readingSessionId) {
             setUnread(record.sessionId, (_unreadCounts.value[record.sessionId] ?: 0) + 1)
         }

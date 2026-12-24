@@ -153,6 +153,36 @@ describe('MobileChatBridge as a chat surface', () => {
     expect(lan.sendToSession).toHaveBeenCalledWith(expect.objectContaining({ source: 'desktop', originId: 'desktop:turn-1' }));
   });
 
+  it('sends the user\'s own words live as silent records; a reply still notifies', async () => {
+    links.online.add(phone.machineId);
+
+    bridge.recordDesktopTurn('s1', 'spoken', 'turn-1');
+    await bridge.sendToSession({ sessionId: 's1', text: 'typed', source: 'desktop', originId: 'desktop:turn-2' });
+    await bridge.sendToSession({ sessionId: 's1', text: 'the reply' });
+
+    const [spoken, typed, reply] = links.records();
+    expect(spoken).toMatchObject({ text: 'spoken', originId: 'desktop:turn-1', seq: 1, replay: true });
+    expect(typed).toMatchObject({ text: 'typed', originId: 'desktop:turn-2', seq: 2, replay: true });
+    expect(reply).toMatchObject({ text: 'the reply', seq: 3 });
+    expect(reply).not.toHaveProperty('replay');
+    // The flag is about one send, never part of the stored history.
+    expect(journal.since(0).every(entry => !('replay' in entry.record))).toBe(true);
+  });
+
+  it('only a session reply counts as a chat message carried to the phone, not the user\'s own words', async () => {
+    links.online.add(phone.machineId);
+    const observed: string[] = [];
+    bridge.setChatMessageObserver(sessionId => observed.push(sessionId));
+
+    // Own words are silent on the phone, so they must not hold back a quick "finished" alert.
+    bridge.recordDesktopTurn('s1', 'spoken', 'turn-1');
+    await bridge.sendToSession({ sessionId: 's1', text: 'typed', source: 'desktop', originId: 'desktop:turn-2' });
+    expect(observed).toEqual([]);
+
+    await bridge.sendToSession({ sessionId: 's1', text: 'the reply' });
+    expect(observed).toEqual(['s1']);
+  });
+
   it('fans live chat only to phones bound to the session profile', async () => {
     const profileTwoPhone = deviceStore.add({
       name: 'Tablet', machineId: 'tablet-machine', pskRef: 'secret-2', allow: [], userProfileId: '2',
@@ -433,7 +463,7 @@ describe('MobileChatBridge journaling a phone reply', () => {
     expect(senderRecords).toEqual([{ v: 1, t: 'result', id: 'r1', result: { ok: 'session_send_text' } }]);
     expect(tabletRecords).toEqual([{
       v: 1, t: 'chat', sessionId: 's1', sessionName: 'work', text: 'on my way',
-      at: NOW, originId: 'phone-machine:r1', seq: 1,
+      at: NOW, originId: 'phone-machine:r1', seq: 1, replay: true,
     }]);
     expect(otherProfileRecords).toEqual([]);
     expect(journal.since(0)).toEqual([
