@@ -193,6 +193,8 @@ export class HookTracker {
         unsentInput.clear(sessionId);
         this.touchCache(sessionId, event.event);
         this.clearStall(sessionId);
+        // New work for a factory helper: its earlier report no longer says it is done.
+        if (this.deps.sessionManager.getSession(sessionId)?.helperReport) this.deps.sessionManager.updateSession(sessionId, { helperReport: undefined });
         break;
 
       case 'PreToolUse':

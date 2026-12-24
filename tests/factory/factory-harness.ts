@@ -126,6 +126,7 @@ export function makeFactoryHarness(options: { git?: boolean } = {}) {
     // Like a CLI that answers: its output keeps coming once text reached it. A silent one costs every delivery about
     // 13 s of real waiting, because Helm looks for output and sends the Enter again.
     getTerminalTail: (sessionId: string) => ({ raw: [], stripped: [], lastOutputAt: delivered.some(d => d.sessionId === sessionId) ? Date.now() : 0 }),
+    getTerminalViewport: vi.fn(async (_sessionId: string): Promise<string[]> => []),
     spawn: vi.fn(() => ({ pid: 1234 })),
     kill: vi.fn(),
     write: vi.fn(),

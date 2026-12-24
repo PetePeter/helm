@@ -11,7 +11,7 @@ import { getPlanCleanupCounts, clearCompletedWithCounts, clearEmptySequences, ty
 import type { ConfigLoader } from '../config/loader.js';
 import type { PlanManager } from '../session/plan-manager.js';
 import type { SessionManager } from '../session/manager.js';
-import type { SessionEta, SessionInfo } from '../types/session.js';
+import type { HelperReport, SessionEta, SessionInfo } from '../types/session.js';
 import type { SessionQuotaUsageSnapshot, SessionQuotaWindowSnapshot } from '../session/quota-usage.js';
 import { SessionChangeFeed, type SessionFeedCursor } from '../session/session-change-feed.js';
 import type { PtyManager } from '../session/pty-manager.js';
@@ -33,6 +33,8 @@ import { HelmChatService } from './services/helm-chat-service.js';
 import { HelmSchedulerService } from './services/helm-scheduler-service.js';
 import { attachFactoryWorkerChecks } from '../session/factory-worker-check.js';
 import { keepWarmAfterMs } from '../session/keep-warmer.js';
+import { HELPER_CHECK_MS, HelperCloser } from '../session/factory-helper-close.js';
+import { unsentInput } from '../session/unsent-input.js';
 import { attachIdleSequenceManagerReaper } from '../session/factory-idle-sm.js';
 import { resolveWorkingDirectory } from './services/working-dir-gate.js';
 import { isMobileSessionId } from '../mobile/mobile-identity.js';
@@ -412,6 +414,11 @@ export class HelmControlService extends EventEmitter {
   private artifactManager?: import('../session/artifact-manager.js').ArtifactManager;
   private draftManager?: DraftManager;
   private todoManager?: TodoManager;
+  private helperCloser?: HelperCloser;
+  /** Helpers with a prompt on its way, and the report to put back when none of those prompts arrives. */
+  private readonly promptedHelpers = new Map<string, { report?: HelperReport; promptAt?: number; sends: number }>();
+  /** Reports that did not arrive, with the one before each. */
+  private readonly failedReports = new WeakMap<HelperReport, { before?: HelperReport }>();
   private recycleBinService?: HelmRecycleBinService;
   private artifactAttachmentManager?: ArtifactAttachmentManager;
   private artifactAttachmentDeleted?: (sessionId: string, artifactId: string, attachmentId: string) => void;
@@ -1788,7 +1795,7 @@ export class HelmControlService extends EventEmitter {
     return this.sessionService.lookupSession(sessionRef);
   }
 
-  /** Close idle sequence managers with no team (factory-idle-sm.ts); the profile runtime starts it, once. */
+  /** Ask idle sequence managers to close (factory-idle-sm.ts) and close finished helpers (factory-helper-close.ts). ProfileMcpServiceFactory starts it for every profile. */
   startIdleSequenceManagerReaper(): void {
     this.stopIdleSmReaper();
     const stopManagers = attachIdleSequenceManagerReaper({
@@ -1796,26 +1803,77 @@ export class HelmControlService extends EventEmitter {
       notify: (sessionId, text) => this.sessionDelivery.sendTextToSession(sessionId, text, HELM_SENDER),
       now: Date.now,
     });
-    // Check more often than the ten-second cache margin. Never ping helpers to extend it.
-    const helpers = setInterval(() => this.closeIdleHelpers(), 5_000);
+    const closer = this.helperCloser = new HelperCloser({
+      sessions: () => this.sessionManager.getAllSessions(),
+      getSession: id => this.sessionManager.getSession(id),
+      updateSession: (id, patch) => this.sessionManager.updateSession(id, patch),
+      hasWaitingTodo: id => this.todoManager?.list(id).some(todo => todo.status === 'waiting') ?? false,
+      hasUnsentInput: id => unsentInput.has(id),
+      readScreen: id => this.ptyManager.getTerminalViewport(id),
+      cacheLimitMs: session => keepWarmAfterMs(this.configLoader.getCliTypeEntry(session.cliType)),
+      close: id => { this.sessionService.hardCloseSession(id); },
+      tellManager: async (helper, text) => {
+        if (!helper.reportsTo || !this.sessionManager.hasSession(helper.reportsTo)) return false;
+        await this.sessionDelivery.sendTextToSession(helper.reportsTo, text, { senderSessionId: helper.id, senderSessionName: helper.name, notice: true });
+        return true;
+      },
+      now: () => Date.now(),
+    });
+    const helpers = setInterval(() => void closer.check(), HELPER_CHECK_MS);
     helpers.unref?.();
     this.stopIdleSmReaper = () => { stopManagers(); clearInterval(helpers); };
   }
 
-  private closeIdleHelpers(): void {
-    const now = Date.now();
-    for (const session of this.sessionManager.getAllSessions()) {
-      if (!session.helperForFactoryId || session.frozen) continue;
-      // The grey idle threshold can be longer than a CLI's entire cache window.
-      if (session.activityLevel !== 'idle' && session.activityLevel !== 'inactive') continue;
-      const anchor = session.lastPromptAt ?? session.createdAt;
-      if (!anchor || now - anchor < keepWarmAfterMs(this.configLoader.getCliTypeEntry(session.cliType))) continue;
-      try {
-        this.sessionService.hardCloseSession(session.id);
-      } catch (error) {
-        logger.warn(`[Factory] Could not close idle helper ${session.id}: ${error}`);
+  /** Settles when the running look at the factory helpers is done (tests). */
+  helpersChecked(): Promise<void> {
+    return this.helperCloser?.check() ?? Promise.resolve();
+  }
+
+  /**
+   * A prompt for a helper is new work: what it reported before no longer says it is done. Withdrawn before the
+   * send, so that Helm cannot close it meanwhile; put back when the send fails and nothing newer came.
+   */
+  private async promptHelper<T>(session: SessionInfo | null, send: () => Promise<T>): Promise<T> {
+    if (!session?.helperForFactoryId) return send();
+    const { id } = session;
+    const prompted = this.promptedHelpers.get(id) ?? { promptAt: session.lastPromptAt, sends: 0 };
+    prompted.report = session.helperReport ?? prompted.report;
+    prompted.sends++;
+    this.promptedHelpers.set(id, prompted);
+    if (session.helperReport) this.sessionManager.updateSession(id, { helperReport: undefined });
+    try {
+      const sent = await send();
+      prompted.report = undefined;
+      return sent;
+    } finally {
+      if (--prompted.sends === 0) {
+        this.promptedHelpers.delete(id);
+        const report = this.arrivedReport(prompted.report);
+        const now = this.sessionManager.getSession(id);
+        if (report && now && !now.helperReport && now.lastPromptAt === prompted.promptAt) this.sessionManager.updateSession(id, { helperReport: report });
       }
     }
+  }
+
+  /** A helper's message to its manager. Noted before the send, so that a prompt reaching the helper meanwhile still withdraws it. */
+  private async reportToManager<T>(helper: SessionInfo, awaitingReply: boolean, send: () => Promise<T>): Promise<T> {
+    const before = helper.helperReport;
+    const report: HelperReport = { at: Date.now(), awaitingReply };
+    this.sessionManager.updateSession(helper.id, { helperReport: report });
+    try {
+      return await send();
+    } catch (error) {
+      this.failedReports.set(report, { before });
+      if (this.sessionManager.getSession(helper.id)?.helperReport === report) this.sessionManager.updateSession(helper.id, { helperReport: this.arrivedReport(before) });
+      throw error;
+    }
+  }
+
+  /** This report, or the last one before it that did not fail: two sends can overlap. */
+  private arrivedReport(report: HelperReport | undefined): HelperReport | undefined {
+    let arrived = report;
+    while (arrived && this.failedReports.has(arrived)) arrived = this.failedReports.get(arrived)!.before;
+    return arrived;
   }
 
   /** Re-send a row in the change feed when a background transcript read changes its context. */
@@ -2263,8 +2321,13 @@ export class HelmControlService extends EventEmitter {
   }
 
   /** Closing the lead of a huddle also says who leads next, and which of its files are not in the branch. */
-  async closeSession(sessionRef: string) {
+  async closeSession(sessionRef: string, callerSessionId?: string) {
     const session = this.sessionManager.getSession(sessionRef) ?? this.sessionManager.getAllSessions().find(s => s.name === sessionRef);
+    // The user froze it: only the user, or the operator speaking for them, ends that.
+    const caller = this.partyFor(callerSessionId);
+    if (session?.helperForFactoryId && session.frozen && caller && caller.role !== 'operator') {
+      throw new Error(`Helper "${session.name}" is frozen and cannot be closed`);
+    }
     const change = session?.factoryId ? await this.factoryService.changeOfLead(session) : null;
     const closed = await this.sessionService.closeSession(sessionRef);
     return change ? { ...closed, changeOfLead: change } : closed;
@@ -2571,11 +2634,14 @@ export class HelmControlService extends EventEmitter {
     options?: Parameters<HelmSessionDeliveryService['sendTextToSession']>[2],
   ) {
     const target = this.resolveDeliveryTarget(options?.senderSessionId, sessionRef, { message: true });
-    return this.sessionDelivery.sendTextToSession(target?.id ?? sessionRef, text, options);
+    const send = () => this.promptHelper(target, () => this.sessionDelivery.sendTextToSession(target?.id ?? sessionRef, text, options));
+    const sender = options?.senderSessionId ? this.sessionManager.getSession(options.senderSessionId) : null;
+    if (!sender?.helperForFactoryId || !target || sender.reportsTo !== target.id) return send();
+    return this.reportToManager(sender, options?.expectsResponse ?? false, send);
   }
 
   async sendDesktopChatTextToSession(sessionRef: string, text: string) {
-    return this.sessionDelivery.sendDesktopChatTextToSession(sessionRef, text);
+    return this.promptHelper(this.sessionManager.getSession(sessionRef), () => this.sessionDelivery.sendDesktopChatTextToSession(sessionRef, text));
   }
 
   /** User broadcast only (docs/broadcast.md): never reachable from an MCP tool. */
@@ -2589,7 +2655,7 @@ export class HelmControlService extends EventEmitter {
     options?: { senderSessionId?: string; senderSessionName?: string; impliedSubmit?: boolean; verify?: boolean },
   ) {
     const target = this.resolveDeliveryTarget(options?.senderSessionId, sessionRef, { message: true });
-    return this.sessionDelivery.sendInputToSession(target?.id ?? sessionRef, sequence, options);
+    return this.promptHelper(target, () => this.sessionDelivery.sendInputToSession(target?.id ?? sessionRef, sequence, options));
   }
 
   async clearSession(

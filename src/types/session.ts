@@ -180,6 +180,10 @@ export interface SessionInfo {
   factoryId?: string;
   /** Accounting only. Helpers have normal ad-hoc permissions. */
   helperForFactoryId?: string;
+  /** A helper's last message to its manager, until the helper gets a new prompt. Decides when Helm closes it (factory-helper-close.ts). Persists. */
+  helperReport?: HelperReport;
+  /** A helper's checkout when it started, as git status lines: anything beyond them may be its unsaved work. Persists. */
+  helperCheckout?: string[];
   /** A factory manager or sequence manager that has put a question to the user (factory_ask) and appears as its own row until factory_settle. Persists. */
   surfaced?: boolean;
   /** The git branch a factory session works on in its Helm worktree (case kept: workingDir is normalised). Persists. */
@@ -207,6 +211,15 @@ export interface SessionInfo {
   subagentOf?: string;
   /** Subagents this session is waiting on right now (the 🔥 badge). Ephemeral. */
   pendingSubagents?: number;
+}
+
+export interface HelperReport {
+  /** Epoch ms. */
+  at: number;
+  /** It asked something: the helper waits for the answer. */
+  awaitingReply: boolean;
+  /** Its manager was told that unsaved work keeps it open. */
+  keptTold?: boolean;
 }
 
 /** Known system roles. Only one today; unknown values drop on load. */

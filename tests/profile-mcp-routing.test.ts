@@ -283,6 +283,24 @@ describe('caller-profile MCP routing', () => {
     composition.dispose();
   });
 
+  it('closes a finished factory helper in every profile, the admin one included (regression: its timer never ran)', async () => {
+    const { composition, ptyManager } = makeComposition();
+    const services = ['1', '2'].map(id => createService(composition.getRequiredRuntime(id), ptyManager));
+    vi.useFakeTimers();
+    const router = new ProfileMcpRouter(composition, new MobileDeviceStore());
+    const factory = new ProfileMcpServiceFactory(router, { userProfileId: '1', service: services[0] }, () => ({ userProfileId: '2', service: services[1] }));
+    try {
+      factory.forProfile('2');
+      const checks = services.map(service => vi.spyOn((service as any).helperCloser, 'check'));
+      await vi.advanceTimersByTimeAsync(5_000);
+      for (const check of checks) expect(check).toHaveBeenCalled();
+    } finally {
+      factory.dispose();
+      vi.useRealTimers();
+      composition.dispose();
+    }
+  });
+
   it('routes bearer-only MCP calls to the admin profile while identity tools still require a signed session', async () => {
     const { composition, ptyManager } = makeComposition();
     const one = composition.getRequiredRuntime('1');

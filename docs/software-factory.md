@@ -765,6 +765,7 @@ session's draft, and session_send_text to a named session.
 | the user (desktop, phone, chat, scheduler) | anyone | allowed: the user is not a session |
 | outside any factory | its factory manager (any factory) | allowed by text, raw terminal input or draft; clear, compact, close, rename and the like stay refused |
 | factory manager | a session outside every factory | allowed by message or raw terminal input, unprompted; control (close, clear, rename...) stays sealed |
+| factory manager | a helper of its own factory | allowed, control and close included; another factory's helper is a session outside every factory |
 | any factory member | a shell outside every factory | allowed, control and close included: a shell is a tool, not a party to the seal |
 | factory manager | another factory's factory manager | allowed by message or raw terminal input. Managers coordinate cross-factory dependencies directly |
 | outside any factory (or another factory, or a Fleet peer) | any other factory member | refused: *only its factory manager is reachable from outside factory X* |
@@ -1041,6 +1042,26 @@ a CLI whose hooks are installed.
   nothing of its own is running and its sequence has no work to start, it tells its factory manager
   and closes its own session; otherwise it ignores the ask and is asked again an hour later
   (`factory-idle-sm.ts`). The FM respawns one with `factory_spawn` when the sequence has work again.
+- **Helpers close by themselves** (`factory-helper-close.ts`). A factory manager starts a helper with
+  `factory_spawn` (`roleId: helper`, `stallReason`, `prompt`): an ad hoc session in the project
+  checkout that uses a worker slot until it is closed. Helm closes it 5 quiet minutes after it
+  reported to its manager (`session_send_text` to `reportsTo`), or just before its prompt cache
+  lapses when it never reported. After a report only the 5 quiet minutes count, so its manager has time
+  to answer. A new prompt withdraws the report (`helperReport`, persisted): that work needs its own
+  report. A prompt or a second report that fails to arrive leaves the earlier report in place.
+  A restored helper is quiet at the earliest 5 minutes after Helm started.
+  - Never closed by Helm: a helper that is active, frozen or locked, shows a busy hint or an open
+    choice on its screen, has text in its composer, has a waiting to-do, or asked its manager
+    something (`expectsResponse`) and got no answer yet.
+  - Unsaved work: `git status` of the checkout is recorded at spawn (`helperCheckout`). While it lists
+    anything that was not there, the helper stays, and its manager is told which files: once per report,
+    or once for a helper that never reported. A manager that could not be told is told later. The
+    checkout is shared, so somebody else's edits hold it too; more edits to a file that was already
+    changed at spawn, and new files in a folder that was already untracked, are not seen.
+    No record, or a failing git, also keeps it.
+  - AutoFreezer skips helpers: a frozen one would stay open for good.
+  - The helper's own factory manager may close it with `session_close` at any time, unless it is
+    frozen or locked.
 - **Enforcement is a level, not a gate.** Hooks are a restricted role's only limit, so the level
   is derived from them alone, never from the CLI's name (`role-enforcement.ts`): do its hooks exist
   (a provider resolves for the type) and are they installed in its config home? A role with

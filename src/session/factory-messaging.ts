@@ -14,7 +14,7 @@
 import type { SessionInfo } from '../types/session.js';
 import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID, SEQUENCE_MANAGER_ROLE_ID } from './role-manager.js';
 
-export type MessagingParty = Pick<SessionInfo, 'id' | 'name'> & Partial<Pick<SessionInfo, 'factoryId' | 'factoryRoleId' | 'role' | 'userProfileId'>> & {
+export type MessagingParty = Pick<SessionInfo, 'id' | 'name'> & Partial<Pick<SessionInfo, 'factoryId' | 'factoryRoleId' | 'role' | 'userProfileId' | 'helperForFactoryId'>> & {
   /** A shell outside every factory (isShellCliType): any session may message, drive and close it. */
   shell?: boolean;
 };
@@ -48,6 +48,9 @@ export function canDeliver(
   if (!sender.factoryId && !target.factoryId) return ALLOWED;
   // A shell outside every factory is a tool, not a party to the seal: any member may drive and close it (the user's call).
   if (target.shell && !target.factoryId) return ALLOWED;
+
+  // A helper is in no factory, so its rights stay ad hoc; its own factory manager still controls and closes it.
+  if (target.helperForFactoryId && target.helperForFactoryId === sender.factoryId && sender.factoryRoleId === FACTORY_MANAGER_ROLE_ID) return ALLOWED;
 
   if (sender.factoryId !== target.factoryId) {
     if (options.message && !sender.factoryId && target.factoryRoleId === FACTORY_MANAGER_ROLE_ID) return ALLOWED;

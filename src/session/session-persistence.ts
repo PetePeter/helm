@@ -4,6 +4,7 @@ import { logger } from '../utils/logger.js';
 import {
   BUILTIN_SHELL_CLI_TYPE,
   type SessionContextUsageSnapshot,
+  type HelperReport,
   type SessionInfo,
   type UserPromptSource,
 } from '../types/session.js';
@@ -63,6 +64,8 @@ export function serializeSession(s: SessionInfo): Record<string, unknown> {
     ...(isString(s.factoryRoleId) ? { factoryRoleId: s.factoryRoleId } : {}),
     ...(s.roleEnforcement === 'partial' || s.roleEnforcement === 'none' ? { roleEnforcement: s.roleEnforcement } : {}),
     ...(isString(s.helperForFactoryId) ? { helperForFactoryId: s.helperForFactoryId } : {}),
+    ...(isHelperReport(s.helperReport) ? { helperReport: s.helperReport } : {}),
+    ...(isStringList(s.helperCheckout) ? { helperCheckout: s.helperCheckout } : {}),
     ...(isString(s.factoryId) ? { factoryId: s.factoryId } : {}),
     ...(s.surfaced === true ? { surfaced: true } : {}),
     ...(isString(s.factoryBranch) ? { factoryBranch: s.factoryBranch } : {}),
@@ -83,6 +86,14 @@ export function serializeSession(s: SessionInfo): Record<string, unknown> {
 function isSessionInfo(value: unknown): value is SessionInfo {
   if (!isRecord(value)) return false;
   return isString(value.id) && isString(value.name) && isString(value.cliType) && isNumber(value.processId);
+}
+
+function isHelperReport(value: unknown): value is HelperReport {
+  return isRecord(value) && isNumber(value.at) && typeof value.awaitingReply === 'boolean';
+}
+
+function isStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(isString);
 }
 
 /** Type guard for the durable hook-stall record — malformed shapes drop off on load. */
@@ -238,6 +249,8 @@ export function loadSessionsWithStatus(
         if (session.helperForFactoryId !== undefined && !isString(session.helperForFactoryId)) {
           delete session.helperForFactoryId;
         }
+        if (!isHelperReport(session.helperReport)) delete session.helperReport;
+        if (!isStringList(session.helperCheckout)) delete session.helperCheckout;
         if (session.factoryId !== undefined && !isString(session.factoryId)) {
           delete session.factoryId;
         }

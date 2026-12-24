@@ -25,6 +25,7 @@ import type { PlanManager } from '../../session/plan-manager.js';
 import type { QuotaLedger } from '../../session/quota-ledger.js';
 import * as factoryGit from '../../session/factory-git.js';
 import { factoryRepoDir } from '../../session/factory-repos.js';
+import { checkoutSnapshot } from '../../session/factory-helper-close.js';
 import { huddleLeadFor, huddleWorkerBrief, joinedBranches, joinedBranchesWithWork, joinedBranchHasWork, joinedWorktreeRefusal, planHuddle } from '../../session/plan-huddle.js';
 import { noteTakenPart, PART_TEXT_MAX, questionForPart, settlePart, type Notebook } from '../../session/plan-notes/part-note.js';
 import { HuddleRequests } from '../../session/huddle-requests.js';
@@ -546,12 +547,14 @@ export class HelmFactoryService {
     if (helper) {
       this.checkWorkerCap(factory, role);
       this.checkQuota(cliTypeId, role);
-      const created = this.deps.sessionService.spawnCli(cliTypeId, factoryRepoDir(factory, project), params.name?.trim() || 'Factory helper', {
+      const checkout = factoryRepoDir(factory, project);
+      const helperCheckout = await checkoutSnapshot(checkout);
+      const created = this.deps.sessionService.spawnCli(cliTypeId, checkout, params.name?.trim() || 'Factory helper', {
         creatorSessionId: caller.id, expectsResponse: true,
-        initialPrompt: `You are a factory helper with ad-hoc permissions. Resolve this blocker and report to ${caller.id} via session_send_text before going idle. Helm closes idle helpers before cache expiry.\nBlocker: ${params.stallReason}\n${params.prompt}`,
+        initialPrompt: `You are a factory helper with ad-hoc permissions. Resolve this blocker and report to ${caller.id} via session_send_text before going idle. If you need an answer, send it with expectsResponse true. Commit or undo your changes before you report. Once you have reported and are idle for 5 minutes, Helm closes this session.\nBlocker: ${params.stallReason}\n${params.prompt}`,
       });
       this.deps.sessionManager.updateSession(created.id, {
-        helperForFactoryId: factory.id, createdBySessionId: caller.id, reportsTo: caller.id, hidden: false,
+        helperForFactoryId: factory.id, ...(helperCheckout ? { helperCheckout } : {}), createdBySessionId: caller.id, reportsTo: caller.id, hidden: false,
       });
       return { sessionId: created.id, factoryId: factory.id, roleId: 'helper' };
     }

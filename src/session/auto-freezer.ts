@@ -13,7 +13,8 @@ const TICK_MS = 30_000;
  * The operator is exempt: it answers phone calls and must never be shut. So is
  * a session with keep-warm on — the user asked for it to stay open. So is a
  * factory member: frozen refuses all stdin, so a worker's "done" would never
- * reach its SM and the factory would stall mid-run.
+ * reach its SM and the factory would stall mid-run. A factory helper is closed
+ * instead (factory-helper-close.ts), and a frozen one would never be.
  */
 export class AutoFreezer {
   private readonly now: () => number;
@@ -41,7 +42,7 @@ export class AutoFreezer {
   tick(): void {
     const now = this.now();
     for (const session of this.sessionManager.getAllSessions()) {
-      if (session.frozen || session.role === 'operator') continue;
+      if (session.frozen || session.role === 'operator' || session.helperForFactoryId) continue;
       // The user asked for this session to stay warm: never shut it while that holds.
       if (session.keepWarm) continue;
       const thresholds = this.thresholds(session.cliType);

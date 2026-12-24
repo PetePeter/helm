@@ -75,7 +75,6 @@ export function createProfileRuntimeMcpServiceSet(
   service.setRestartAllowed(getMainProcessAdminGuard().isAdmin(runtime.userProfileId));
   service.sessionChangeFeed.attach(runtime.sessionManager);
   service.watchSessionContext();
-  service.startIdleSequenceManagerReaper();
   service.setNotificationManager(options.notificationManager);
   service.setChatBroker(options.chatBroker);
   service.setMessageFlightSink(options.messageFlightSink);
@@ -170,8 +169,7 @@ export class ProfileMcpServiceFactory {
     private readonly build: (runtime: ProfileRuntime) => ProfileMcpServiceSet,
     private readonly isAdmin: (profileId: string) => boolean = profileId => getMainProcessAdminGuard().isAdmin(profileId),
   ) {
-    adminServices.service.setRestartAllowed(this.isAdmin(adminServices.userProfileId));
-    this.services.set(adminServices.userProfileId, adminServices);
+    this.register(adminServices);
   }
 
   forCaller(authContext: AuthContext): ProfileMcpServiceSet {
@@ -186,9 +184,15 @@ export class ProfileMcpServiceFactory {
     const cached = this.services.get(runtime.userProfileId);
     if (cached) return cached;
     const created = this.build(runtime);
-    created.service.setRestartAllowed(this.isAdmin(runtime.userProfileId));
-    this.services.set(runtime.userProfileId, created);
+    this.register(created);
     return created;
+  }
+
+  /** What every profile's service needs, the admin's included: that one is built elsewhere (handlers.ts), so a step in the builder misses it. */
+  private register(set: ProfileMcpServiceSet): void {
+    set.service.setRestartAllowed(this.isAdmin(set.userProfileId));
+    set.service.startIdleSequenceManagerReaper();
+    this.services.set(set.userProfileId, set);
   }
 
   all(): ProfileMcpServiceSet[] {

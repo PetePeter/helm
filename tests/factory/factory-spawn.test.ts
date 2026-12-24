@@ -46,34 +46,6 @@ describe('factory_spawn: helper', () => {
     expect(helper.factoryBranch).toBeUndefined();
     await expect(spawnWorker()).rejects.toThrow(/maxWorkers/);
   });
-
-  it('closes only settled helpers before expiry and respects a new prompt', async () => {
-    const { h, fm, sm } = await setup();
-    const { sessionId } = await h.service.factorySpawn(fm.id, task);
-    const helper = h.sessions.get(sessionId)!;
-    vi.useFakeTimers();
-    try {
-      h.service.startIdleSequenceManagerReaper();
-      Object.assign(helper, { lastPromptAt: Date.now() - 3_580_000, activityLevel: 'idle' });
-      Object.assign(h.sessions.get(sm.sessionId)!, { lastPromptAt: helper.lastPromptAt, activityLevel: 'idle' });
-      vi.advanceTimersByTime(5_000);
-      expect(h.sessions.has(sessionId)).toBe(true);
-      helper.activityLevel = 'active';
-      vi.advanceTimersByTime(5_000);
-      expect(h.sessions.has(sessionId)).toBe(true);
-      helper.activityLevel = 'inactive';
-      helper.lastPromptAt = Date.now();
-      vi.advanceTimersByTime(5_000);
-      expect(h.sessions.has(sessionId)).toBe(true);
-      helper.lastPromptAt -= 3_580_000;
-      vi.advanceTimersByTime(5_000);
-      expect(h.sessions.has(sessionId)).toBe(false);
-      expect(h.sessions.has(sm.sessionId)).toBe(true);
-    } finally {
-      h.service.dispose();
-      vi.useRealTimers();
-    }
-  });
 });
 
 describe('factory_spawn: a worker', () => {

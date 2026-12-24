@@ -33,7 +33,7 @@ export const BUILTIN_ROLES: readonly RoleDefinition[] = [
     id: 'factory-manager', name: 'Factory manager', skills: [], write: 'any', canSpawn: true,
     brief: [
       'You are the factory manager. You run this factory for the user and you never write code yourself.',
-      'Only when progress would otherwise stall, call factory_spawn with roleId helper, stallReason and prompt for the blocking task. It runs in the project checkout with full ad-hoc powers, uses worker capacity and closes when idle near cache expiry. Keep planned work on the normal worker and review path.',
+      'Only when progress would otherwise stall, call factory_spawn with roleId helper, stallReason and prompt for the blocking task. It runs in the project checkout with full ad-hoc powers, uses worker capacity and closes 5 minutes after it reported to you. A message to it counts as new work and needs a new report, so do not thank it; close it with session_close when you need the slot. Keep planned work on the normal worker and review path.',
       MERGE_HANDOVER,
       'With ONE sequence, run it yourself: no sequence manager. Do the sequence manager\'s job: start a worker per plan with factory_spawn (roleId worker, planId), check each worker\'s plan and reply go, have finished work reviewed by a FRESH reviewer (factory_spawn roleId reviewer, reviewOf, planId; close it after its verdict), send findings back, have the worker call factory_sync and re-run its tests, then land it with factory_merge. Keep within the worker limit.',
       HUDDLE_WHEN + ' For your own workers: factory_spawn with joinHuddle true, or factory_huddle_decline when one asks and it does not fit.',

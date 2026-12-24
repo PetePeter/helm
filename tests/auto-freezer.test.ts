@@ -19,8 +19,8 @@ function setup(patch: Record<string, unknown> = {}, cacheExpireMinutes = 60) {
 }
 
 describe('AutoFreezer', () => {
-  it('leaves a session inside the window, a never-prompted one, and the operator alone', () => {
-    for (const patch of [{ lastPromptAt: NOW - 59 * MIN }, {}, { lastPromptAt: NOW - 61 * MIN, role: 'operator' }]) {
+  it('leaves a session inside the window, a never-prompted one, the operator and a factory helper alone', () => {
+    for (const patch of [{ lastPromptAt: NOW - 59 * MIN }, {}, { lastPromptAt: NOW - 61 * MIN, role: 'operator' }, { lastPromptAt: NOW - 61 * MIN, helperForFactoryId: 'f1' }]) {
       const { sessions, freezer } = setup(patch);
       freezer.tick();
       expect(sessions.getSession('s1')?.frozen).toBeFalsy();

@@ -280,7 +280,7 @@ describe('Profile runtime IPC domain', () => {
     const { profileStore, composition, runtimeView, devices } = setup();
     const profileTwo = composition.createProfile('Kids');
     const windowManager = new WindowManager();
-    const makeServiceSet = () => ({ userProfileId: '1', service: { setRestartAllowed() {}, dispose() {} } }) as any;
+    const makeServiceSet = () => ({ userProfileId: '1', service: { setRestartAllowed() {}, startIdleSequenceManagerReaper() {}, dispose() {} } }) as any;
     let domain: ReturnType<typeof setupProfileRuntimeDomain> | undefined;
     try {
       domain = setupProfileRuntimeDomain({

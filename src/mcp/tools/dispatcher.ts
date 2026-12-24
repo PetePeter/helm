@@ -1037,7 +1037,7 @@ export async function callMcpTool(
           authContext.sessionId,
         );
       case 'session_close':
-        return service.closeSession(asString(args.sessionId ?? args.name, 'sessionId or name is required'));
+        return service.closeSession(asString(args.sessionId ?? args.name, 'sessionId or name is required'), authContext.sessionId);
       case 'helm_restart': {
         // Server-derived identity: the handover gate keys on the session that
         // is actually asking for the restart, never a client-supplied ref.
