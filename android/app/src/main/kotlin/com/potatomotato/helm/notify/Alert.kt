@@ -74,9 +74,15 @@ data class Alert(
      * row, while the same artifact revised twice replaces its own.
      */
     val artifactId: String? = null,
+    /**
+     * The plan this message answers (docs/plan-chat.md). Part of the row's identity
+     * like [artifactId]: the row opens the plan and its reply goes there, so an
+     * ordinary message of the same session must not take its place.
+     */
+    val planId: String? = null,
 ) {
-    /** Stable per SESSION and row kind, or per ARTIFACT within one. */
-    val notificationId: Int get() = notificationId(sessionId, kind, artifactId)
+    /** Stable per SESSION and row kind, or per ARTIFACT or PLAN within one. */
+    val notificationId: Int get() = notificationId(sessionId, kind, artifactId ?: planId)
 
     companion object {
         /**
@@ -116,12 +122,14 @@ data class Alert(
             text: String,
             kind: AlertKind,
             artifactId: String? = null,
+            planId: String? = null,
         ): Alert = Alert(
             sessionId = sessionId,
             sessionName = sessionName,
             text = shorten(text),
             kind = kind,
             artifactId = artifactId,
+            planId = planId,
         )
 
         /**

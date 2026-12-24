@@ -115,11 +115,10 @@ fun SessionTabs(
 /**
  * The tab row at the app's root was retired: the root's surfaces switch through
  * the app bar's context-label menu instead (see [HelmAppBar] contextMenuItems).
- * [TabRow] remains owned by the session's own tabs — one look for "these are
- * places side by side" where the places belong to a session.
+ * [TabRow] is for places side by side inside one thing: a session, or a plan.
  */
 @Composable
-private fun <T> TabRow(
+internal fun <T> TabRow(
     tabs: List<T>,
     selected: T,
     labelRes: (T) -> Int,

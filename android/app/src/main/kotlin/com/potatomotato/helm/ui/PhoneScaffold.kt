@@ -103,6 +103,8 @@ internal data class PhoneScaffoldState(
     val cleanupState: CleanupState,
     val timeState: TimeState,
     val userTasks: com.potatomotato.helm.link.UserTaskClient,
+    val planChat: com.potatomotato.helm.link.PlanChatClient,
+    val alerts: com.potatomotato.helm.notify.AlertRouter,
     val timeAsk: TimeAsk,
     val artifactList: ArtifactList,
     val chat: PhoneChatState,

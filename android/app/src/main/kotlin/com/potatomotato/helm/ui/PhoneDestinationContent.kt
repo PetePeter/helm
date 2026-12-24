@@ -4,6 +4,8 @@ import com.potatomotato.helm.data.Capabilities
 import com.potatomotato.helm.data.HelmPlanSequence
 import com.potatomotato.helm.data.PlanWrite
 import com.potatomotato.helm.link.HelmClient
+import com.potatomotato.helm.ui.plans.chat.PlanScreen
+import com.potatomotato.helm.ui.plans.chat.planSubtitle
 import com.potatomotato.helm.ui.plans.PlanDetailActions
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
@@ -102,13 +104,24 @@ internal fun PhoneDestinationContent(state: PhoneScaffoldState, actions: PhoneSc
                     title = detailTitle(plan, stringResource(R.string.plan_detail_title)) { it.title },
                     linkState = state.linkState,
                     onBack = action.onBackToThread,
+                    subtitle = planSubtitle(state.planChat, home.openPlanId),
                 )
-                com.potatomotato.helm.ui.plans.PlanDetail(
-                    plan = plan,
-                    actions = action.planDetailActions,
-                    onRefresh = action.onRefreshPlan,
+                PlanScreen(
+                    planId = home.openPlanId,
+                    tab = home.planTab,
+                    onTab = { home.planTab = it },
+                    client = state.planChat,
+                    alerts = state.alerts,
+                    linkState = state.linkState,
                     modifier = Modifier.weight(1f),
-                )
+                ) { detail ->
+                    com.potatomotato.helm.ui.plans.PlanDetail(
+                        plan = plan,
+                        actions = action.planDetailActions,
+                        onRefresh = action.onRefreshPlan,
+                        modifier = detail,
+                    )
+                }
             }
         }
 

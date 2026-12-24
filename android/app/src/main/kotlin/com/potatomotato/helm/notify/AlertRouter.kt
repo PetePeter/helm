@@ -65,6 +65,7 @@ class AlertRouter {
         }
 
     private var viewedSessionId: String? = null
+    private var viewedPlanId: String? = null
 
     private var settings: NotificationSettings = MemoryNotificationSettings()
 
@@ -104,7 +105,7 @@ class AlertRouter {
     }
 
     /** Which session each live row belongs to, what it is showing, and whose it is. */
-    private data class Row(val sessionId: String, val kind: AlertKind, val artifactId: String?)
+    private data class Row(val sessionId: String, val kind: AlertKind, val artifactId: String?, val planId: String? = null)
 
     /**
      * What is on the shade right now, keyed by notification id — the id IS the
@@ -153,11 +154,12 @@ class AlertRouter {
         if (record.sessionId.isBlank() || record.sessionName.isBlank() || record.text.isBlank()) return
         if (kind == AlertKind.Artifact && record.artifactId.isNullOrBlank()) return
 
-        post(Alert.of(record.sessionId, record.sessionName, record.text, kind, record.artifactId))
+        post(Alert.of(record.sessionId, record.sessionName, record.text, kind, record.artifactId, record.planId))
     }
 
     private fun post(alert: Alert) {
         if (!_enabled.value || viewedSessionId == alert.sessionId) return
+        if (alert.planId != null && alert.planId == viewedPlanId) return
         if (alert.kind.isStatus && hasContentRow(alert.sessionId)) return
 
         val surface = port
@@ -166,7 +168,7 @@ class AlertRouter {
             return
         }
         surface.post(alert)
-        showing[alert.notificationId] = Row(alert.sessionId, alert.kind, alert.artifactId)
+        showing[alert.notificationId] = Row(alert.sessionId, alert.kind, alert.artifactId, alert.planId)
     }
 
     /**
@@ -176,11 +178,14 @@ class AlertRouter {
      * stays truthful: a row cancelled behind the router's back would leave an
      * entry claiming to be on a shade it had already left, and the next alert
      * for that session would cancel a row that was not there.
+     *
+     * A session's chat and each plan it is on are separate conversations: a reply
+     * in one says nothing about what is unread in the others.
      */
-    fun replySent(sessionId: String) {
-        pending.entries.removeAll { it.value.sessionId == sessionId }
+    fun replySent(sessionId: String, planId: String?) {
+        pending.entries.removeAll { it.value.sessionId == sessionId && it.value.planId == planId }
         val surface = port ?: return
-        clearSession(surface, sessionId)
+        clear(surface, showing.filterValues { it.sessionId == sessionId && it.planId == planId })
     }
 
     /**
@@ -190,12 +195,12 @@ class AlertRouter {
      * where `sendChat` already recorded the failure. Without this they would have
      * watched their reply disappear into a row that never changed.
      */
-    fun replyFailed(sessionId: String, sessionName: String) {
+    fun replyFailed(sessionId: String, sessionName: String, planId: String? = null) {
         val surface = port ?: return
         if (sessionId.isBlank()) return
-        val row = Alert(sessionId = sessionId, sessionName = sessionName, text = "", kind = AlertKind.Message)
+        val row = Alert(sessionId = sessionId, sessionName = sessionName, text = "", kind = AlertKind.Message, planId = planId)
         surface.replyFailed(row)
-        showing[row.notificationId] = Row(sessionId, AlertKind.Message, null)
+        showing[row.notificationId] = Row(sessionId, AlertKind.Message, null, planId)
     }
 
     /** The chat thread actually displayed to the user, or null when none is visible. */
@@ -205,6 +210,15 @@ class AlertRouter {
         pending.entries.removeAll { it.value.sessionId == sessionId }
         val surface = port ?: return
         clearSession(surface, sessionId)
+    }
+
+    /** The plan whose conversation is in front of the user, or null. Its answers are already on screen. */
+    fun viewedPlan(planId: String?) {
+        viewedPlanId = planId
+        if (planId == null) return
+        pending.entries.removeAll { it.value.planId == planId }
+        val surface = port ?: return
+        clear(surface, showing.filterValues { it.planId == planId })
     }
 
     private fun hasContentRow(sessionId: String): Boolean =
@@ -230,7 +244,7 @@ class AlertRouter {
             // produce the session's own row and clear the wrong one. The body
             // was the buzz's business, not the cancel's.
             surface.cancel(
-                Alert(sessionId = sessionId, sessionName = "", text = "", kind = row.kind, artifactId = row.artifactId),
+                Alert(sessionId = sessionId, sessionName = "", text = "", kind = row.kind, artifactId = row.artifactId, planId = row.planId),
             )
         }
     }

@@ -18,6 +18,7 @@ import com.potatomotato.helm.data.PrefsLanAddressStore
 import com.potatomotato.helm.data.PairedDesktop
 import com.potatomotato.helm.data.PhoneIdentity
 import com.potatomotato.helm.data.PrefsBroadcastStore
+import com.potatomotato.helm.data.PrefsPlanChatStore
 import com.potatomotato.helm.data.PrefsUnreadStore
 import com.potatomotato.helm.data.PskStore
 import com.potatomotato.helm.data.pairedDesktops
@@ -138,6 +139,7 @@ object HelmPairing {
         client.sessions.chats.useUnreadStore(PrefsUnreadStore(context))
         // A broadcast the last process sent without learning its fate.
         client.broadcast.useStore(PrefsBroadcastStore(context))
+        client.planChat.state.useStore(PrefsPlanChatStore(context))
         // The threads and their catch-up cursor, restored before the link comes
         // up so the first link-up report asks Helm for only the gap.
         client.sessions.chats.useChatStore(FileChatStore(File(context.filesDir, CHAT_STORE_FILE)))

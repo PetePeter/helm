@@ -26,6 +26,7 @@ object AlertBundle {
         val postedAtMs: Long,
         val sessionId: String?,
         val artifacts: Boolean = false,
+        val planId: String? = null,
     )
 
     /**
@@ -37,7 +38,7 @@ object AlertBundle {
     fun open(shade: List<Row>): Opening? {
         val newest = alerts(shade).maxByOrNull { it.postedAtMs } ?: return null
         return Opening(
-            target = PendingOpen.Target(newest.sessionId.orEmpty(), newest.artifacts),
+            target = PendingOpen.Target(newest.sessionId.orEmpty(), newest.artifacts, newest.planId),
             rowId = newest.id,
             dropSummary = isAbandoned(shade - newest),
         )

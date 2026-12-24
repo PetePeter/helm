@@ -21,16 +21,16 @@ object PendingOpen {
     /**
      * A session, and which of its screens the tap wants. A session row lands in
      * the thread; an ARTIFACT row lands in that session's artifacts list, which
-     * is where its artifacts live.
+     * is where its artifacts live; the answer to a plan lands in that plan.
      */
-    data class Target(val sessionId: String, val artifacts: Boolean)
+    data class Target(val sessionId: String, val artifacts: Boolean, val planId: String? = null)
 
     private val _target = MutableStateFlow<Target?>(null)
 
     val target: StateFlow<Target?> = _target.asStateFlow()
 
-    fun request(sessionId: String?, artifacts: Boolean = false) {
-        if (!sessionId.isNullOrBlank()) _target.value = Target(sessionId, artifacts)
+    fun request(sessionId: String?, artifacts: Boolean = false, planId: String? = null) {
+        if (!sessionId.isNullOrBlank()) _target.value = Target(sessionId, artifacts, planId?.ifBlank { null })
     }
 
     fun consume(): Target? = _target.value?.also { _target.value = null }

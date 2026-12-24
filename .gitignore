@@ -30,6 +30,7 @@ tmp/helm-attachment*
 # The keystore and its passwords NEVER enter the working tree (invariant 4);
 # they are supplied by android/local.properties or the environment.
 android/.gradle/
+android/.kotlin/
 android/build/
 android/app/build/
 android/local.properties

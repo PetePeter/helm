@@ -227,14 +227,15 @@ class MainActivity : ComponentActivity() {
         }
         if (intent?.action == AndroidNotifications.OPEN_NEWEST_ACTION) {
             val newest = AndroidNotifications.openNewest(this)
-            HelmLog.i(HelmLog.NOTIFY, "notification tap: bundle, newest session ${newest?.sessionId}, artifacts=${newest?.artifacts}")
-            PendingOpen.request(newest?.sessionId, newest?.artifacts == true)
+            HelmLog.i(HelmLog.NOTIFY, "notification tap: bundle, newest session ${newest?.sessionId}, artifacts=${newest?.artifacts}, plan=${newest?.planId}")
+            PendingOpen.request(newest?.sessionId, newest?.artifacts == true, newest?.planId)
             return
         }
         val sessionId = intent?.getStringExtra(AndroidNotifications.EXTRA_SESSION_ID) ?: return
         val artifacts = intent.getBooleanExtra(AndroidNotifications.EXTRA_ARTIFACTS, false)
-        HelmLog.i(HelmLog.NOTIFY, "notification tap: session $sessionId, artifacts=$artifacts")
-        PendingOpen.request(sessionId, artifacts)
+        val planId = intent.getStringExtra(AndroidNotifications.EXTRA_PLAN_ID)
+        HelmLog.i(HelmLog.NOTIFY, "notification tap: session $sessionId, artifacts=$artifacts, plan=$planId")
+        PendingOpen.request(sessionId, artifacts, planId)
     }
 }
 

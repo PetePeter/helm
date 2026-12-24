@@ -47,6 +47,8 @@ fun rememberDictation(
     draft: TextFieldValue,
     onDraft: (TextFieldValue) -> Unit,
     onSubmit: (String) -> Unit,
+    /** True where the receiver can change by itself: the words go where they were meant at the press. */
+    submitAsPressed: Boolean = false,
 ): DictationHandle {
     val context = LocalContext.current
     val controller = remember { SpeechController(AndroidSpeechEngine(context)) }
@@ -60,6 +62,7 @@ fun rememberDictation(
     val currentOnSubmit by rememberUpdatedState(onSubmit)
 
     var anchor by remember { mutableStateOf<Dictation?>(null) }
+    var pressedSubmit by remember { mutableStateOf<((String) -> Unit)?>(null) }
     var pressedAt by remember { mutableStateOf(0L) }
     val scope = rememberCoroutineScope()
     var tail by remember { mutableStateOf<Job?>(null) }
@@ -76,7 +79,7 @@ fun rememberDictation(
         val next = held.with(voice.transcript)
         if (voice.phase == VoicePhase.Captured) {
             anchor = null
-            currentOnSubmit(next.text.trim())
+            (pressedSubmit ?: currentOnSubmit)(next.text.trim())
         } else {
             currentOnDraft(TextFieldValue(next.text, TextRange(next.caret)))
         }
@@ -104,6 +107,7 @@ fun rememberDictation(
                     selectionStart = currentDraft.selection.start,
                     selectionEnd = currentDraft.selection.end,
                 )
+                pressedSubmit = if (submitAsPressed) currentOnSubmit else null
                 controller.start()
             }
         },

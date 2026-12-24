@@ -42,6 +42,14 @@ class AlertBundleTest {
     }
 
     @Test
+    fun `a newest plan answer opens that plan`() {
+        assertEquals(
+            PendingOpen.Target("bravo", artifacts = false, planId = "p1"),
+            AlertBundle.open(listOf(row("alpha", 100), summary, row("bravo", 200).copy(planId = "p1")))?.target,
+        )
+    }
+
+    @Test
     fun `without a chat row there is no target and the summary has to go`() {
         assertNull(AlertBundle.open(listOf(linked, summary)))
         assertTrue(AlertBundle.isAbandoned(listOf(linked, summary)))

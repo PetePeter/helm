@@ -136,6 +136,8 @@ tasks.withType<Test>().configureEach {
     // The design system is only enforceable if a test can read the sources it
     // governs; see NoRawColorLiteralTest.
     systemProperty("helm.android.src.dir", file("src/main/kotlin").absolutePath)
+    // People have the same colours on both screens; see PlanPersonColorsTest.
+    systemProperty("helm.plan.colors.file", rootProject.file("../renderer/plans/plan-person-colors.ts").absolutePath)
 }
 
 /**

@@ -9,6 +9,7 @@ import com.potatomotato.helm.ui.components.HomeTabHistory
 import com.potatomotato.helm.ui.components.SessionTab
 import com.potatomotato.helm.ui.control.SessionActionDialogState
 import com.potatomotato.helm.ui.plans.PlanSpawn
+import com.potatomotato.helm.ui.plans.chat.PlanTab
 import com.potatomotato.helm.ui.sessions.SessionListFilter
 import com.potatomotato.helm.ui.sessions.SessionRows
 
@@ -85,6 +86,8 @@ internal class HelmHomeState {
     var chosenProjectId by mutableStateOf<String?>(null)
     var openWalkthroughId by mutableStateOf<String?>(null)
     var openPlanId by mutableStateOf<String?>(null)
+    /** Which part of the open plan is showing. Saved, so rotation keeps it. */
+    var planTab by mutableStateOf(PlanTab.Chat)
     /** The open session's to-do sheet is up. */
     var todosSheetOpen by mutableStateOf(false)
     /** Confirm, rename and CLI picker for the open session. */
@@ -127,12 +130,13 @@ internal class HelmHomeState {
     }
 
     /** A notification chooses its requested session tab and always returns to the thread surface. */
-    fun openNotification(sessionId: String, artifacts: Boolean) {
+    fun openNotification(sessionId: String, artifacts: Boolean, planId: String? = null) {
         broadcastOpen = false
         // Drawn over every destination: left open, it would hide the chat the tap asked for.
         openWalkthroughId = null
         // Also when it is the open chat's own notification: they cover that chat.
         dismissSessionOverlays()
+        if (planId != null) return openPlanFromTask(planId, sessionId)
         selectedSessionId = sessionId
         sessionTab = if (artifacts) SessionTab.Artifacts else SessionTab.Chat
         destination = Destination.Thread
@@ -196,8 +200,7 @@ internal class HelmHomeState {
     /** Keep task plan links' optional session selection distinct from chat entry. */
     fun openPlanFromTask(planId: String, builderSessionId: String?) {
         if (builderSessionId != null) selectedSessionId = builderSessionId
-        openPlanId = planId
-        destination = Destination.PlanDetail
+        openPlan(planId)
     }
 
     /** Keep a drag-selected target when present; otherwise use the adjacent listed session. */
@@ -318,6 +321,7 @@ internal class HelmHomeState {
 
     fun openPlan(planId: String) {
         openPlanId = planId
+        planTab = PlanTab.Chat
         destination = Destination.PlanDetail
     }
 
@@ -360,7 +364,7 @@ internal class HelmHomeState {
                     it.collapsedSessionGroups.sorted().joinToString("\u0000"), it.sessionListFilter.name,
                     it.factoryReturn?.sessionId.orEmpty(), it.factoryReturn?.sessionTab?.name.orEmpty(),
                     it.factoryReturn?.homeTab?.name.orEmpty(), it.openWalkthroughId.orEmpty(),
-                    if (it.broadcastOpen) "1" else "0",
+                    if (it.broadcastOpen) "1" else "0", it.planTab.name,
                 )
             },
             restore = { saved ->
@@ -384,6 +388,7 @@ internal class HelmHomeState {
                     sessionListFilter = SessionListFilter.entries.firstOrNull { it.name == saved[19] } ?: SessionListFilter.All
                     openWalkthroughId = saved.getOrNull(23)?.ifEmpty { null }
                     broadcastOpen = saved.getOrNull(24) == "1"
+                    planTab = PlanTab.entries.firstOrNull { it.name == saved.getOrNull(25) } ?: PlanTab.Chat
                     factoryReturn = saved[20].ifEmpty { null }?.let { id ->
                         val returnTab = SessionTab.entries.firstOrNull { it.name == saved[21] } ?: SessionTab.Plans
                         val returnHome = HomeTab.entries.firstOrNull { it.name == saved[22] } ?: HomeTab.Sessions

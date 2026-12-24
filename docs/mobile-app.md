@@ -328,6 +328,37 @@ stays as it was.
 `plan_list` (the full-record list whose 419 KB reply once broke the link) is
 still never called.
 
+### A plan's Chat and Notebook tabs
+
+An open plan has three tabs: **Chat**, **Notebook** and **Plan** (the detail above). It opens on Chat.
+What a message to a plan does, and the calls behind it, are in [plan-chat.md](plan-chat.md); this is the
+phone's side.
+
+- **Who is on it.** A strip above the conversation shows each session's activity dot, its role and the note
+  it works on, with the minutes left before Helm takes it back. A tap picks that session's badge.
+- **Badges** above the message box say where the next message goes: *Everyone*, *Question* or one session.
+  The box names the target, also while there is text in it. The choice stays after sending and is remembered per plan. When the picked
+  session leaves, it goes back to *Everyone*; the text in the box stays and is never sent by itself. Dictated
+  words go to whoever was picked when the mic was pressed, or stay in the box when that changed meanwhile.
+- **Colours.** Helm gives each person a number. `ui/theme/PlanPersonColors.kt` turns it into the same colour
+  as the desktop's `renderer/plans/plan-person-colors.ts`; a test compares the two. Lime is only the user.
+- **Sending.** The bubble shows at once and carries the message's id. When no answer came it stays as *Not
+  sent*, also after a restart of the app. *Send again* uses the same id, so Helm never takes it twice, and a
+  read that already has the id turns the bubble into the entry. *Edit* is offered only when Helm refused it:
+  otherwise the changed text could be a second message.
+- **Reading.** Pages of 30, older ones while scrolling up. A `planChat` notice costs a read only while that
+  plan is on screen, one at a time. If the newest page no longer meets what the phone holds, it starts over
+  from that page instead of showing a gap.
+- **Closed plan:** the conversation stays, the box is gone. The same when the phone lacks the
+  `session_send_text` grant.
+- **Older Helm, or no `plan_get` grant:** the first read is refused and the plan opens as the detail alone.
+  The next link asks again.
+
+The answer of a session is also a chat message with `planId`. Its notification opens the plan, has its own
+row beside the session's ordinary messages, and stays silent while that plan's Chat is on screen. Its reply box writes into the plan's
+conversation, to that session, and takes down only that row. If Helm refuses the reply, the row comes back and the text is in the plan as
+*Not sent*.
+
 ## Artifacts — reading, writing, downloading
 
 The desktop's `artifact_*` tools are unreachable from a phone: they address the
@@ -556,7 +587,8 @@ a row that had already gone.
 A message appears in the thread and can also raise an Android notification, so
 it is visible when the app is in the background.
 
-Rows are keyed by session and kind, with artifacts also keyed by artifact id.
+Rows are keyed by session and kind, with artifacts also keyed by artifact id
+and answers to a plan by plan id.
 Message and Attention rows can coexist; an Idle or Completion row is suppressed
 while either is showing. Reposting the same row updates it without cancelling a
 different channel, and Android alerts only on its first post. Alert ids start
@@ -612,7 +644,7 @@ cannot be noticed is the silent one.
 Helm's own summary (`AlertBundle`). Without it Android bundles them itself, and a
 tap on that bundle only launches the app: the chat already open stays. A row, an
 expanded row and a heads-up open their own chat. The collapsed bundle opens the
-chat with the newest message, looked up on the shade when the tap arrives,
+chat with the newest message (the plan, when that is an answer to one), looked up on the shade when the tap arrives,
 because Android never says which line was tapped; an older line needs expanding
 first. The link, call and ring notifications stay outside the group.
 

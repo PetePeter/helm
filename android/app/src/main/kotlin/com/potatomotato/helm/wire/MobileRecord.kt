@@ -227,6 +227,8 @@ sealed interface MobileRecord {
         val contextRed: Long? = null,
         /** The user's own notice to many sessions (docs/broadcast.md); absent on a normal message. */
         val broadcast: Boolean = false,
+        /** The message answers what the user wrote to this plan (docs/plan-chat.md); absent on a normal message. */
+        val planId: String? = null,
     ) : MobileRecord
 
     /**

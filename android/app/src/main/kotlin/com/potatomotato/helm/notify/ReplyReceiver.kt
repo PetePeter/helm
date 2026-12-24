@@ -4,6 +4,7 @@ import android.app.RemoteInput
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.potatomotato.helm.data.PlanChatTarget
 import com.potatomotato.helm.link.HelmPairing
 import com.potatomotato.helm.log.HelmLog
 
@@ -39,20 +40,32 @@ class ReplyReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val sessionId = intent.getStringExtra(AndroidNotifications.EXTRA_SESSION_ID).orEmpty()
         val sessionName = intent.getStringExtra(AndroidNotifications.EXTRA_SESSION_NAME).orEmpty()
+        // An answer to a plan is replied to in the plan's conversation, to the session that gave it.
+        val planId = intent.getStringExtra(AndroidNotifications.EXTRA_PLAN_ID)?.ifBlank { null }
         val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(RESULT_KEY)?.toString().orEmpty()
 
-        val delivery = ReplyDelivery(HelmPairing.client.sessions::sendChat)
+        val router = HelmPairing.client.sessions.alerts
+        val delivery = ReplyDelivery { id, body ->
+            if (planId == null) {
+                HelmPairing.client.sessions.sendChat(id, body)
+            } else {
+                // Helm can still say no after the row is gone (the plan was closed, the
+                // session left), so the row comes back. The words stay in the plan.
+                HelmPairing.client.planChat.send(planId, PlanChatTarget.Session(id), sessionName, body) {
+                    router.replyFailed(id, sessionName, planId)
+                }
+            }
+        }
         // The reply text is a PAYLOAD: the outcome and the session are logged,
         // never what the user typed. HelmLog's one rule.
         val outcome = delivery.reply(sessionId, text)
         HelmLog.i(HelmLog.NOTIFY, "reply to $sessionId: $outcome")
 
-        val router = HelmPairing.client.sessions.alerts
         when (outcome) {
             // Android has already collapsed the box into a spinner; taking the
             // row down is what tells the user it went.
-            ReplyOutcome.Sent -> router.replySent(sessionId)
-            ReplyOutcome.Failed -> router.replyFailed(sessionId, sessionName)
+            ReplyOutcome.Sent -> router.replySent(sessionId, planId)
+            ReplyOutcome.Failed -> router.replyFailed(sessionId, sessionName, planId)
             // Nothing was sent and nothing was meant to be. Leaving the row as
             // it stands is the honest outcome of an empty tap.
             ReplyOutcome.Ignored -> Unit

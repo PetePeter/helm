@@ -450,6 +450,7 @@ object MobileEnvelope {
             contextAmber = (record.opt("contextAmber") as? Number)?.toLong(),
             contextRed = (record.opt("contextRed") as? Number)?.toLong(),
             broadcast = record.opt("broadcast") == true,
+            planId = record.string("planId"),
         )
     }
 

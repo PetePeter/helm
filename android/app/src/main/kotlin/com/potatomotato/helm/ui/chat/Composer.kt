@@ -73,20 +73,27 @@ import com.potatomotato.helm.voice.PttKeyBinding
 internal fun Composer(
     draft: TextFieldValue,
     onDraft: (TextFieldValue) -> Unit,
-    swap: ComposerSwap,
+    /** Null where there is no second typing place to hop to. */
+    swap: ComposerSwap?,
     onCall: (() -> Unit)?,
     onAttach: (() -> Unit)?,
     onSend: (String) -> Unit,
     allowEmpty: Boolean = false,
     placeholderRes: Int = R.string.chat_placeholder,
+    /** The placeholder as text, where it names somebody. */
+    placeholder: String = stringResource(placeholderRes),
+    /** False where nobody can be called: the voice circle is then always the mic. */
+    callable: Boolean = true,
     /**
      * False drops the mic/call circle for a plain attach circle. A terminal
      * takes keystrokes, not dictation or a call, but a file path it can use.
      */
     voice: Boolean = true,
+    /** See [rememberDictation]. */
+    submitAsPressed: Boolean = false,
 ) {
     Hairline()
-    val dictation = rememberDictation(draft = draft, onDraft = onDraft, onSubmit = onSend)
+    val dictation = rememberDictation(draft, onDraft, onSubmit = onSend, submitAsPressed = submitAsPressed)
     if (dictation.message != null) ComposerNote(dictation.message)
 
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -107,9 +114,13 @@ internal fun Composer(
                 draft = draft,
                 onDraft = onDraft,
                 onSend = { onSend(draft.text) },
-                placeholderRes = placeholderRes,
+                placeholder = placeholder,
                 modifier = Modifier.weight(1f).heightIn(
-                    min = if (horizontalActions) HelmSize.MicButton else STACKED_CONTROLS_HEIGHT,
+                    min = when {
+                        horizontalActions -> HelmSize.MicButton
+                        swap == null -> TWO_CONTROLS_HEIGHT
+                        else -> STACKED_CONTROLS_HEIGHT
+                    },
                 ),
             )
             ComposerControls(
@@ -119,6 +130,7 @@ internal fun Composer(
                 allowEmpty = allowEmpty,
                 swap = swap,
                 voice = voice,
+                callable = callable,
                 onCall = onCall,
                 onSend = { onSend(draft.text) },
                 onAttach = onAttach,
@@ -133,16 +145,17 @@ private fun ComposerControls(
     dictation: DictationHandle,
     hasText: Boolean,
     allowEmpty: Boolean,
-    swap: ComposerSwap,
+    swap: ComposerSwap?,
     voice: Boolean,
+    callable: Boolean,
     onCall: (() -> Unit)?,
     onSend: () -> Unit,
     onAttach: (() -> Unit)?,
 ) {
     val controls: @Composable () -> Unit = {
-        ComposerSwapButton(swap)
+        if (swap != null) ComposerSwapButton(swap)
         if (voice) {
-            ComposerVoice(dictation = dictation, onCall = onCall)
+            if (callable) ComposerVoice(dictation = dictation, onCall = onCall) else ComposerMic(dictation, onSlideUp = null)
             ComposerSend(hasText = hasText, allowEmpty = allowEmpty, onSend = onSend, onAttach = onAttach)
         } else {
             ComposerAttach(onAttach)
@@ -179,7 +192,7 @@ private fun ComposerDraft(
     draft: TextFieldValue,
     onDraft: (TextFieldValue) -> Unit,
     onSend: () -> Unit,
-    placeholderRes: Int,
+    placeholder: String,
     modifier: Modifier = Modifier,
 ) {
     Box(
@@ -191,7 +204,7 @@ private fun ComposerDraft(
     ) {
         if (draft.text.isEmpty()) {
             Text(
-                text = stringResource(placeholderRes),
+                text = placeholder,
                 color = HelmColors.Faint,
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -509,6 +522,7 @@ private val HOLD_ARROW_RISE = 18.dp
  * height, so the box and the controls beside it always read as one block.
  */
 private val STACKED_CONTROLS_HEIGHT = HelmSize.MicButton * 3 + HelmSpacing.Sm * 2
+private val TWO_CONTROLS_HEIGHT = HelmSize.MicButton * 2 + HelmSpacing.Sm
 private val HORIZONTAL_COMPOSER_MIN_WIDTH = 480.dp
 
 /** How far the listening halo reaches past the mic at full loudness. */

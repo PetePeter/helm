@@ -7,6 +7,7 @@ import com.potatomotato.helm.data.SessionAction
 import com.potatomotato.helm.ui.components.HomeTab
 import com.potatomotato.helm.ui.components.SessionTab
 import com.potatomotato.helm.ui.plans.PlanSpawn
+import com.potatomotato.helm.ui.plans.chat.PlanTab
 import com.potatomotato.helm.ui.sessions.SessionListFilter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -146,6 +147,25 @@ class HelmHomeStateTest {
         todosSheetOpen = true
         val all = Capabilities.Known(SessionAction.entries.map { it.tool }.toSet())
         actionDialogs.select(sessionActions(keepWarm = false, frozen = false, capabilities = all).entry(SessionAction.Close))
+    }
+
+    @Test
+    fun `a plan answer's notification opens that plan on its chat, and rotation keeps the tab`() {
+        val state = populatedState()
+        state.planTab = PlanTab.Plan
+        state.openWalkthroughId = "tour"
+        state.todosSheetOpen = true
+
+        state.openNotification("notified", artifacts = false, planId = "p1")
+        assertEquals("p1", state.openPlanId)
+        assertEquals(Destination.PlanDetail, state.destination)
+        assertEquals(PlanTab.Chat, state.planTab)
+        assertNull("it would hide the plan", state.openWalkthroughId)
+        assertFalse(state.todosSheetOpen)
+
+        state.planTab = PlanTab.Notebook
+        val saved = with(HelmHomeState.Saver) { SaverScope { true }.save(state) }
+        assertEquals(PlanTab.Notebook, HelmHomeState.Saver.restore(saved!!)?.planTab)
     }
 
     @Test

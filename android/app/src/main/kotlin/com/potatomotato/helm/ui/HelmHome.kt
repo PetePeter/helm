@@ -416,6 +416,8 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
             cleanupState = cleanupState,
             timeState = timeState,
             userTasks = client.userTasks,
+            planChat = client.planChat,
+            alerts = client.sessions.alerts,
             timeAsk = timeAsk,
             artifactList = artifactList,
             chat = PhoneChatState(

@@ -71,7 +71,7 @@ class AndroidNotifications(private val context: Context) : NotificationPort {
      */
     override fun replyFailed(alert: Alert) {
         val builder = builderFor(alert)
-            .setContentText(context.getString(R.string.reply_not_sent))
+            .setContentText(context.getString(if (alert.planId == null) R.string.reply_not_sent else R.string.plan_chat_reply_not_sent))
             .addAction(replyAction(alert))
 
         show(alert, builder.build())
@@ -160,6 +160,7 @@ class AndroidNotifications(private val context: Context) : NotificationPort {
             .setAction("${REPLY_ACTION}.${alert.sessionId}")
             .putExtra(EXTRA_SESSION_ID, alert.sessionId)
             .putExtra(EXTRA_SESSION_NAME, alert.sessionName)
+            .putExtra(EXTRA_PLAN_ID, alert.planId)
 
         val pending = PendingIntent.getBroadcast(
             context,
@@ -208,6 +209,7 @@ class AndroidNotifications(private val context: Context) : NotificationPort {
     private fun target(alert: Alert): Bundle = Bundle().apply {
         putString(EXTRA_SESSION_ID, alert.sessionId)
         if (alert.kind == AlertKind.Artifact) putBoolean(EXTRA_ARTIFACTS, true)
+        if (alert.planId != null) putString(EXTRA_PLAN_ID, alert.planId)
     }
 
     /** Names no session: which one is newest is looked up when the tap arrives. */
@@ -247,6 +249,7 @@ class AndroidNotifications(private val context: Context) : NotificationPort {
                     postedAtMs = it.postTime,
                     sessionId = it.notification.extras.getString(EXTRA_SESSION_ID),
                     artifacts = it.notification.extras.getBoolean(EXTRA_ARTIFACTS, false),
+                    planId = it.notification.extras.getString(EXTRA_PLAN_ID),
                 )
             }
 
@@ -259,6 +262,9 @@ class AndroidNotifications(private val context: Context) : NotificationPort {
 
         /** True when the tap wants the session's ARTIFACTS, not its thread. */
         const val EXTRA_ARTIFACTS = "com.potatomotato.helm.OPEN_ARTIFACTS"
+
+        /** The plan a message answers: the tap opens it and the reply goes there. */
+        const val EXTRA_PLAN_ID = "com.potatomotato.helm.OPEN_PLAN"
 
         /** The session a reply belongs to. Read by [ReplyReceiver]. */
         const val EXTRA_SESSION_NAME = "com.potatomotato.helm.SESSION_NAME"

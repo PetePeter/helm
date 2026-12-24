@@ -88,7 +88,7 @@ internal fun HelmHomeEffects(client: HelmClient, appContext: Context, state: Hel
     // event Helm reported, never something an agent said.
     val tapped by PendingOpen.target.collectAsState()
     LaunchedEffect(tapped) {
-        PendingOpen.consume()?.let { target -> home.openNotification(target.sessionId, target.artifacts) }
+        PendingOpen.consume()?.let { target -> home.openNotification(target.sessionId, target.artifacts, target.planId) }
     }
 
     // Keep chat unread state aligned with the session content on screen. The

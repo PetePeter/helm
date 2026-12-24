@@ -1,5 +1,6 @@
 package com.potatomotato.helm.notify
 
+import com.potatomotato.helm.wire.MobileEnvelope
 import com.potatomotato.helm.wire.MobileRecord
 import org.junit.Test
 import org.junit.Assert.assertEquals
@@ -370,7 +371,7 @@ class AlertRouterTest {
     fun `a sent reply takes its row down`() {
         router.onMessage(message())
 
-        router.replySent("s1")
+        router.replySent("s1", null)
 
         assertNull(port.showing("s1"))
     }
@@ -380,7 +381,7 @@ class AlertRouterTest {
         router.onMessage(message())
         router.onMessage(message(sessionId = "s2", sessionName = "two"))
 
-        router.replySent("s1")
+        router.replySent("s1", null)
 
         assertEquals("two", port.showing("s2")?.sessionName)
     }
@@ -407,7 +408,7 @@ class AlertRouterTest {
     @Test
     fun `a session that was replied to posts cleanly next time`() {
         router.onMessage(message())
-        router.replySent("s1")
+        router.replySent("s1", null)
         port.calls.clear()
 
         router.onAlert(alert(kind = "completion"))
@@ -487,5 +488,30 @@ class AlertRouterTest {
         assertFalse(restored.enabled.value)
         restored.onMessage(message())
         assertTrue("a remembered OFF must survive a restart", port.shade.isEmpty())
+    }
+
+    /** docs/plan-chat.md: the answer is a chat message that belongs to a plan. */
+    @Test
+    fun `an answer to a plan has a row of its own and is silent while that plan is open`() {
+        val answer = MobileEnvelope.decode(
+            """{"v":1,"t":"chat","sessionId":"s1","sessionName":"Bo","text":"Done","at":5,"planId":"p1"}""".toByteArray(),
+        ) as MobileRecord.Chat
+
+        router.onMessage(answer)
+        router.onMessage(answer.copy(planId = null, text = "Something else"))
+        assertEquals(setOf("p1", null), port.shade.values.map { it.planId }.toSet())
+
+        router.viewedPlan("p1")
+        assertEquals(listOf(null), port.shade.values.map { it.planId })
+        router.onMessage(answer)
+        assertEquals(1, port.shade.size)
+
+        router.viewedPlan(null)
+        router.onMessage(answer)
+        router.replySent("s1", "p1")
+        assertEquals("the ordinary message is still unread", listOf(null), port.shade.values.map { it.planId })
+        router.replyFailed("s1", "Bo", "p1")
+        router.replySent("s1", null)
+        assertEquals("p1", port.shade.values.single().planId)
     }
 }

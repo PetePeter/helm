@@ -1,0 +1,130 @@
+package com.potatomotato.helm.ui.plans.chat
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.potatomotato.helm.R
+import com.potatomotato.helm.ble.LinkState
+import com.potatomotato.helm.data.PlanConversation
+import com.potatomotato.helm.link.PlanChatClient
+import com.potatomotato.helm.notify.AlertRouter
+import com.potatomotato.helm.ui.components.LoadNote
+import com.potatomotato.helm.ui.components.TabRow
+import com.potatomotato.helm.ui.plans.labelRes
+import kotlinx.coroutines.awaitCancellation
+
+/** The places one plan has. [Plan] is the plan detail as it always was. */
+enum class PlanTab { Chat, Notebook, Plan }
+
+private val PlanTab.labelRes: Int
+    get() = when (this) {
+        PlanTab.Chat -> R.string.plan_tab_chat
+        PlanTab.Notebook -> R.string.plan_tab_notebook
+        PlanTab.Plan -> R.string.plan_tab_plan
+    }
+
+/**
+ * An open plan: its conversation, its notebook and [detail].
+ *
+ * A Helm without plan conversations, or one that does not let this phone read
+ * them, refuses the first read; then [detail] is the whole screen, as before.
+ * Nothing claims the feature until Helm has answered once.
+ */
+@Composable
+internal fun PlanScreen(
+    planId: String?,
+    tab: PlanTab,
+    onTab: (PlanTab) -> Unit,
+    client: PlanChatClient,
+    alerts: AlertRouter,
+    linkState: LinkState,
+    modifier: Modifier = Modifier,
+    detail: @Composable (Modifier) -> Unit,
+) {
+    if (planId == null) return detail(modifier)
+    val supported by client.state.supported.collectAsState()
+    val plans by client.state.plans.collectAsState()
+    val conversation = plans[planId] ?: client.state.of(planId)
+    val tabs = supported == true || (supported == null && conversation.view != null)
+
+    WatchPlan(client, planId, tab, linkState)
+    ReportViewedPlan(alerts, planId.takeIf { tabs && tab == PlanTab.Chat })
+
+    when {
+        tabs -> Column(modifier = modifier) {
+            TabRow(tabs = PlanTab.entries, selected = tab, labelRes = { it.labelRes }, onSelect = onTab)
+            when (tab) {
+                PlanTab.Chat -> PlanChatTab(planId, conversation, client, linkState, Modifier.weight(1f))
+                PlanTab.Notebook -> PlanNotebookTab(planId, conversation, client, Modifier.weight(1f))
+                PlanTab.Plan -> detail(Modifier.weight(1f))
+            }
+        }
+        supported == null && conversation.viewError == null ->
+            Column(modifier = modifier.fillMaxSize()) { LoadNote(stringResource(R.string.plan_detail_loading)) }
+        else -> detail(modifier)
+    }
+}
+
+/** "3 sessions · Coding", once the conversation has said so. */
+@Composable
+internal fun planSubtitle(client: PlanChatClient, planId: String?): String? {
+    val plans by client.state.plans.collectAsState()
+    val view = planId?.let { plans[it]?.view } ?: return null
+    val status = stringResource(view.plan.status.labelRes)
+    if (view.members.isEmpty()) return status
+    return pluralStringResource(R.plurals.plan_chat_sessions, view.members.size, view.members.size) + " · " + status
+}
+
+/** Reads the visible part on arrival, on every new link and after every notice; nothing while the app is away. */
+@Composable
+private fun WatchPlan(client: PlanChatClient, planId: String, tab: PlanTab, linkState: LinkState) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val linked = linkState == LinkState.Linked
+    // The Plan tab reads the conversation once too: it is how a first visit learns whether there is one.
+    val surface = if (tab == PlanTab.Notebook) PlanChatClient.Surface.Notebook else PlanChatClient.Surface.Chat
+    LaunchedEffect(client, lifecycle, planId, surface, linked) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            client.show(planId, surface)
+            try {
+                awaitCancellation()
+            } finally {
+                client.hide()
+            }
+        }
+    }
+}
+
+/** An answer that lands in front of the user needs no notification. */
+@Composable
+private fun ReportViewedPlan(alerts: AlertRouter, planId: String?) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val focused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(alerts, lifecycle, planId, focused) {
+        if (!focused || planId == null) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            alerts.viewedPlan(planId)
+            try {
+                awaitCancellation()
+            } finally {
+                alerts.viewedPlan(null)
+            }
+        }
+    }
+}
+
+/** What to say when there is nothing to show yet. */
+@Composable
+internal fun emptyReason(error: String?): String = error ?: stringResource(R.string.plan_detail_loading)
+
+internal fun PlanConversation.nameOf(sessionId: String): String? =
+    view?.members?.firstOrNull { it.person.sessionId == sessionId }?.person?.name

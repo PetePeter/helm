@@ -80,6 +80,7 @@ class HelmClient(
     sequences: SequenceRepository = SequenceRepository(),
     factories: com.potatomotato.helm.data.FactoryRepository = com.potatomotato.helm.data.FactoryRepository(),
     planWrites: PlanWrites = PlanWrites(),
+    planChats: com.potatomotato.helm.data.PlanChatRepository = com.potatomotato.helm.data.PlanChatRepository(),
     projects: ProjectRepository = ProjectRepository(),
     time: TimeRepository = TimeRepository(),
     userTasks: com.potatomotato.helm.data.UserTaskRepository = com.potatomotato.helm.data.UserTaskRepository(),
@@ -94,6 +95,7 @@ class HelmClient(
     val walkthrough = WalkthroughClient(send)
     val artifacts = ArtifactClient(this, artifacts, uploads, shares, control, chats)
     val plans = PlanClient(this, plans, sequences, planWrites)
+    val planChat = PlanChatClient(this, planChats)
     val workspace = WorkspaceClient(this, capabilities, control, time, projects)
     val userTasks = UserTaskClient(this, userTasks)
     val pcStats = PcStatsClient(this)
@@ -163,6 +165,7 @@ class HelmClient(
         // keep a revoked action looking available.
         workspace.capabilities.forget()
         broadcast.onLinkLost()
+        planChat.state.linkLost()
         pcStats.onLinkLost()
         // Same reasoning for why the list is empty: a denial belonged to the link
         // that carried it. Held sessions stay — only the explanation is dropped.
@@ -233,6 +236,7 @@ class HelmClient(
             is MobileRecord.Walkthrough -> walkthrough.receive(record)
             is MobileRecord.Changes -> when (record.kind) {
                 USER_TASKS_CHANGE_KIND -> userTasks.onChanged()
+                PLAN_CHAT_CHANGE_KIND -> planChat.onChanged()
                 else -> sessions.onChanges(record)
             }
 
@@ -439,6 +443,9 @@ class HelmClient(
 
         /** The `changes` kind for the User Tasks board; `USER_TASKS_CHANGE_KIND` on the desktop. */
         internal const val USER_TASKS_CHANGE_KIND = "userTasks"
+
+        /** The `changes` kind for plan conversations and notebooks; `PLAN_CHAT_CHANGE_KIND` on the desktop. */
+        internal const val PLAN_CHAT_CHANGE_KIND = "planChat"
         internal const val RING_KIND = "ring"
         internal const val TRANSFER_KIND = "transfer"
         internal const val METHOD_DIRECTORY_LIST = "directory_list"

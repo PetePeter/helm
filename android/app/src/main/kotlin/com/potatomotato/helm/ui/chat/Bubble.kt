@@ -92,12 +92,7 @@ internal fun Bubble(
 
     // The mockup's asymmetric tail: the corner nearest the speaker is pulled in
     // (5dp vs the 16dp rest), which is what says who the bubble grew out of.
-    val shape = RoundedCornerShape(
-        topStart = HelmRadius.Lg,
-        topEnd = HelmRadius.Lg,
-        bottomStart = if (fromPhone) HelmRadius.Lg else BUBBLE_TAIL,
-        bottomEnd = if (fromPhone) BUBBLE_TAIL else HelmRadius.Lg,
-    )
+    val shape = bubbleShape(fromPhone)
 
     Row(
         modifier = Modifier
@@ -250,10 +245,21 @@ private fun BroadcastLabel(color: Color) {
     )
 }
 
+/** The corner nearest the speaker is pulled in. */
+internal fun bubbleShape(mine: Boolean) = RoundedCornerShape(
+    topStart = HelmRadius.Lg,
+    topEnd = HelmRadius.Lg,
+    bottomStart = if (mine) HelmRadius.Lg else BUBBLE_TAIL,
+    bottomEnd = if (mine) BUBBLE_TAIL else HelmRadius.Lg,
+)
+
 @Composable
-private fun BubbleNote(textRes: Int, color: Color) {
+private fun BubbleNote(textRes: Int, color: Color) = BubbleNote(stringResource(textRes), color)
+
+@Composable
+internal fun BubbleNote(text: String, color: Color) {
     Text(
-        text = stringResource(textRes),
+        text = text,
         color = color,
         style = MaterialTheme.typography.labelMedium,
         modifier = Modifier.padding(top = HelmSpacing.Xs, start = HelmSpacing.Sm, end = HelmSpacing.Sm),
@@ -285,7 +291,7 @@ internal fun BubbleAction(glyphRes: Int, labelRes: Int, color: Color, onClick: (
 }
 
 /** A bubble never spans the full width: the gutter is what says who is talking. */
-private const val BUBBLE_WIDTH_FRACTION = 0.75f
+internal const val BUBBLE_WIDTH_FRACTION = 0.75f
 
 /** Accent wash behind a selected row: visible on true black, text still readable. */
 private const val SELECTED_TINT = 0.16f
