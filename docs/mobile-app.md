@@ -50,6 +50,7 @@ removes.
   Back from a chat the list stands where it was left; one row that moved meanwhile does not take the
   list along (`SessionListPlace`). A reconnect replaces the home screen for a moment; `PairingGate` keeps
   the open chat and the list's place through it.
+  A huddle's workers are one row ([below](#a-huddle-in-the-session-list)).
 - **PC stats** — a row directly under the Sessions header (`ui/sessions/PcStatsRow.kt`): how busy the
   linked PC is, not the phone ([pc-stats.md](pc-stats.md)). CPU and RAM with a graph of the last 2 hours,
   each local disk with its percent only. A missing slot in a graph stays empty; a real 0 gets a sliver.
@@ -336,6 +337,22 @@ stays as it was.
 `plan_list` (the full-record list whose 419 KB reply once broke the link) is
 still never called.
 
+### A huddle in the session list
+
+While two or more workers of a [huddle](software-factory.md#huddles-several-workers-on-one-plan) are listed, they are one
+row at the lead's place: the plan's title, "Huddle, 3 workers", and by name who waits for an answer, is out of quota or
+is frozen. The desktop says who is in it (`huddle` on each worker's `session_list` row, `RowEntry.Huddle` here); without
+it, as from an older Helm, every worker has its own row.
+
+- **A tap or a long press** opens the plan's Chat tab. No session is selected behind it, so Back goes to the list at its
+  place and no key or action can hit one of the workers.
+- **One stop** for swipes, the pickers and the keyboard (`ListStops`). From a worker's own chat the huddle is where the swipe starts.
+- **Unread** is the sum of its workers. An answer in the plan already counts there, once. Seeing the plan's Chat reads only its
+  answers (`ChatRepository.readingPlan`); a worker's other messages stay unread until its own chat is opened.
+- **Names.** A worker Helm named after the plan ("P-7 title (huddle 2)") is "P-7 (huddle 2)" in the row and in the plan's tabs, where the
+  title is already on the screen (`nameBesideTitle`, the desktop's rule). Its own chat and the actions show the full name.
+- **When it ends** the last worker has a normal row again. An open chat stays open, also when the session behind it is gone.
+
 ### A plan's Chat, Terminal and Notebook tabs
 
 An open plan has four tabs: **Chat**, **Terminal**, **Notebook** and **Plan** (the detail above). It opens on Chat.
@@ -343,13 +360,15 @@ What a message to a plan does, and the calls behind it, are in [plan-chat.md](pl
 phone's side.
 
 - **Who is on it.** A strip above the conversation shows each session's activity dot, its role and the note
-  it works on, with the minutes left before Helm takes it back. A tap picks that session's badge.
+  it works on, with the minutes left before Helm takes it back, or that it waits for an answer. A tap offers *Message* (picks its
+  badge), *Own chat* with its unread count, and *Actions*; a long press goes straight to the actions. The last two
+  need the session in the phone's list. Back from either returns here, also when that session was closed.
 - **Badges** above the message box say where the next message goes: *Everyone*, *Question* or one session.
   The box names the target, also while there is text in it. The choice stays after sending and is remembered per plan. When the picked
   session leaves, it goes back to *Everyone*; the text in the box stays and is never sent by itself. Dictated
   words go to whoever was picked when the mic was pressed, or stay in the box when that changed meanwhile.
 - **Terminal** shows the live terminal of the session picked in the strip, with the same screen, keys and
-  message box as a session's own Terminal tab. The pick is the one Chat uses. Keys go to the session on screen;
+  message box as a session's own Terminal tab. The pick is the one Chat uses; over the terminal a tap only picks. Keys go to the session on screen;
   what was typed but not sent is dropped when you pick another. It is read only while the tab shows. When the
   session leaves the plan, the tab asks for another pick.
 - **Notebook.** A dead end also says where it holds. A tap on a note shows the rest of it.

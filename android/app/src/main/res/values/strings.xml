@@ -827,6 +827,14 @@
     <string name="plan_terminal_pick">Pick a session above to see its terminal.</string>
     <string name="plan_terminal_placeholder">Type into %1$s’s terminal</string>
     <string name="plan_chat_huddle">Huddle, %1$d workers</string>
+    <string name="huddle_awaits_answer">%1$s waits for an answer</string>
+    <string name="huddle_out_of_quota">%1$s is out of quota</string>
+    <string name="huddle_frozen">%1$s is frozen</string>
+    <string name="plan_member_message">Message</string>
+    <string name="plan_member_own_chat">Own chat</string>
+    <string name="plan_member_own_chat_unread">Own chat, %1$s unread</string>
+    <string name="plan_member_actions">Actions</string>
+    <string name="plan_member_awaits_answer">Waits for an answer</string>
     <plurals name="plan_chat_sessions">
         <item quantity="one">%d session</item>
         <item quantity="other">%d sessions</item>

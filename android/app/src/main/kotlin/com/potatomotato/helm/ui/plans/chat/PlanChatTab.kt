@@ -39,6 +39,7 @@ internal fun PlanChatTab(
     conversation: PlanConversation,
     client: PlanChatClient,
     linkState: LinkState,
+    links: PlanSessionLinks,
     modifier: Modifier = Modifier,
 ) {
     val view = conversation.view
@@ -63,7 +64,7 @@ internal fun PlanChatTab(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        PlanPeopleStrip(view.members, if (writable) conversation.target else PlanChatTarget.Everyone, now, pick)
+        PlanPeopleStrip(view.members, if (writable) conversation.target else PlanChatTarget.Everyone, now, links, pick.takeIf { writable })
         Box(modifier = Modifier.weight(1f)) {
             if (view.entries.isEmpty() && conversation.sends.isEmpty()) {
                 LoadNote(stringResource(if (view.plan.open) R.string.plan_chat_empty else R.string.plan_chat_empty_closed))

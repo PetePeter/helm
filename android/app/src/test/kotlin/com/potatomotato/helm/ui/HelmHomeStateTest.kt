@@ -9,6 +9,7 @@ import com.potatomotato.helm.ui.components.SessionTab
 import com.potatomotato.helm.ui.plans.PlanSpawn
 import com.potatomotato.helm.ui.plans.chat.PlanTab
 import com.potatomotato.helm.ui.sessions.SessionListFilter
+import com.potatomotato.helm.ui.sessions.SessionRows
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -677,5 +678,93 @@ class HelmHomeStateTest {
         state.selectSession("s2")
 
         assertEquals(null, state.watchedTerminalSessionId)
+    }
+
+    private fun HelmHomeState.place() = Triple(destination, selectedSessionId, openPlanId.takeIf { destination == Destination.PlanDetail })
+    private val sharedChat = Triple(Destination.PlanDetail, null, "p1")
+    private fun inHuddle() = HelmHomeState().apply {
+        selectSession("before")
+        openStop(SessionRows.huddleKey("p1"))
+    }
+
+    @Test
+    fun `a huddle opens its shared chat, a worker's own chat goes back there, and then the list`() {
+        val state = inHuddle()
+        assertEquals(sharedChat, state.place())
+        assertEquals(PlanTab.Chat, state.planTab)
+
+        state.openFromPlan("w2", actions = false)
+        assertEquals(Triple(Destination.Thread, "w2", null), state.place())
+        // The sheet of an open chat closes onto that chat, also after a rotation.
+        state.navigateTo(Destination.Sheet)
+        val restored = roundTrip(state)
+        restored.toThread()
+        assertEquals(Triple(Destination.Thread, "w2", null), restored.place())
+
+        restored.leaveSession()
+        assertEquals(sharedChat, restored.place())
+        restored.toThread()
+        assertEquals(Triple(Destination.Thread, null, null), restored.place())
+    }
+
+    @Test
+    fun `actions opened from the shared chat close onto it, but a call stays in the session's chat`() {
+        val state = inHuddle()
+        state.openFromPlan("w2", actions = true)
+        assertEquals(Destination.Sheet, state.destination)
+        val restored = roundTrip(state)
+        restored.toThread()
+        assertEquals(sharedChat, restored.place())
+
+        restored.openFromPlan("w2", actions = true)
+        applyPhoneSheetAction(restored, SessionAction.Call, "w2", 50, { _, _ -> }, {})
+        assertEquals(Triple(Destination.Thread, "w2", null), restored.place())
+    }
+
+    @Test
+    fun `a worker that is closed or gone never closes the shared chat, and is not brought back`() {
+        val closed = inHuddle()
+        closed.openFromPlan("w2", actions = true)
+        closed.leaveClosedSession()
+        assertEquals(sharedChat, closed.place())
+
+        val gone = inHuddle()
+        gone.openFromPlan("w2", actions = false)
+        gone.clearMissingSession(isSelectedSessionPresent = false, sessionsNotEmpty = true)
+        assertEquals(sharedChat, gone.place())
+
+        // A notification had selected the worker behind the plan, and its own chat was opened from there.
+        val notified = HelmHomeState()
+        notified.openNotification("w2", artifacts = false, planId = "p1")
+        notified.openFromPlan("w2", actions = false)
+        notified.clearMissingSession(isSelectedSessionPresent = false, sessionsNotEmpty = true)
+        assertEquals(sharedChat, roundTrip(notified).place())
+
+        val behind = HelmHomeState()
+        behind.openNotification("w2", artifacts = false, planId = "p1")
+        behind.clearMissingSession(isSelectedSessionPresent = false, sessionsNotEmpty = true)
+        assertEquals(sharedChat, behind.place())
+    }
+
+    @Test
+    fun `a swipe can land on a huddle, and choosing another session forgets the way back to it`() {
+        val state = HelmHomeState().apply { selectSession("a") }
+        assertTrue(state.swipeSession(listOf("a", SessionRows.huddleKey("p1"), "b"), "a", step = 1, canSwipe = true))
+        assertEquals(sharedChat, state.place())
+
+        state.openFromPlan("w2", actions = false)
+        state.swipeSession(listOf(SessionRows.huddleKey("p1"), "b"), SessionRows.huddleKey("p1"), step = 1, canSwipe = true)
+        state.leaveSession()
+        assertEquals(Triple(Destination.Thread, null, null), state.place())
+    }
+
+    @Test
+    fun `state saved before the way back to a plan existed still restores`() {
+        val saved = HelmHomeState.Saver.run { SaverScope { true }.save(inHuddle().apply { openFromPlan("w2", actions = false) }) } as List<String>
+
+        val restored = HelmHomeState.Saver.restore(saved.take(28))!!
+
+        assertEquals("w2", restored.selectedSessionId)
+        assertFalse(restored.returnsToPlan)
     }
 }

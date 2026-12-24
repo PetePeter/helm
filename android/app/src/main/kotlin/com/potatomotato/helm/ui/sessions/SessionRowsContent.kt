@@ -42,7 +42,8 @@ internal fun SessionRowsContent(
     collapsedGroups: Set<String>,
     selectedId: String?,
     onToggleGroup: (String) -> Unit,
-    onOpen: (HelmSession) -> Unit,
+    /** A session's id, or a huddle's stop id ([SessionRows.huddleKey]). */
+    onOpen: (String) -> Unit,
     onLongPress: (HelmSession) -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
@@ -63,7 +64,7 @@ internal fun SessionRowsContent(
             ?.let { listState.requestScrollToItem(it, offset) }
     }
     LaunchedEffect(selectedId, rows) {
-        rows.indexOfFirst { it is RowEntry.Session && it.session.id == selectedId }
+        rows.indexOfFirst { it.isAt(selectedId) }
             .takeIf { it >= 0 }
             ?.let { listState.animateScrollToItem(it) }
     }
@@ -81,18 +82,36 @@ internal fun SessionRowsContent(
                         unreadCount = unread[entry.session.id] ?: 0,
                         context = if (compact) null else contextHistories[entry.session.id],
                         nowMs = nowMs,
-                        selected = entry.session.id == selectedId,
+                        selected = entry.isAt(selectedId),
                         compact = compact,
                         depth = entry.depth,
                         role = entry.role,
                         progress = if (compact) null else SessionProgress.of(entry.session, factories, nowMs),
-                        onClick = { onOpen(entry.session) },
+                        onClick = { onOpen(entry.listKey) },
                         onLongClick = { onLongPress(entry.session) },
+                    )
+                }
+
+                is RowEntry.Huddle -> item(key = entry.listKey) {
+                    HuddleRow(
+                        row = entry,
+                        unreadCount = entry.unread(unread),
+                        nowMs = nowMs,
+                        selected = entry.isAt(selectedId),
+                        compact = compact,
+                        onOpen = { onOpen(entry.listKey) },
                     )
                 }
             }
         }
     }
+}
+
+/** Whether [selectedId], a session or a stop, is this row. */
+private fun RowEntry.isAt(selectedId: String?): Boolean = when (this) {
+    is RowEntry.Header -> false
+    is RowEntry.Session -> listKey == selectedId
+    is RowEntry.Huddle -> listKey == selectedId || workers.any { it.id == selectedId }
 }
 
 @Composable

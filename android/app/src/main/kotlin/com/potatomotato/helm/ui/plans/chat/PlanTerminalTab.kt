@@ -31,7 +31,7 @@ internal fun PlanTerminalTab(
         return
     }
     Column(modifier = modifier.fillMaxSize()) {
-        PlanPeopleStrip(view.members, conversation.target, rememberNow()) { client.state.pick(planId, it) }
+        PlanPeopleStrip(view.members, conversation.target, rememberNow(), links = null) { client.state.pick(planId, it) }
         Box(modifier = Modifier.weight(1f)) {
             val picked = conversation.picked?.person
             when {

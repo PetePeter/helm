@@ -168,12 +168,17 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
     val unfilteredSessions = remember(sessions) { withoutOperator(sessions) }
     val filter = homeState.sessionListFilter
     val listedSessions = remember(unfilteredSessions, filter) { SessionRows.filter(unfilteredSessions, filter) }
-    val listedSessionIds = remember(listedSessions, homeState.collapsedSessionGroups) {
-        SessionRows.navigationOrder(listedSessions, homeState.collapsedSessionGroups)
+    val stops = remember(listedSessions, homeState.collapsedSessionGroups) {
+        SessionRows.stops(listedSessions, homeState.collapsedSessionGroups)
     }
+    val stopUnread = remember(stops, unreadCounts) { stops.unread(unreadCounts) }
     // Left/right swipes cycle only sessions with a message waiting (the user's call).
-    val swipeSessionIds = remember(listedSessionIds, unreadCounts, homeState.selectedSessionId) {
-        SessionRows.swipeOrder(listedSessionIds, homeState.selectedSessionId, unreadCounts)
+    val swipeStops = remember(stops, stopUnread, homeState.selectedSessionId) {
+        SessionRows.swipeOrder(stops.ids, homeState.selectedSessionId?.let(stops::of), stopUnread)
+    }
+    // A swipe that lands on a huddle takes its chat off screen in mid-animation.
+    LaunchedEffect(homeState.destination) {
+        if (homeState.destination != Destination.Thread) sessionSwipeOffset.snapTo(0f)
     }
     val sessionFilterUi = SessionListFilterUi(
         filter = filter,
@@ -386,8 +391,9 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
             threads = threads,
             pulls = pulls,
             listedSessions = listedSessions,
-            listedSessionIds = listedSessionIds,
-            swipeSessionIds = swipeSessionIds,
+            stops = stops,
+            stopUnread = stopUnread,
+            swipeStops = swipeStops,
             sessionFilter = sessionFilterUi,
             contextHistories = contextHistories,
             linkState = linkState,
@@ -417,6 +423,7 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
             timeState = timeState,
             userTasks = client.userTasks,
             planChat = client.planChat,
+            onReadingPlan = client.sessions.chats::readingPlan,
             alerts = client.sessions.alerts,
             timeAsk = timeAsk,
             artifactList = artifactList,
@@ -462,7 +469,8 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
                 artifactRead = artifactRead,
                 edit = edit,
                 uploadStates = uploadStates,
-                swipeSessionIds = swipeSessionIds,
+                stops = stops,
+                swipeStops = swipeStops,
                 pickHomeTab = pickHomeTab,
                 taskLinks = taskLinks,
                 spawnForPlan = spawnForPlan,

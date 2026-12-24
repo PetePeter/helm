@@ -5,6 +5,7 @@ import com.potatomotato.helm.data.HelmPlanSequence
 import com.potatomotato.helm.data.PlanWrite
 import com.potatomotato.helm.link.HelmClient
 import com.potatomotato.helm.ui.plans.chat.PlanScreen
+import com.potatomotato.helm.ui.plans.chat.PlanSessionLinks
 import com.potatomotato.helm.ui.plans.chat.PlanTab
 import com.potatomotato.helm.ui.plans.chat.planSubtitle
 import com.potatomotato.helm.ui.plans.PlanDetailActions
@@ -115,6 +116,13 @@ internal fun PhoneDestinationContent(state: PhoneScaffoldState, actions: PhoneSc
                     client = state.planChat,
                     alerts = state.alerts,
                     linkState = state.linkState,
+                    links = PlanSessionLinks(
+                        sessions = state.sessions.associateBy { it.id },
+                        unread = state.unreadCounts,
+                        onOpenChat = { home.openFromPlan(it, actions = false) },
+                        onOpenActions = { home.openFromPlan(it, actions = true) },
+                    ),
+                    onReading = state.onReadingPlan,
                     modifier = Modifier.weight(1f),
                     terminal = { person ->
                         TerminalScreen(

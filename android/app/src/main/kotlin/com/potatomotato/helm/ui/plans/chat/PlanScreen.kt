@@ -54,6 +54,9 @@ internal fun PlanScreen(
     client: PlanChatClient,
     alerts: AlertRouter,
     linkState: LinkState,
+    links: PlanSessionLinks,
+    /** The plan whose conversation is in front of the user, or null. */
+    onReading: (String?) -> Unit,
     modifier: Modifier = Modifier,
     terminal: @Composable (PlanPerson) -> Unit,
     detail: @Composable (Modifier) -> Unit,
@@ -65,13 +68,13 @@ internal fun PlanScreen(
     val tabs = planTabsShown(supported, conversation)
 
     WatchPlan(client, planId, tab, linkState)
-    ReportViewedPlan(alerts, planId.takeIf { tabs && tab == PlanTab.Chat })
+    ReportViewedPlan(alerts, onReading, planId.takeIf { tabs && tab == PlanTab.Chat })
 
     when {
         tabs -> Column(modifier = modifier) {
             TabRow(tabs = PlanTab.entries, selected = tab, labelRes = { it.labelRes }, onSelect = onTab)
             when (tab) {
-                PlanTab.Chat -> PlanChatTab(planId, conversation, client, linkState, Modifier.weight(1f))
+                PlanTab.Chat -> PlanChatTab(planId, conversation, client, linkState, links, Modifier.weight(1f))
                 PlanTab.Terminal -> PlanTerminalTab(planId, conversation, client, Modifier.weight(1f), terminal)
                 PlanTab.Notebook -> PlanNotebookTab(planId, conversation, client, Modifier.weight(1f))
                 PlanTab.Plan -> detail(Modifier.weight(1f))
@@ -115,19 +118,21 @@ private fun WatchPlan(client: PlanChatClient, planId: String, tab: PlanTab, link
     }
 }
 
-/** An answer that lands in front of the user needs no notification. */
+/** An answer that lands in front of the user needs no notification and is not unread. */
 @Composable
-private fun ReportViewedPlan(alerts: AlertRouter, planId: String?) {
+private fun ReportViewedPlan(alerts: AlertRouter, onReading: (String?) -> Unit, planId: String?) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val focused = LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(alerts, lifecycle, planId, focused) {
         if (!focused || planId == null) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             alerts.viewedPlan(planId)
+            onReading(planId)
             try {
                 awaitCancellation()
             } finally {
                 alerts.viewedPlan(null)
+                onReading(null)
             }
         }
     }

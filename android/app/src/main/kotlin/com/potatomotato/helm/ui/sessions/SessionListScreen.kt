@@ -63,7 +63,8 @@ fun SessionListScreen(
     unread: Map<String, Int>,
     /** Per-session token history for the row graph; absent where no reply carried stats. */
     contextHistories: Map<String, ContextHistory>,
-    onOpen: (HelmSession) -> Unit,
+    /** A session's id, or a huddle's stop id ([SessionRows.huddleKey]). */
+    onOpen: (String) -> Unit,
     /** Long-press acts on a session from the list — see HelmHome for the routing. */
     onLongPress: (HelmSession) -> Unit,
     /** A spawn is already crossing the wire; opening the form would ask for a second. */
@@ -209,7 +210,7 @@ fun SessionSwipePicker(
         collapsedGroups = emptySet(),
         selectedId = selectedId,
         onToggleGroup = {},
-        onOpen = { onSelect(it.id) },
+        onOpen = onSelect,
         onLongPress = {},
         compact = true,
         modifier = modifier,

@@ -3,6 +3,7 @@ package com.potatomotato.helm.ui.sessions
 import com.potatomotato.helm.data.FactoryMembership
 import com.potatomotato.helm.data.FactoryRole
 import com.potatomotato.helm.data.HelmSession
+import com.potatomotato.helm.data.HuddleRecord
 import com.potatomotato.helm.ui.components.SessionState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -246,10 +247,10 @@ class SessionRowsTest {
             f("fm", "fx", role = FactoryRole.FactoryManager),
         )
 
-        assertEquals(listOf("fm", "w1", "n1", "b1"), SessionRows.navigationOrder(sessions, emptySet()))
-        assertEquals(listOf("fm", "w1", "b1"), SessionRows.navigationOrder(sessions, setOf("alpha")))
+        assertEquals(listOf("fm", "w1", "n1", "b1"), SessionRows.stops(sessions, emptySet()).ids)
+        assertEquals(listOf("fm", "w1", "b1"), SessionRows.stops(sessions, setOf("alpha")).ids)
         // Swipe from the factory's last member lands on the first normal row, as drawn.
-        val order = SessionRows.navigationOrder(sessions, emptySet())
+        val order = SessionRows.stops(sessions, emptySet()).ids
         assertEquals("n1", SessionRows.adjacentSessionId(order, "w1", 1))
     }
 
@@ -288,5 +289,97 @@ class SessionRowsTest {
         assertEquals(listOf("b"), order)
         assertEquals(null, SessionRows.adjacentSessionId(order, "b", 1))
         assertEquals(null, SessionRows.adjacentSessionId(order, "b", -1))
+    }
+
+    /** The manager, a lead, two more workers and what one of them spawned; [ids] are the ones the desktop calls a huddle. */
+    private fun factoryWith(vararg ids: String): List<HelmSession> {
+        val record = HuddleRecord("p1", "One plan", ids.toList())
+        return listOf(
+            f("w2", "fx", parent = "sm"),
+            f("sm", "fx", role = FactoryRole.SequenceManager),
+            f("other", "fx", parent = "sm"),
+            f("lead", "fx", parent = "sm"),
+            f("w3", "fx", parent = "sm"),
+            f("child", "fx", parent = "w3"),
+        ).map { if (it.id in ids) it.copy(huddle = record) else it }
+    }
+
+    private fun drawn(sessions: List<HelmSession>) = SessionRows.build(sessions, emptySet()).drop(1).map {
+        when (it) {
+            is RowEntry.Session -> it.session.id to it.depth
+            is RowEntry.Huddle -> it.workers.joinToString("+") { worker -> worker.id } to it.depth
+            is RowEntry.Header -> it.label to -1
+        }
+    }
+
+    @Test
+    fun `a huddle is one row at its lead's place, and what a worker spawned stays under it`() {
+        assertEquals(
+            listOf("sm" to 0, "other" to 1, "lead+w2+w3" to 1, "child" to 2),
+            drawn(factoryWith("lead", "w2", "w3")),
+        )
+    }
+
+    @Test
+    fun `a lead that its own worker spawned does not take the huddle off the list`() {
+        val record = HuddleRecord("p1", "One plan", listOf("lead", "w2"))
+        val sessions = listOf(f("w2", "fx"), f("lead", "fx", parent = "w2")).map { it.copy(huddle = record) }
+
+        assertEquals(listOf("lead+w2" to 0), drawn(sessions))
+    }
+
+    @Test
+    fun `one worker left is a normal row, and so are sessions that only share a plan`() {
+        val oneLeft = factoryWith("lead", "w2").filterNot { it.id == "w2" }
+        assertTrue("lead" to 1 in drawn(oneLeft))
+
+        val samePlan = factoryWith().map { it.copy(currentPlanId = "p1") }
+        assertEquals(6, drawn(samePlan).size)
+    }
+
+    @Test
+    fun `a huddle's row works as soon as one worker does and sums what they said`() {
+        val sessions = factoryWith("lead", "w2").map { if (it.id == "w2") it.copy(activity = SessionState.Active) else it }
+        val row = SessionRows.build(sessions, emptySet()).filterIsInstance<RowEntry.Huddle>().single()
+
+        assertEquals(SessionState.Active, row.activity)
+        assertEquals(3, row.unread(mapOf("lead" to 1, "w2" to 2, "other" to 5)))
+    }
+
+    @Test
+    fun `a swipe takes a huddle as one stop, also from a worker's own chat`() {
+        val stops = SessionRows.stops(factoryWith("lead", "w2", "w3"), emptySet())
+        val huddle = SessionRows.huddleKey("p1")
+        assertEquals(listOf("sm", "other", huddle, "child"), stops.ids)
+
+        val unread = stops.unread(mapOf("lead" to 1, "w3" to 2, "child" to 1, "sm" to 1))
+        assertEquals(3, unread[huddle])
+        val fromOwnChat = SessionRows.swipeOrder(stops.ids, stops.of("w2"), unread)
+        assertEquals(listOf("sm", huddle, "child"), fromOwnChat)
+        assertEquals("child", SessionRows.adjacentSessionId(fromOwnChat, stops.of("w2"), 1))
+        assertEquals("p1", SessionRows.huddlePlanId(huddle))
+        assertEquals(null, SessionRows.huddlePlanId("w2"))
+    }
+
+    @Test
+    fun `the list keeps its place when rows turn into a huddle and back`() {
+        fun keys(sessions: List<HelmSession>) = SessionRows.build(sessions, emptySet()).map { it.listKey }
+        val rest = (1..4).map { s("n$it", "/repo/alpha") }
+        val apart = keys(factoryWith() + rest)
+        val huddled = keys(factoryWith("lead", "w2", "w3") + rest)
+
+        /** The first row on screen after [before] became [after]: the list follows its first row, unless corrected. */
+        fun firstAfter(before: List<String>, after: List<String>, first: Int): String {
+            val visible = (first until first + 4).map { SessionListPlace.VisibleRow(it, before[it]) }
+            val followed = after.indexOf(before[first]).takeIf { it >= 0 } ?: first
+            return after[SessionListPlace.correction(visible, 10, after) ?: followed]
+        }
+
+        // Below the huddle, nothing on screen moves.
+        val n1 = apart.indexOf("n1")
+        assertEquals("n1", firstAfter(apart, huddled, n1))
+        assertEquals("n1", firstAfter(huddled, apart, huddled.indexOf("n1")))
+        // The first row on screen is one that goes into the huddle: the rows after it stay put.
+        assertEquals(SessionRows.huddleKey("p1"), firstAfter(apart, huddled, apart.indexOf("w3")))
     }
 }

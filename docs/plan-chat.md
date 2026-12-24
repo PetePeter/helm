@@ -153,7 +153,8 @@ An answer goes into the chat history of the session that gave it, as a normal ch
 That message is the one notification; the `planChat` notice must stay silent.
 
 - `planId` is the last key of the phone's `chat` record. Older phones ignore it and show a normal message.
-- A phone that knows it opens the plan from the notification.
+- A phone that knows it opens the plan from the notification, and counts the answer as read once the plan's chat was seen
+  ([mobile-app.md](mobile-app.md#a-huddle-in-the-session-list)).
 - Only the answer is copied. The user's message stays in the plan.
 
 ## On the desktop

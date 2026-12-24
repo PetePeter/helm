@@ -50,6 +50,7 @@ internal fun PhoneSessionContent(state: PhoneScaffoldState, actions: PhoneScaffo
     val home = state.homeState
     BackHandler(onBack = actions.session.onBackToList)
     val currentOpenId = open.id
+    val currentStop = state.stops.of(currentOpenId)
     val swipePreviewVisible = home.sessionSwipeDirection == 0 && kotlin.math.abs(state.sessionSwipeOffset.value) > 8f
     val pickerVisible = swipePreviewVisible && home.sessionTab == SessionTab.Chat
     val etas = remember(open) { listOfNotNull(open.eta) }
@@ -61,9 +62,9 @@ internal fun PhoneSessionContent(state: PhoneScaffoldState, actions: PhoneScaffo
         }
         if (pickerVisible) {
             SessionSwipePicker(
-                sessions = state.listedSessions.filter { it.id in state.swipeSessionIds },
+                sessions = state.listedSessions.filter { state.stops.of(it.id) in state.swipeStops },
                 unread = state.unreadCounts,
-                selectedId = home.sessionSwipeTargetId ?: currentOpenId,
+                selectedId = home.sessionSwipeTargetId ?: currentStop,
                 onSelect = home::updateSwipeTarget,
                 modifier = Modifier
                     .fillMaxHeight()
@@ -72,14 +73,14 @@ internal fun PhoneSessionContent(state: PhoneScaffoldState, actions: PhoneScaffo
                     .focusRequester(pickerFocusRequester)
                     .focusable()
                     .onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown || state.swipeSessionIds.isEmpty()) return@onPreviewKeyEvent false
-                        val currentIndex = state.swipeSessionIds.indexOf(home.sessionSwipeTargetId ?: currentOpenId)
+                        if (event.type != KeyEventType.KeyDown || state.swipeStops.isEmpty()) return@onPreviewKeyEvent false
+                        val currentIndex = state.swipeStops.indexOf(home.sessionSwipeTargetId ?: currentStop)
                         val nextIndex = when (event.key) {
                             Key.DirectionUp -> (currentIndex - 1).coerceAtLeast(0)
-                            Key.DirectionDown -> (currentIndex + 1).coerceAtMost(state.swipeSessionIds.lastIndex)
+                            Key.DirectionDown -> (currentIndex + 1).coerceAtMost(state.swipeStops.lastIndex)
                             else -> return@onPreviewKeyEvent false
                         }
-                        home.updateSwipeTarget(state.swipeSessionIds[nextIndex])
+                        home.updateSwipeTarget(state.swipeStops[nextIndex])
                         true
                     },
             )
@@ -104,7 +105,7 @@ internal fun PhoneSessionContent(state: PhoneScaffoldState, actions: PhoneScaffo
         ) { targetSessionId ->
             val targetSession = state.sessions.firstOrNull { it.id == targetSessionId } ?: return@AnimatedContent
             val isIncoming = targetSessionId == currentOpenId
-            val neighbors = SessionRows.unreadNeighbors(state.listedSessionIds, targetSessionId, state.unreadCounts)
+            val neighbors = SessionRows.unreadNeighbors(state.stops.ids, state.stops.of(targetSessionId), state.stopUnread)
             SessionTabScaffold(
                 modifier = Modifier.graphicsLayer {
                     translationX = state.edgeBounce.value + if (home.sessionSwipeDirection == 0 || !isIncoming) state.sessionSwipeOffset.value else 0f

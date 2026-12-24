@@ -183,9 +183,9 @@ internal fun PhoneChatContent(
             if (step == 0) home.updateSwipeTarget(null) else {
                 val rowHeightPx = with(density) { 80.dp.toPx() }
                 val targetIndex = com.potatomotato.helm.ui.sessions.SessionRows.verticalDragTargetIndex(
-                    state.swipeSessionIds, sessionId, step, verticalDeltaPx, rowHeightPx,
+                    state.swipeStops, state.stops.of(sessionId), step, verticalDeltaPx, rowHeightPx,
                 )
-                home.updateSwipeTarget(targetIndex?.let(state.swipeSessionIds::getOrNull))
+                home.updateSwipeTarget(targetIndex?.let(state.swipeStops::getOrNull))
             }
         },
         swipeOffset = state.sessionSwipeOffset,

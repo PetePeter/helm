@@ -209,6 +209,16 @@ class PlanChatClientTest {
     }
 
     @Test
+    fun `workers Helm named after the plan are told apart by what follows its title`() {
+        client.planChat.show(PLAN, Surface.Chat)
+        val names = listOf("P-7 T", "P-7 T (huddle 2)", "P-7 Other work", "Bo T")
+        val people = names.mapIndexed { i, name -> """{"sessionId":"s$i","name":"$name","colour":1,"lead":false,"activity":"idle"}""" }
+        answer("""{"plan":$PLAN_JSON,"more":false,"members":[${people.joinToString(",")}],"entries":[]}""")
+
+        assertEquals(listOf("P-7", "P-7 (huddle 2)", "P-7 Other work", "Bo T"), held.view!!.members.map { it.person.name })
+    }
+
+    @Test
     fun `a full answer is read, and what this build does not know is skipped`() {
         client.planChat.show(PLAN, Surface.Chat)
         val bo = """{"sessionId":"b","name":"Bo","colour":2}"""

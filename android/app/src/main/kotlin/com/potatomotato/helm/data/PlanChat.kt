@@ -131,7 +131,9 @@ object PlanChatWire {
         val plan = plan(json) ?: return WireShape.undecodable("a plan's conversation", "a plan", result)
         return PlanChatView(
             plan = plan,
-            members = json.objects("members").mapNotNull(::member),
+            // The title is on the screen above them, in the strip, the badges and the message box alike.
+            members = json.objects("members").mapNotNull(::member)
+                .map { it.copy(person = it.person.copy(name = nameBesideTitle(it.person.name, plan.title))) },
             entries = json.objects("entries").mapNotNull(::entry),
             more = json.opt("more") == true,
         )

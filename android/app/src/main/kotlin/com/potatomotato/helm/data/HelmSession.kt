@@ -86,7 +86,20 @@ data class HelmSession(
     val todos: List<SessionTodo> = emptyList(),
     /** Software Factory membership; null for a session in no factory (and from an older desktop). */
     val factory: FactoryMembership? = null,
+    /** The huddle this worker is in, the same on every worker of it; null without one and from an older desktop. */
+    val huddle: HuddleRecord? = null,
+    /** The CLI sits on a question or a choice somebody must answer. */
+    val awaitsAnswer: Boolean = false,
 ) {
+    /** Why this session needs a look, most urgent first. */
+    fun alerts(nowMs: Long): List<SessionAlert> = listOfNotNull(
+        SessionAlert.AwaitsAnswer.takeIf { awaitsAnswer },
+        SessionAlert.OutOfQuota.takeIf {
+            listOfNotNull(quotaUsage?.fiveHour, quotaUsage?.weekly).any { it.usedPercent >= 100f && it.resetsAtEpochMs > nowMs }
+        },
+        SessionAlert.Frozen.takeIf { frozen },
+    )
+
     /** Lock / frozen / keep-warm / scheduled, as the desktop row shows them — every one that applies. */
     fun statusIcons(nowMs: Long): String = listOfNotNull(
         "🔒".takeIf { locked },
@@ -125,6 +138,23 @@ data class HelmSession(
 }
 
 enum class CacheStage { Fresh, Expired, Frozen }
+
+enum class SessionAlert { AwaitsAnswer, OutOfQuota, Frozen }
+
+/** Several workers on one plan, as the desktop states it. [sessionIds]: the lead first. */
+data class HuddleRecord(val planId: String, val title: String, val sessionIds: List<String>)
+
+private val PLAN_NUMBER = Regex("^P-\\d+(?= )")
+
+/**
+ * A worker named by Helm is "P-7 <plan title> (huddle 2)". Next to that title it repeats it, and an ellipsis then
+ * cuts off the one part that tells the workers apart; so there it is "P-7 (huddle 2)", as on the desktop. Other names stay.
+ */
+fun nameBesideTitle(name: String, title: String): String {
+    val number = PLAN_NUMBER.find(name)?.value ?: return name
+    val full = "$number $title"
+    return if (title.isNotEmpty() && name.startsWith(full)) number + name.removePrefix(full) else name
+}
 
 /**
  * A session's place in a Software Factory, as the desktop's session_list states it.
@@ -320,6 +350,19 @@ object SessionWire {
             eta = parseEta(summary.optJSONObject("eta")),
             todos = parseTodos(summary.optJSONArray("todos")),
             factory = parseFactory(summary),
+            huddle = parseHuddle(summary.optJSONObject("huddle")),
+            awaitsAnswer = summary.opt("blockedOn") is String || summary.opt("state") == "waiting",
+        )
+    }
+
+    private fun parseHuddle(value: JSONObject?): HuddleRecord? {
+        fun text(key: String) = (value?.opt(key) as? String)?.takeIf { it.isNotBlank() }
+        val planId = text("planId") ?: return null
+        val ids = value?.optJSONArray("sessionIds") ?: return null
+        return HuddleRecord(
+            planId = planId,
+            title = text("title") ?: text("plan") ?: planId,
+            sessionIds = (0 until ids.length()).mapNotNull { ids.opt(it) as? String },
         )
     }
 

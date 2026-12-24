@@ -23,7 +23,7 @@ internal fun dispatchKeyCommand(command: KeyCommand, context: KeyCommandContext)
     when (command) {
         is KeyCommand.Ptt -> Unit // PTT is consumed by KeyboardPttEvents before workspace dispatch.
         is KeyCommand.CycleSessions -> cycleSession(state, command.direction)
-        is KeyCommand.SelectSession -> state.listedSessionIds.getOrNull(command.index)?.let { selectSession(state, it) }
+        is KeyCommand.SelectSession -> state.stops.ids.getOrNull(command.index)?.let { selectSession(state, it) }
         is KeyCommand.RunAction -> state.open?.let { session ->
             val catalogue = sessionActions(
                 keepWarm = session.keepWarm,
@@ -57,9 +57,9 @@ internal fun dispatchKeyCommand(command: KeyCommand, context: KeyCommandContext)
 }
 
 private fun cycleSession(state: PhoneScaffoldState, direction: Int) {
-    val ids = state.listedSessionIds
+    val ids = state.stops.ids
     if (ids.isEmpty()) return
-    val current = ids.indexOf(state.homeState.selectedSessionId)
+    val current = ids.indexOf(state.homeState.selectedSessionId?.let(state.stops::of))
     val next = if (current < 0) {
         if (direction > 0) 0 else ids.lastIndex
     } else {
@@ -68,9 +68,9 @@ private fun cycleSession(state: PhoneScaffoldState, direction: Int) {
     selectSession(state, ids[next])
 }
 
-private fun selectSession(state: PhoneScaffoldState, sessionId: String) {
+private fun selectSession(state: PhoneScaffoldState, stopId: String) {
     showSessionsThread(state)
-    state.homeState.selectSession(sessionId)
+    state.homeState.openStop(stopId)
 }
 
 private fun showSessionsThread(state: PhoneScaffoldState) {

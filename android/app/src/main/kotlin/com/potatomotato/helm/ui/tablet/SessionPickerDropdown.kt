@@ -1,6 +1,7 @@
 package com.potatomotato.helm.ui.tablet
 
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.runtime.Composable
@@ -39,9 +40,10 @@ internal fun SessionPickerDropdown(
             collapsedGroups = collapsed,
             selectedId = selectedId,
             onToggleGroup = { label -> collapsedList = SessionRows.toggle(collapsed, label).toList() },
-            onOpen = { onSelect(it.id) },
+            onOpen = onSelect,
             onLongPress = {},
-            modifier = Modifier.heightIn(max = 540.dp),
+            // A menu asks its content for its natural size, which a lazy list cannot answer: without a fixed one it crashes.
+            modifier = Modifier.size(width = 420.dp, height = 540.dp),
         )
     }
 }

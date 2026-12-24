@@ -172,6 +172,12 @@ class ChatRepository(
     /** The session whose thread is on screen, when there is one. */
     private var readingSessionId: String? = null
 
+    /** The plan whose conversation is on screen, when there is one. */
+    private var readingPlanId: String? = null
+
+    /** Which part of [unreadCounts] was said in which plan. */
+    private var planUnread: Map<PlanUnreadKey, Int> = unread.planCounts()
+
     fun thread(sessionId: String): List<ChatMessage> = _threads.value[sessionId].orEmpty()
 
     /**
@@ -182,6 +188,7 @@ class ChatRepository(
     fun useUnreadStore(store: UnreadStore) {
         unread = store
         _unreadCounts.value = store.counts()
+        planUnread = store.planCounts()
     }
 
     /**
@@ -304,9 +311,25 @@ class ChatRepository(
         if (sessionId != null) markRead(sessionId)
     }
 
+    /**
+     * Which plan's conversation is on screen. An answer given there is also a message in its
+     * session's chat, so seeing it here reads that one, and nothing else that session said.
+     */
+    @Synchronized
+    fun readingPlan(planId: String?) {
+        readingPlanId = planId
+        for ((key, count) in planUnread.filterKeys { it.planId == planId }) {
+            setPlanUnread(key, 0)
+            setUnread(key.sessionId, (_unreadCounts.value[key.sessionId] ?: 0) - count)
+        }
+    }
+
     /** A thread the user has seen stops counting, whatever it got up to. */
     @Synchronized
-    fun markRead(sessionId: String) = setUnread(sessionId, 0)
+    fun markRead(sessionId: String) {
+        planUnread.keys.filter { it.sessionId == sessionId }.forEach { setPlanUnread(it, 0) }
+        setUnread(sessionId, 0)
+    }
 
     /**
      * A `chat` record from Helm.
@@ -437,9 +460,13 @@ class ChatRepository(
         // An originId marks the user's own words, from whichever device. A
         // broadcast is the user's own notice, once per recipient.
         if (record.originId != null || record.broadcast) return
-        if (record.sessionId != readingSessionId) {
-            setUnread(record.sessionId, (_unreadCounts.value[record.sessionId] ?: 0) + 1)
+        if (record.sessionId == readingSessionId) return
+        if (record.planId != null) {
+            if (record.planId == readingPlanId) return
+            val key = PlanUnreadKey(record.planId, record.sessionId)
+            setPlanUnread(key, (planUnread[key] ?: 0) + 1)
         }
+        setUnread(record.sessionId, (_unreadCounts.value[record.sessionId] ?: 0) + 1)
     }
 
     /**
@@ -675,6 +702,11 @@ class ChatRepository(
         if (count <= 0) next.remove(sessionId) else next[sessionId] = count
         _unreadCounts.value = next
         unread.setCount(sessionId, count)
+    }
+
+    private fun setPlanUnread(key: PlanUnreadKey, count: Int) {
+        planUnread = if (count <= 0) planUnread - key else planUnread + (key to count)
+        unread.setPlanCount(key, count)
     }
 
     /** Monotonic, so two identical messages in the same millisecond stay distinct. */

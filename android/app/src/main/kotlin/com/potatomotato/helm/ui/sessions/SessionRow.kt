@@ -216,7 +216,7 @@ private fun FactoryMarkers(membership: FactoryMembership) {
 }
 
 @Composable
-private fun SessionUnreadBadge(label: String, compact: Boolean = false) {
+internal fun SessionUnreadBadge(label: String, compact: Boolean = false) {
     Text(
         text = label,
         color = HelmColors.OnAccent,
@@ -233,11 +233,11 @@ private fun SessionUnreadBadge(label: String, compact: Boolean = false) {
     )
 }
 
-private val AGE_SLOT = 32.dp
-private val COMPACT_GUTTER = 4.dp
-private val DEPTH_INDENT = 16.dp
-private val COMPACT_DEPTH_INDENT = 8.dp
-private val COMPACT_RING_SIZE = 20.dp
+internal val AGE_SLOT = 32.dp
+internal val COMPACT_GUTTER = 4.dp
+internal val DEPTH_INDENT = 16.dp
+internal val COMPACT_DEPTH_INDENT = 8.dp
+internal val COMPACT_RING_SIZE = 20.dp
 private val COMPACT_BADGE_GUTTER = 2.dp
 private val COMPACT_BADGE_MAX_WIDTH = 28.dp
 

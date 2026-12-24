@@ -60,8 +60,10 @@ internal fun TabletScaffold(
         val back = shellState.back()
         pickerOpen = back.state.pickerOpen
         setTodosOpen(back.state.todosOpen)
-        if (back.clearSessionSelection) state.homeState.clearSessionSelection()
+        if (back.clearSessionSelection) state.homeState.leaveSession()
     }
+    // The list stays on screen here, so Back is only taken for the way to the shared chat.
+    BackHandler(enabled = layout == TabletLayout.Expanded && state.homeState.returnsToPlan) { state.homeState.leaveSession() }
 
     // The task board and the Factory page are root surfaces of their own: they
     // take the whole shell instead of sitting beside a session pane.
@@ -111,7 +113,7 @@ internal fun TabletScaffold(
                                         val selection = shellState.pickSession(id)
                                         pickerOpen = selection.state.pickerOpen
                                         setTodosOpen(selection.state.todosOpen)
-                                        state.homeState.selectSession(selection.sessionId)
+                                        state.homeState.openStop(selection.sessionId)
                                     },
                                     onOpenTodos = {},
                                 )
@@ -161,7 +163,7 @@ private fun CollapsedSession(
                 onPickSession = { id ->
                     val selection = shell.pickSession(id)
                     onShellState(selection.state)
-                    state.homeState.selectSession(selection.sessionId)
+                    state.homeState.openStop(selection.sessionId)
                 },
                 onOpenTodos = { onShellState(shell.openTodos()) },
                 actionBar = actionBar,
@@ -194,7 +196,7 @@ private fun ExpandedSession(
                     capabilities = state.capabilities,
                     unread = state.unreadCounts,
                     contextHistories = state.contextHistories,
-                    onOpen = { state.homeState.selectSession(it.id) },
+                    onOpen = state.homeState::openStop,
                     onLongPress = { state.homeState.openSessionSheet(it.id) },
                     spawnInFlight = state.spawnInFlight,
                     onNewSession = actions.root.onNewSession,
@@ -202,6 +204,8 @@ private fun ExpandedSession(
                     selectedId = state.homeState.selectedSessionId,
                     modifier = modifier,
                     pcStats = { SessionsPcStats(state) },
+                    // A huddle opens over the whole shell, which takes this list off screen.
+                    listState = state.homeState.sessionListState,
                 )
             },
             todos = { modifier ->
@@ -273,7 +277,7 @@ private fun SessionDetail(
     modifier: Modifier = Modifier.fillMaxSize(),
     header: @Composable (@Composable () -> Unit) -> Unit,
 ) {
-    val neighbors = SessionRows.unreadNeighbors(state.listedSessionIds, session.id, state.unreadCounts)
+    val neighbors = SessionRows.unreadNeighbors(state.stops.ids, state.stops.of(session.id), state.stopUnread)
     TabletSessionDetail(
         modifier = modifier,
         session = session,

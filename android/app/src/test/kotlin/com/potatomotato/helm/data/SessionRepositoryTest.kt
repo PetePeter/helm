@@ -54,6 +54,32 @@ class SessionRepositoryTest {
     }
 
     @Test
+    fun `a huddle is read off its workers' rows, and a missing or malformed one is no huddle`() {
+        fun parse(huddle: String?) = SessionWire.parseList(
+            JSONArray("""[{"id":"w1"${huddle?.let { ""","huddle":$it""" }.orEmpty()}}]"""),
+        )!!.single().huddle
+
+        assertEquals(
+            HuddleRecord("p-id", "One plan", listOf("w1", "w2")),
+            parse("""{"planId":"p-id","plan":"P-1","title":"One plan","sessionIds":["w1","w2"]}"""),
+        )
+        assertEquals("P-1", parse("""{"planId":"p-id","plan":"P-1","title":"","sessionIds":["w1","w2"]}""")?.title)
+        listOf(null, "true", "{}", """{"planId":"p-id"}""", """{"sessionIds":["w1","w2"]}""").forEach { assertNull(it, parse(it)) }
+    }
+
+    @Test
+    fun `a session that waits for an answer says so before that it is out of quota or frozen`() {
+        val now = 1_000L
+        fun alerts(fields: String) = SessionWire.parseList(JSONArray("""[{"id":"w1",$fields}]"""))!!.single().alerts(now)
+        val spent = """"quotaUsage":{"weekly":{"usedPercent":100,"resetsAtEpochMs":2000},"measuredAtEpochMs":500}"""
+
+        assertEquals(listOf(SessionAlert.AwaitsAnswer, SessionAlert.Frozen), alerts(""""state":"waiting","frozen":true"""))
+        assertEquals(listOf(SessionAlert.AwaitsAnswer), alerts(""""blockedOn":"startup-prompt""""))
+        assertEquals(listOf(SessionAlert.OutOfQuota), alerts(spent))
+        assertEquals(emptyList<SessionAlert>(), alerts(spent.replace("2000", "900").replace("500", "400")))
+    }
+
+    @Test
     fun `a session with no id is dropped rather than taking the list down with it`() {
         val array = JSONArray()
         array.put(JSONObject(mapOf("name" to "nameless")))

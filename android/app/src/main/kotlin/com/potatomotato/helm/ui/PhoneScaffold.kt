@@ -72,9 +72,11 @@ internal data class PhoneScaffoldState(
     val threads: Map<String, List<com.potatomotato.helm.data.ChatMessage>>,
     val pulls: Map<String, PullState>,
     val listedSessions: List<HelmSession>,
-    val listedSessionIds: List<String>,
-    /** The sessions a left/right swipe cycles: unread ones plus the open one (SessionRows.swipeOrder). */
-    val swipeSessionIds: List<String>,
+    val stops: com.potatomotato.helm.ui.sessions.ListStops,
+    /** Unread messages per stop of [stops]. */
+    val stopUnread: Map<String, Int>,
+    /** The stops a left/right swipe cycles: unread ones plus the open one (SessionRows.swipeOrder). */
+    val swipeStops: List<String>,
     val sessionFilter: com.potatomotato.helm.ui.sessions.SessionListFilterUi,
     val contextHistories: Map<String, ContextHistory>,
     val linkState: LinkState,
@@ -104,6 +106,8 @@ internal data class PhoneScaffoldState(
     val timeState: TimeState,
     val userTasks: com.potatomotato.helm.link.UserTaskClient,
     val planChat: com.potatomotato.helm.link.PlanChatClient,
+    /** The plan whose conversation is in front of the user, or null. */
+    val onReadingPlan: (String?) -> Unit,
     val alerts: com.potatomotato.helm.notify.AlertRouter,
     val timeAsk: TimeAsk,
     val artifactList: ArtifactList,
@@ -186,7 +190,8 @@ internal data class PhoneActionContext(
     val artifactRead: ArtifactRead,
     val edit: ArtifactEdit?,
     val uploadStates: Map<String, AttachmentUploadState>,
-    val swipeSessionIds: List<String>,
+    val stops: com.potatomotato.helm.ui.sessions.ListStops,
+    val swipeStops: List<String>,
     val pickHomeTab: (HomeTab) -> Unit,
     val taskLinks: TaskLinks,
     val spawnForPlan: (HelmPlanSummary) -> Unit,
@@ -236,7 +241,7 @@ internal fun phoneScaffoldActions(input: PhoneActionContext): PhoneScaffoldActio
             onCallOperator = if (input.operator is OperatorSummary.On && input.liveCall == null) {
                 { input.dial(input.operator.id) }
             } else null,
-            onOpenSession = { session -> home.selectSession(session.id) },
+            onOpenSession = home::openStop,
             factory = com.potatomotato.helm.ui.factory.FactoryActions(
                 onOpenSession = home::selectSession,
                 onAnswer = { sessionId, text -> client.sessions.sendChat(sessionId, text) },
@@ -389,11 +394,11 @@ internal fun phoneScaffoldActions(input: PhoneActionContext): PhoneScaffoldActio
             },
         ),
         session = PhoneSessionActions(
-            onBackToList = home::clearSessionSelection,
+            onBackToList = home::leaveSession,
             onSelectTab = home::chooseSessionTab,
             onOverflow = { home.destination = Destination.Sheet },
             onSwipeSession = { targetId, step ->
-                home.swipeSession(input.swipeSessionIds, targetId, step, canSwipe = true)
+                home.swipeSession(input.swipeStops, input.stops.of(targetId), step, canSwipe = true)
             },
             onOpenArtifact = { home.selectArtifact(it.id) },
             onPreviewArtifact = { artifact ->
@@ -444,8 +449,11 @@ internal fun phoneScaffoldActions(input: PhoneActionContext): PhoneScaffoldActio
                         readTerminal = client.sessions::readTerminal,
                         dial = input.dial,
                     )
-                    if (!handled) {
-                        home.destination = when (action) {
+                    if (action == SessionAction.Close) {
+                        client.sessions.closeSession(open.id)
+                        home.leaveClosedSession()
+                    } else if (!handled) {
+                        val next = when (action) {
                             SessionAction.Spawn -> Destination.Spawn
                             SessionAction.Compact -> Destination.Thread.also { client.sessions.compact(open.id) }
                             SessionAction.Clear -> Destination.Thread.also { client.sessions.clear(open.id) }
@@ -456,15 +464,12 @@ internal fun phoneScaffoldActions(input: PhoneActionContext): PhoneScaffoldActio
                             SessionAction.KeepWarmOff -> Destination.Thread.also { client.sessions.keepWarm(open.id, false) }
                             SessionAction.Freeze -> Destination.Thread.also { client.sessions.setFrozen(open.id, true) }
                             SessionAction.Unfreeze -> Destination.Thread.also { client.sessions.setFrozen(open.id, false) }
-                            SessionAction.Close -> Destination.Thread.also {
-                                client.sessions.closeSession(open.id)
-                                home.leaveClosedSession()
-                            }
                             // Rename carries a name to its callback; artifact actions have visible
                             // rows on the artifacts tab and the screens beneath it.
                             SessionAction.Rename -> Destination.Thread
                             else -> Destination.Thread
                         }
+                        if (next == Destination.Thread) home.toThread() else home.destination = next
                     }
                 }
             },
@@ -536,7 +541,8 @@ internal data class PhoneRootActions(
     val onOpenOperatorChat: (String) -> Unit,
     val onOpenOperatorTasks: (String) -> Unit,
     val onCallOperator: (() -> Unit)?,
-    val onOpenSession: (HelmSession) -> Unit,
+    /** Takes a stop of the session list: a session's id or a huddle's. */
+    val onOpenSession: (String) -> Unit,
     val factory: com.potatomotato.helm.ui.factory.FactoryActions,
     val onLongPressSession: (HelmSession) -> Unit,
     val onNewSession: () -> Unit,

@@ -51,6 +51,7 @@ internal class HelmHomeState {
             // Opening any session leaves the Factory page some other way, so a
             // later Back must not jump to a stale chat.
             if (value != null) factoryReturn = null
+            planReturn = null
             if (value != selectedId) dismissSessionOverlays()
             selectedId = value
         }
@@ -62,6 +63,13 @@ internal class HelmHomeState {
     val factoryFocusSessionId: String?
         get() = factoryReturn?.sessionId
     var destination by mutableStateOf(Destination.Thread)
+
+    /** The shared chat a worker's own chat or actions were opened from; leaving them goes back there. */
+    private var planReturn by mutableStateOf<PlanReturn?>(null)
+
+    /** Whether Back from the open session leads to a plan's chat instead of the list. */
+    val returnsToPlan: Boolean
+        get() = planReturn != null
 
     /**
      * Which open-session tab is showing. Saveable with [destination] so a
@@ -165,6 +173,39 @@ internal class HelmHomeState {
         sessionTab = SessionTab.Chat
     }
 
+    /** A row, swipe or key landing: a session opens its chat, a huddle the plan's shared one. */
+    fun openStop(stopId: String) {
+        val planId = SessionRows.huddlePlanId(stopId)
+        if (planId == null) selectSession(stopId) else openHuddle(planId)
+    }
+
+    /** No session stays selected: Back goes to the list, and no action can hit one of the workers. */
+    private fun openHuddle(planId: String) {
+        selectedSessionId = null
+        openPlan(planId)
+    }
+
+    /** From the open plan's chat to one session's own chat, or straight to its actions. */
+    fun openFromPlan(sessionId: String, actions: Boolean) {
+        val back = PlanReturn(openPlanId ?: return, selectedSessionId, sessionTab, actionsOnly = actions)
+        selectSession(sessionId)
+        destination = if (actions) Destination.Sheet else Destination.Thread
+        planReturn = back
+    }
+
+    private fun returnToPlan(back: PlanReturn, goneSessionId: String? = null) {
+        selectedSessionId = back.sessionId?.takeIf { it != goneSessionId }
+        sessionTab = back.sessionTab
+        openPlanId = back.planId
+        destination = Destination.PlanDetail
+    }
+
+    /** Back from an open session: to the shared chat it was opened from, else to the list. */
+    fun leaveSession() {
+        val back = planReturn
+        if (back == null) clearSessionSelection() else returnToPlan(back)
+    }
+
     /** A long press selects the row and opens its session actions. */
     fun openSessionSheet(sessionId: String) {
         selectSession(sessionId)
@@ -187,6 +228,8 @@ internal class HelmHomeState {
 
     /** Select chat before a sheet Call dials; its callback returns to Thread after dialing. */
     fun prepareSheetCall() {
+        // The call is in the session's own chat, so that is where the sheet must leave the user.
+        planReturn = planReturn?.copy(actionsOnly = false)
         sessionTab = SessionTab.Chat
     }
 
@@ -226,19 +269,23 @@ internal class HelmHomeState {
         val distance = sessionIds.indexOf(next) - sessionIds.indexOf(currentId)
         sessionSwipeDirection = -distance.compareTo(0)
         sessionSwipeTargetId = null
-        selectedSessionId = next
+        if (SessionRows.huddlePlanId(next) == null) selectedSessionId = next else openStop(next)
         return true
     }
 
     /**
      * An empty list can mean restored data has not arrived yet, so retain the
      * selection then. Once a non-empty list proves the row vanished, return to
-     * the list instead of leaving an unreplyable thread open.
+     * the list instead of leaving an unreplyable thread open. A plan's chat does
+     * not need the session: it stays, or is returned to when the session came from it.
      */
     fun clearMissingSession(isSelectedSessionPresent: Boolean, sessionsNotEmpty: Boolean) {
         if (selectedSessionId != null && !isSelectedSessionPresent && sessionsNotEmpty) {
+            val back = planReturn
+            val gone = selectedSessionId
             selectedSessionId = null
-            destination = Destination.Thread
+            if (back != null) returnToPlan(back, gone)
+            else if (destination != Destination.PlanDetail) destination = Destination.Thread
         }
     }
 
@@ -246,8 +293,9 @@ internal class HelmHomeState {
         selectedSessionId = null
     }
 
-    /** After a close is sent: back to the session list. */
+    /** After a close is sent: back to the shared chat it was opened from, else to the session list. */
     fun leaveClosedSession() {
+        planReturn?.let { return returnToPlan(it, selectedSessionId) }
         selectedSessionId = null
         destination = Destination.Thread
         selectHomeTab(HomeTab.Sessions)
@@ -267,9 +315,10 @@ internal class HelmHomeState {
         destination = Destination.Snapshot
     }
 
-    /** Return to the thread surface while leaving selection and tabs intact. */
+    /** Return to the thread surface while leaving selection and tabs intact; actions opened from a plan's chat return there. */
     fun toThread() {
-        destination = Destination.Thread
+        val back = planReturn?.takeIf { it.actionsOnly }
+        if (back == null) destination = Destination.Thread else returnToPlan(back)
     }
 
     fun chooseSessionTab(value: SessionTab) {
@@ -331,6 +380,7 @@ internal class HelmHomeState {
     fun openPlan(planId: String) {
         openPlanId = planId
         planTab = PlanTab.Chat
+        planReturn = null
         destination = Destination.PlanDetail
     }
 
@@ -376,6 +426,8 @@ internal class HelmHomeState {
                     if (it.broadcastOpen) "1" else "0", it.planTab.name,
                     it.sessionListState.firstVisibleItemIndex.toString(),
                     it.sessionListState.firstVisibleItemScrollOffset.toString(),
+                    it.planReturn?.planId.orEmpty(), it.planReturn?.sessionId.orEmpty(),
+                    it.planReturn?.sessionTab?.name.orEmpty(), if (it.planReturn?.actionsOnly == true) "1" else "0",
                 )
             },
             restore = { saved ->
@@ -404,6 +456,15 @@ internal class HelmHomeState {
                         saved.getOrNull(26)?.toIntOrNull() ?: 0,
                         saved.getOrNull(27)?.toIntOrNull() ?: 0,
                     )
+                    // After the selection, which forgets every way back.
+                    planReturn = saved.getOrNull(28)?.ifEmpty { null }?.let { planId ->
+                        PlanReturn(
+                            planId,
+                            saved.getOrNull(29)?.ifEmpty { null },
+                            SessionTab.entries.firstOrNull { it.name == saved.getOrNull(30) } ?: SessionTab.Chat,
+                            actionsOnly = saved.getOrNull(31) == "1",
+                        )
+                    }
                     factoryReturn = saved[20].ifEmpty { null }?.let { id ->
                         val returnTab = SessionTab.entries.firstOrNull { it.name == saved[21] } ?: SessionTab.Plans
                         val returnHome = HomeTab.entries.firstOrNull { it.name == saved[22] } ?: HomeTab.Sessions
@@ -417,3 +478,11 @@ internal class HelmHomeState {
 
 /** The chat and tabs a session Factory tab jump came from. */
 private data class FactoryReturn(val sessionId: String, val sessionTab: SessionTab, val homeTab: HomeTab)
+
+/** The plan's chat a session was opened from, and what was selected behind it. [actionsOnly]: only its sheet was asked for. */
+private data class PlanReturn(
+    val planId: String,
+    val sessionId: String?,
+    val sessionTab: SessionTab,
+    val actionsOnly: Boolean,
+)

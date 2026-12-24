@@ -60,4 +60,11 @@ class SessionWatchTest {
         home.destination = Destination.Spawn
         assertFalse(watchesSessions(home, transferring = false))
     }
+
+    @Test
+    fun `a plan's page watches the sessions its chat shows, but never during a transfer`() {
+        home.openPlan("p1")
+        assertTrue(watchesSessions(home, transferring = false))
+        assertFalse(watchesSessions(home, transferring = true))
+    }
 }

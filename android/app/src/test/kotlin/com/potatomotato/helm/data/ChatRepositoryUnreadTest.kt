@@ -114,4 +114,57 @@ class ChatRepositoryUnreadTest {
 
     private fun chat(text: String, at: Long = 10, sessionId: String = "s1") =
         MobileRecord.Chat(sessionId = sessionId, sessionName = "work", text = text, at = at)
+
+    private fun ChatRepository.hear(sessionId: String, planId: String? = null) =
+        receive(DESK, chat(text = "said", sessionId = sessionId).copy(planId = planId))
+
+    @Test
+    fun `an answer in a plan counts once, and seeing the plan reads only its answers`() {
+        val repository = ChatRepository(MemoryUnreadStore())
+        repository.hear("s1", planId = "p1")
+        repository.hear("s1")
+        repository.hear("s1", planId = "p2")
+        repository.hear("s2", planId = "p1")
+        assertEquals(mapOf("s1" to 3, "s2" to 1), repository.unreadCounts.value)
+
+        repository.readingPlan("p1")
+        repository.hear("s1", planId = "p1")
+
+        assertEquals(mapOf("s1" to 2), repository.unreadCounts.value)
+        repository.readingPlan(null)
+        repository.hear("s1", planId = "p1")
+        assertEquals(3, repository.unreadCounts.value["s1"])
+    }
+
+    @Test
+    fun `a session's own chat reads its answers too, so the plan takes nothing off later messages`() {
+        val repository = ChatRepository(MemoryUnreadStore())
+        repository.hear("s1", planId = "p1")
+        repository.reading("s1")
+        repository.reading(null)
+        repository.hear("s1")
+
+        repository.readingPlan("p1")
+
+        assertEquals(1, repository.unreadCounts.value["s1"])
+    }
+
+    @Test
+    fun `counts of an app that knew no plan part stay complete, and the part survives a restart`() {
+        val store = MemoryUnreadStore()
+        store.setCount("s1", 4)
+        val updated = ChatRepository()
+        updated.useUnreadStore(store)
+        updated.readingPlan("p1")
+        updated.readingPlan(null)
+        assertEquals(4, updated.unreadCounts.value["s1"])
+        updated.hear("s1", planId = "p1")
+
+        val restarted = ChatRepository()
+        restarted.useUnreadStore(store)
+        assertEquals(5, restarted.unreadCounts.value["s1"])
+        restarted.readingPlan("p1")
+
+        assertEquals(4, restarted.unreadCounts.value["s1"])
+    }
 }
