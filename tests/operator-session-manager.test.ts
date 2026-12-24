@@ -80,7 +80,7 @@ describe('OperatorSessionManager.ensure', () => {
 
   it('keeps an operator already in its home, however the path is spelt', () => {
     const { operator, spawns } = setup(ENABLED, [
-      { id: 'home', name: 'Helm', cliType: 'cli-uuid-1', processId: 1, role: 'operator', workingDir: 'c:\\cfg\\operator\\' },
+      { id: 'home', name: 'Helm', cliType: 'cli-uuid-1', processId: 1, role: 'operator', workingDir: process.platform === 'win32' ? 'c:\\cfg\\operator\\' : `${HOME}/../operator/` },
     ]);
     expect(operator.ensure()).toBe('home');
     expect(spawns).toHaveLength(0);

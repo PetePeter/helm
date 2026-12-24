@@ -3,7 +3,7 @@
  * admin shares, 8.3 short names and junctions all name the same directory as the plain path. The launcher
  * applies the same guard before it writes anything (shared module, so it cannot drift).
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
@@ -107,16 +107,15 @@ describe('realAppDataBase mirrors defaultAppDataBase', () => {
 });
 
 describe('the launcher applies the guard before it writes anything', () => {
-  const saved = process.env.APPDATA;
-  afterEach(() => { process.env.APPDATA = saved; });
+  afterEach(() => { vi.unstubAllEnvs(); });
 
   it('resolveDir refuses a dir inside the real data dir', () => {
     expect(() => resolveDir({ dir: join(realHelm, 'sandbox') }, { APPDATA: realBase }, 'win32')).toThrow(/overlaps/);
   });
 
   it('start refuses it and leaves the directory exactly as it was', async () => {
-    process.env.APPDATA = realBase;
-    const target = join(realHelm, 'config');
+    for (const name of ['APPDATA', 'HOME', 'XDG_CONFIG_HOME']) vi.stubEnv(name, realBase);
+    const target = join(realAppDataBase(), 'Helm', 'config');
     mkdirSync(target, { recursive: true });
     const before = readdirSync(target);
     const code = await start({ flags: { dir: target, 'no-build': true } });

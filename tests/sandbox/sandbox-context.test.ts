@@ -3,7 +3,7 @@
  * dirs they refuse. Pure resolution — real module, no mocks.
  */
 import { describe, expect, it } from 'vitest';
-import { join, resolve } from 'node:path';
+import { join, parse, resolve } from 'node:path';
 import {
   SANDBOX_SERVICES,
   assertSafeSandboxDir,
@@ -21,7 +21,7 @@ function resolveWith(argv: string[], env: NodeJS.ProcessEnv = ENV) {
 
 describe('sandbox activation', () => {
   it('--sandbox=<dir> uses that dir and names the sandbox after it', () => {
-    const ctx = resolveWith(['--sandbox=D:/scratch/my-box'])!;
+    const ctx = resolveWith([`--sandbox=${resolve('D:/scratch/my-box')}`])!;
     expect(ctx.dir).toBe(resolve('D:/scratch/my-box'));
     expect(ctx.name).toBe('my-box');
   });
@@ -65,10 +65,10 @@ describe('sandbox activation', () => {
 
   it('collects --sandbox-allow-dir (repeatable) and HELM_SANDBOX_ALLOW_DIRS', () => {
     const ctx = resolveWith(
-      ['--sandbox', '--sandbox-allow-dir=D:/repos/a', '--sandbox-allow-dir=D:/repos/b'],
-      { ...ENV, HELM_SANDBOX_ALLOW_DIRS: 'D:/repos/c' },
+      ['--sandbox', `--sandbox-allow-dir=${resolve('/repos/a')}`, `--sandbox-allow-dir=${resolve('/repos/b')}`],
+      { ...ENV, HELM_SANDBOX_ALLOW_DIRS: resolve('/repos/c') },
     )!;
-    expect(ctx.allowDirs).toEqual([resolve('D:/repos/a'), resolve('D:/repos/b'), resolve('D:/repos/c')]);
+    expect(ctx.allowDirs).toEqual([resolve('/repos/a'), resolve('/repos/b'), resolve('/repos/c')]);
   });
 });
 
@@ -81,7 +81,7 @@ describe('sandbox dir safety', () => {
   });
 
   it('refuses a drive root', () => {
-    expect(() => assertSafeSandboxDir('C:\\', REAL_BASE)).toThrow(/filesystem root/);
+    expect(() => assertSafeSandboxDir(parse(REAL_BASE).root, REAL_BASE)).toThrow(/filesystem root/);
   });
 
   it('a sibling that merely shares a name prefix is not "inside"', () => {

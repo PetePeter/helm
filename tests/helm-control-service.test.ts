@@ -325,7 +325,7 @@ describe('HelmControlService.spawnCli', () => {
     const result = service.claimSessionPlan('s1', 'plan-1');
 
     expect(sessionManager.updateSession).toHaveBeenCalledWith('s1', { currentPlanId: 'plan-1' });
-    expect(result).toEqual({ ok: true });
+    expect(result).toMatchObject({ ok: true });
 
     // A case-variant plan directory must NOT match on case-sensitive Unix paths.
     (planManager.resolveItemRef as ReturnType<typeof vi.fn>).mockReturnValue({

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { homedir, tmpdir } from 'node:os';
+import { homedir, tmpdir, userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawn, type IPty } from 'node-pty';
 import { parse } from 'yaml';
@@ -347,7 +347,7 @@ describe('a sandbox with mock CLIs', () => {
       expect(process.env.CLAUDE_CONFIG_DIR).toBeUndefined();
       expect(process.env.CODEX_HOME).toBeUndefined();
       // The mock's own guard must still compare with the real home.
-      expect(() => assertMockHome(join(realHome, '.codex', 'x'))).toThrow(/real CLI folder/);
+      expect(() => assertMockHome(join(userInfo().homedir, '.codex', 'x'))).toThrow(/real CLI folder/);
     } finally {
       vi.unstubAllEnvs();
       for (const [name, value] of Object.entries(before)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }

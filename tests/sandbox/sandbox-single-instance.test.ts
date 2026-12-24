@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 // @ts-expect-error plain ESM script, no types
 import { decideLaunch, extractSandboxDir, findRunningSandboxes, inspectSandbox, liveSandboxPid,
-  parseSandboxProcesses, stop,
+  parsePsRows, parseSandboxProcesses, stop,
 } from '../../scripts/sandbox.mjs';
 
 const REAL_HELM = '2380\telectron.exe\t"X:\\coding\\gamepad-cli-hub\\node_modules\\electron\\dist\\electron.exe" X:\\coding\\gamepad-cli-hub --user-data-dir=C:\\Users\\u\\AppData\\Roaming\\Helm --disable-gpu-sandbox --no-sandbox';
@@ -29,8 +29,21 @@ describe('which processes count as a sandbox', () => {
     expect(extractSandboxDir('x.exe repo "--sandbox=C:\\Users\\John Smith\\box" --sandbox-name=ux')).toBe('C:\\Users\\John Smith\\box');
     expect(extractSandboxDir('"C:\\Program Files\\Helm\\Helm.exe" --sandbox="D:\\my boxes\\ux"')).toBe('D:\\my boxes\\ux');
     expect(extractSandboxDir('x.exe --sandbox=C:\\plain\\box --sandbox-name=n')).toBe('C:\\plain\\box');
+    // ps on macOS and Linux prints arguments without any quotes.
+    expect(extractSandboxDir('/x/Electron /repo --sandbox=/Users/u/Library/Application Support/helm-sandbox/ux --sandbox-name=ux')).toBe('/Users/u/Library/Application Support/helm-sandbox/ux');
+    expect(extractSandboxDir('/x/Electron /repo --sandbox=/Users/John Smith/box')).toBe('/Users/John Smith/box');
     expect(extractSandboxDir('x.exe --disable-gpu-sandbox --no-sandbox')).toBeNull();
     expect(extractSandboxDir('')).toBeNull();
+  });
+});
+
+describe('ps output', () => {
+  it('joins names and command lines by pid, taking the program name from a path with spaces', () => {
+    const names = '  12 /Applications/My Apps/Electron.app/Contents/MacOS/Electron\n  13 /bin/zsh\n';
+    const commands = '  12 /Applications/My Apps/Electron.app/Contents/MacOS/Electron /repo --sandbox=/a b/box --sandbox-name=n\n  13 /bin/zsh -l\n';
+    const rows = parsePsRows(names, commands);
+    expect(rows[1]).toBe('13\tzsh\t/bin/zsh -l');
+    expect(parseSandboxProcesses(rows)).toEqual([{ pid: 12, dir: '/a b/box' }]);
   });
 });
 

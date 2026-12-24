@@ -271,6 +271,15 @@ describe('answerFactoryFolderTrust', () => {
       for (let cols = 60; cols <= long.length + 2; cols += 7) expect(await trusts(long, long, cols), `${cols} columns`).toBe(true);
     });
 
+    it.runIf(process.platform !== 'win32')('is the same folder when the wrap falls right before a slash', async () => {
+      const slash = long.lastIndexOf('/');
+      expect(await trusts(long, `${long.slice(0, slash)}\r\n ${long.slice(slash)}`)).toBe(true);
+    });
+
+    it.runIf(process.platform !== 'win32')('is not ours when a second path stands under ours', async () => {
+      expect(await trusts(projectDir, `${projectDir}\r\n ${elsewhere}`)).toBe(false);
+    });
+
     it('is the same folder when the CLI wraps it, inside a word or at a space', async () => {
       const cut = long.length - 20;
       expect(await trusts(long, `${long.slice(0, cut)}\r\n ${long.slice(cut)}`)).toBe(true);
