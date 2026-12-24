@@ -11,12 +11,17 @@ vi.mock('../src/utils/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
+const ipc = vi.hoisted(() => new Map<string, (...args: any[]) => any>());
+vi.mock('electron', () => ({ ipcMain: { handle: (channel: string, handler: (...args: any[]) => any) => { ipc.set(channel, handler); } } }));
+
 import { EventEmitter } from 'node:events';
 import { ScheduledTaskManager } from '../src/session/scheduled-task-manager.js';
+import { setupPtyHandlers } from '../src/electron/ipc/pty-handlers.js';
 import { createAdminHandoverDelivery } from '../src/electron/ipc/profile-runtime-routing.js';
 import { HelmSessionDeliveryService } from '../src/mcp/services/helm-session-delivery-service.js';
-import { SESSION_CHOICE_WAIT_MS, USER_CHOICE_WAIT_MS } from '../src/session/choice-prompt-hold.js';
+import { CHOICE_POLL_MS, SESSION_CHOICE_WAIT_MS, USER_CHOICE_WAIT_MS } from '../src/session/choice-prompt-hold.js';
 import { PtyManager } from '../src/session/pty-manager.js';
+import { StateDetector } from '../src/session/state-detector.js';
 import { routeStartupPrompt } from '../src/session/startup-prompt-routing.js';
 import type { SessionInfo } from '../src/types/session.js';
 import { copilotCommandApproval } from './fixtures/startup-prompts.js';
@@ -24,6 +29,7 @@ import { copilotCommandApproval } from './fixtures/startup-prompts.js';
 const PROMPT = `\x1b[H\x1b[2J${copilotCommandApproval}`;
 const COMPOSER = '\x1b[H\x1b[2Jworking on it\r\n> ';
 const QUIT = '\x1b[?2004l\x1b[2J\x1b[HC:\\work>';
+const LOCKED = 'Session is compacting behind a handover';
 const PHONE = { senderSessionId: 'mobile:device', senderSessionName: 'Phone' };
 const WORKER = { senderSessionId: 'worker', senderSessionName: 'Worker' };
 
@@ -34,16 +40,17 @@ function build(entry: Record<string, unknown> = {}) {
   const sessions = [session];
   const writes: string[] = [];
   let print: (data: string) => void = () => {};
+  let onWrite: (data: string) => void = () => {};
   const ptyManager = new PtyManager({ spawn: () => { let own = print; return {
     pid: 7, resize: () => {}, kill: () => {}, onExit: () => {},
     onData: (cb: (data: string) => void) => { print = own = cb; },
-    write: (data: string) => { writes.push(data); if (data === '\r') setTimeout(() => own('ok'), 50); },
+    write: (data: string) => { writes.push(data); onWrite(data); if (data === '\r') setTimeout(() => own('ok'), 50); },
   } as any; } });
   ptyManager.spawn({ sessionId: session.id, command: '' });
   print('\x1b[?2004h');
   print(COMPOSER);
   const sessionManager = Object.assign(new EventEmitter(), {
-    getAllSessions: () => sessions, getSession: (id: string) => sessions.find(one => one.id === id) ?? null,
+    getAllSessions: () => sessions, hasSession: (id: string) => sessions.some(one => one.id === id), getSession: (id: string) => sessions.find(one => one.id === id) ?? null,
     updateSession: (_id: string, patch: object) => Object.assign(session, patch),
     setSessionFrozen: (_id: string, frozen: boolean) => { session.frozen = frozen; },
   });
@@ -100,6 +107,15 @@ function build(entry: Record<string, unknown> = {}) {
       service.setHandoverDelivery(handover);
       return { handover, notices };
     },
+    /** The user's keyboard: the real pty:write. Returns true, or why the key was refused. */
+    wireKeyboard: (isLocked: (id: string) => boolean) => {
+      setupPtyHandlers(ptyManager, new StateDetector(), sessionManager as any, new EventEmitter() as any,
+        { getWindowForSession: () => null, getWindowIdForSession: () => undefined } as any,
+        undefined, undefined, undefined, undefined, undefined, isLocked);
+      return (data: string): true | string => { const answer = ipc.get('pty:write')!({}, session.id, data); return answer.success || answer.error; };
+    },
+    close: () => { sessionManager.emit('session:removed', { sessionId: session.id }); },
+    onWrite: (listener: (data: string) => void) => { onWrite = listener; },
     typed: (text: string) => writes.filter(data => data.includes(text)).length,
   };
 }
@@ -397,6 +413,82 @@ describe('clear, compact, export and quick compact at a choice prompt', () => {
     expect([typed('/compact'), typed('my note')]).toEqual([1, 1]);
     expect(handover.pendingIds()).toEqual([]);
     expect(notices).toEqual([]);
+  });
+
+  it('the user answers the prompt a queued compact waits at, in several keys; the lock is back before Helm types', async () => {
+    const { service, sessionId, typed, writes, print, from, wireHandover, wireKeyboard, onWrite } = build(ACTIONS);
+    const { handover, notices } = wireHandover();
+    const key = wireKeyboard(id => handover.isLocked(id));
+    print(PROMPT);
+    await service.compactSession(sessionId, { handover: 'my note' });
+    await later(15_000);
+    const message = from(WORKER, 'hello');
+    for (const arrow of ['\x1b[B', '\x1b[A']) {
+      expect(key(arrow)).toBe(true);
+      print('\x1b[H\x1b[2J'); // A repaint: blank for one look at the screen.
+      await later(CHOICE_POLL_MS);
+      print(PROMPT);
+      await later(1_000);
+    }
+    expect(key('\r')).toBe(true);
+    expect(writes).toEqual(['\x1b[B', '\x1b[A', '\r']);
+    const whileHelmTypes: unknown[] = [];
+    onWrite(data => { if (data.includes('/compact')) whileHelmTypes.push(key('x'), handover.pendingIds()); });
+    print(COMPOSER);
+    await later(5_000);
+    expect(whileHelmTypes).toEqual([LOCKED, [sessionId]]);
+    expect(key('x')).toBe(LOCKED); // Compacting, no prompt.
+    expect(message.outcome).toMatchObject({ deliveryStatus: 'held-for-handover' });
+    await later(60_000);
+    expect([typed('/compact'), typed('my note'), typed('hello')]).toEqual([1, 1, 1]);
+    expect(writes).not.toContain('x');
+    expect(writes.findIndex(data => data.includes('hello'))).toBeGreaterThan(writes.findIndex(data => data.includes('my note')));
+    expect(notices).toEqual([]);
+    expect(key('y')).toBe(true);
+  });
+
+  it('keys from a phone and from another session answer that prompt too, while a text message stays held', async () => {
+    const { service, sessionId, typed, writes, print, from, press, track, wireHandover } = build(ACTIONS);
+    wireHandover();
+    print(PROMPT);
+    await service.compactSession(sessionId, { handover: 'my note' });
+    await later(15_000);
+    from(WORKER, 'hello');
+    track(service.sendInputToSession(sessionId, '{Down}', { ...PHONE, verify: false }));
+    await later(1_000);
+    expect(writes).toEqual(['\x1b[B']);
+    press('{Up}');
+    await later(1_000);
+    expect(writes).toEqual(['\x1b[B', '\x1b[A']);
+    print(COMPOSER);
+    await later(5_000);
+    expect(typed('/compact')).toBe(1);
+    expect(press('{Down}')).toEqual({}); // No prompt any more: held.
+    await later(1_000);
+    expect(writes.filter(data => data === '\x1b[B')).toHaveLength(1);
+    await later(60_000);
+    expect([typed('my note'), typed('hello')]).toEqual([1, 1]);
+  });
+
+  it.each(['answered', 'given up', 'closed'] as const)('a second prompt before the Enter of the compact opens the lock again: %s', async (end) => {
+    const { service, sessionId, typed, print, wireHandover, wireKeyboard, onWrite, close } = build(ACTIONS);
+    const { handover } = wireHandover();
+    const key = wireKeyboard(id => handover.isLocked(id));
+    print(PROMPT);
+    await service.compactSession(sessionId, { handover: 'my note' });
+    await later(15_000);
+    onWrite(data => { if (data.includes('/compact')) print(PROMPT); });
+    print(COMPOSER);
+    await later(5_000);
+    expect(typed('/compact')).toBe(1);
+    expect(key('\x1b[B')).toBe(true);
+    expect(handover.pendingIds()).toEqual([]);
+    if (end === 'answered') { print(COMPOSER); await later(5_000); expect(key('x')).toBe(LOCKED); }
+    if (end === 'closed') close();
+    await later(USER_CHOICE_WAIT_MS + 60_000);
+    expect(typed('my note')).toBe(end === 'answered' ? 1 : 0);
+    expect(handover.pendingIds()).toEqual([]);
+    expect(key('y')).toBe(true);
   });
 
   it.each(['compact', 'quick compact'] as const)('a queued %s is given up after 10 min with its note, and the user is told once', async (kind) => {

@@ -103,7 +103,7 @@ export interface HandoverArming {
   armFor(
     sessionId: string,
     text: string,
-    command: (onWaiting: () => void) => Promise<void>,
+    command: (onWaiting: () => void, onAnswered: () => void) => Promise<void>,
     opts?: { floorMs?: number; escRetry?: boolean },
   ): Promise<void>;
   isPending(sessionId: string): boolean;
@@ -747,8 +747,10 @@ export class HelmSessionDeliveryService {
     }
     // Keys disturb a compacting TUI and reset the silence the handover waits on.
     // Once it is pasted they pass the messages it held: one of those may wait at a prompt these keys answer.
+    // The same while its clear or compact waits at a prompt: held, these keys would wait for the answer they are.
     const joinQueue = mayHold && (this.handover?.isPending(session.id) ?? false);
-    const held = !directTerminal && this.holdBehindHandover(session.id, () => this.sendInput(sessionRef, sequence, options, false), joinQueue,
+    const answersPrompt = joinQueue && isWaitingAtChoicePrompt(session.id) && await this.isAtChoicePrompt(session.id);
+    const held = !directTerminal && !answersPrompt && this.holdBehindHandover(session.id, () => this.sendInput(sessionRef, sequence, options, false), joinQueue,
       error => this.tellSenderOfDrop(session, options.senderSessionId, sequence, error));
     if (held) return held;
 
@@ -848,7 +850,8 @@ export class HelmSessionDeliveryService {
       await this.handover.armFor(
         session.id,
         deliveryText,
-        onWaiting => this.deliverActionSequence(session.id, template, { choicePrompt: { limitMs: choiceWaitMs, onWaiting } }),
+        (onWaiting, onAnswered) =>
+          this.deliverActionSequence(session.id, template, { choicePrompt: { limitMs: choiceWaitMs, onWaiting, onAnswered } }),
         { floorMs: entry?.initialPromptDelay ?? 0, escRetry: true },
       );
       return {
@@ -1098,8 +1101,8 @@ export class HelmSessionDeliveryService {
     const withdrawCompactRequest = this.noteCompactRequested(session);
     this.compactsPending.add(session.id);
     const limitMs = handover ? USER_CHOICE_WAIT_MS : SESSION_CHOICE_WAIT_MS; // Not queued: the caller waits for it.
-    const command = (onWaiting?: () => void) =>
-      this.deliverActionSequence(session.id, sequence, { choicePrompt: { limitMs, ...(onWaiting ? { onWaiting } : {}) } });
+    const command = (onWaiting?: () => void, onAnswered?: () => void) =>
+      this.deliverActionSequence(session.id, sequence, { choicePrompt: { limitMs, onWaiting, onAnswered } });
     const compact = async (): Promise<void> => {
       logger.info(`[HelmSessionDelivery] session_compact for "${session.name}" (${session.id})`);
       // Held before the write, never after: the CLI's own compact hook must find the note.

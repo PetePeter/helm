@@ -204,19 +204,23 @@ export class HandoverDelivery extends EventEmitter {
    * `arm` for a note that belongs to `command`, the clear or compact that discards the old context: the note is
    * held at once, so other messages queue behind it, but its clocks start only when the command is submitted.
    * A command that waits at a prompt would otherwise be overtaken by its own note. If it fails the note is
-   * dropped and the error is the caller's. `command` calls `onWaiting` when it starts to wait at a prompt.
+   * dropped and the error is the caller's. `command` calls `onWaiting` when it starts to wait at a prompt, and
+   * `onAnswered` when it goes on after it.
    */
   async armFor(
     sessionId: string,
     text: string,
-    command: (onWaiting: () => void) => Promise<void>,
+    command: (onWaiting: () => void, onAnswered: () => void) => Promise<void>,
     opts: { floorMs?: number; escRetry?: boolean } = {},
   ): Promise<void> {
-    if (this.disposed) return command(() => {});
+    if (this.disposed) return command(() => {}, () => {});
     const entry = this.hold(sessionId, text, opts);
     const isCurrent = () => this.pending.get(sessionId) === entry;
     try {
-      await command(() => { if (isCurrent()) this.unlockAtPrompt(sessionId); });
+      await command(
+        () => { if (isCurrent()) this.unlockAtPrompt(sessionId); },
+        () => { if (isCurrent()) this.relock(sessionId); },
+      );
     } catch (error) {
       if (isCurrent()) {
         this.clearTimer(sessionId);
@@ -227,11 +231,7 @@ export class HandoverDelivery extends EventEmitter {
       throw error;
     }
     if (!isCurrent()) return;
-    const settlement = this.settlements.get(sessionId);
-    if (settlement?.atPrompt) {
-      settlement.atPrompt = false;
-      this.emit('handover-armed', { sessionId });
-    }
+    this.relock(sessionId);
     this.startClocks(sessionId, entry);
   }
 
@@ -327,8 +327,15 @@ export class HandoverDelivery extends EventEmitter {
     void this.deliverNow(sessionId, 'manual');
   }
 
+  /** A note is held, also while its command waits at a prompt. For the user's keys ask isLocked. */
   isPending(sessionId: string): boolean {
     return this.pending.has(sessionId);
+  }
+
+  /** Whether the user is kept out of the terminal: a handover waits or is being pasted, and no prompt needs them. */
+  isLocked(sessionId: string): boolean {
+    const settlement = this.settlements.get(sessionId);
+    return settlement !== undefined && !settlement.atPrompt;
   }
 
   /**
@@ -336,7 +343,7 @@ export class HandoverDelivery extends EventEmitter {
    * renderer's lock, which must hold until the delivered or at-prompt event.
    */
   pendingIds(): string[] {
-    return [...this.settlements].filter(([, settlement]) => !settlement.atPrompt).map(([sessionId]) => sessionId);
+    return [...this.settlements.keys()].filter(sessionId => this.isLocked(sessionId));
   }
 
   private releaseAtPrompt(sessionId: string): void {
@@ -349,6 +356,13 @@ export class HandoverDelivery extends EventEmitter {
     if (!settlement) return;
     settlement.atPrompt = true;
     this.emit('handover-at-prompt', { sessionId });
+  }
+
+  private relock(sessionId: string): void {
+    const settlement = this.settlements.get(sessionId);
+    if (!settlement?.atPrompt) return;
+    settlement.atPrompt = false;
+    this.emit('handover-armed', { sessionId });
   }
 
   /**

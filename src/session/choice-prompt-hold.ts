@@ -17,8 +17,10 @@ export const CHOICE_POLL_MS = 250;
 export interface ChoicePromptPolicy {
   /** Longest wait before each write. */
   limitMs: number;
-  /** Told once, when the delivery starts to wait: whoever keeps the user out of the terminal must let them answer. */
+  /** Told when the delivery starts to wait: whoever keeps the user out of the terminal must let them answer. */
   onWaiting?: () => void;
+  /** Told when that wait is over and the delivery is about to type. A later prompt starts with onWaiting again. */
+  onAnswered?: () => void;
 }
 
 interface ChoicePromptFacts {
@@ -114,6 +116,15 @@ export class ChoicePromptHold {
 
   /** Resolves once no prompt is open, to whether it had to wait. Rejects when the message must not be written. */
   async beforeWrite(): Promise<boolean> {
+    const waited = await this.waitWhileOpen();
+    if (this.toldWaiting) {
+      this.toldWaiting = false;
+      this.policy.onAnswered?.();
+    }
+    return waited;
+  }
+
+  private async waitWhileOpen(): Promise<boolean> {
     const { sessionId, isCancelled, hasCliExited } = this.facts;
     if (this.retrying) {
       // The message itself was submitted, so a CLI that quit since only ends the recovery: it is no dropped message.

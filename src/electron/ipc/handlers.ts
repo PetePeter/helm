@@ -127,6 +127,7 @@ import { MobileArtifactNotifiers } from '../../mobile/mobile-artifact-notifier.j
 import { setupProfileRuntimeDomain } from './profile-handlers.js';
 import { restartSessionWithResume } from '../../session/session-restart.js';
 import type { ProfileRuntime } from '../../session/profile-runtime.js';
+import type { HandoverDelivery } from '../../session/handover-delivery.js';
 import { createAdminHandoverDelivery, createAdminOperatorTaskWatcher, sendDesktopChatToSessionOwner, createProfileRecycleBinRestorer, ringAnsweredForBoundDevice } from './profile-runtime-routing.js';
 
 /**
@@ -543,7 +544,7 @@ export function registerIPCHandlers(
   // restoreSessions, so a persisted operator is found and left for the
   // renderer's normal auto-resume; only a missing one is spawned here.
   // Rebound once HandoverDelivery exists further down; until then nothing is pending.
-  let isHandoverPending: (sessionId: string) => boolean = () => false;
+  let handoverOf: (sessionId: string) => HandoverDelivery | undefined = () => undefined;
   const operatorSessionManager = new OperatorSessionManager({
     sessionManager: adminRuntime.sessionManager,
     getConfig: () => adminRuntime.configLoader.getOperatorConfig(),
@@ -560,7 +561,7 @@ export function registerIPCHandlers(
       locked,
     }),
     clear: (sessionId, context) => helmControlService.clearSession(sessionId, { context }),
-    isHandoverPending: (sessionId) => isHandoverPending(sessionId),
+    isHandoverPending: (sessionId) => handoverOf(sessionId)?.isPending(sessionId) ?? false,
     homeDir: () => ensureOperatorHome(getConfigDir(dirname ?? process.cwd()), adminRuntime.projectStore),
   });
   noteOperatorFlight = (flight) => operatorSessionManager.noteFlight(flight);
@@ -764,7 +765,7 @@ export function registerIPCHandlers(
     (sessionId, data) => registry.findSessionOwner(sessionId)?.timeTracker.recordTerminalInput(sessionId, data),
     patternMatcher,
     recycleBinManager,
-    (sessionId) => isHandoverPending(sessionId),
+    (sessionId) => handoverOf(sessionId)?.isLocked(sessionId) ?? false,
     registry,
   );
   // Carries a session's handover note across its own compaction: session_compact
@@ -772,9 +773,9 @@ export function registerIPCHandlers(
   // the terminal falls silent after the compact command.
   const handoverDelivery = createAdminHandoverDelivery(adminRuntime, ptyManager, notificationManager);
   helmControlService.setHandoverDelivery(handoverDelivery);
-  isHandoverPending = (sessionId) => {
+  handoverOf = (sessionId) => {
     const owner = registry.findSessionOwner(sessionId);
-    return owner ? profileComposition.handoverDeliveries.get(owner.userProfileId)?.isPending(sessionId) ?? false : false;
+    return owner && profileComposition.handoverDeliveries.get(owner.userProfileId);
   };
   const activeHandoverDelivery = createActiveServiceProxy(() =>
     profileComposition.handoverDeliveries.get(userProfileStore.getActiveProfileId()) ?? handoverDelivery);

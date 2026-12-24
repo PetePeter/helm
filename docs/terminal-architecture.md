@@ -350,7 +350,7 @@ Recovery never presses Enter at an open prompt. How long a delivery waits depend
 
 A handover note belongs to its clear or compact command (`HandoverDelivery.armFor`): it is held from the start, so
 other messages queue behind it, but its clocks start only once the command is submitted. While the command waits
-at a prompt the terminal lock is open. A command that is given up takes its note with it, so the note never lands
+at a prompt the terminal lock is open, and it closes again right before Helm types. A command that is given up takes its note with it, so the note never lands
 in the old context. A quick compact reads the screen when it is called and again right before its first Esc.
 
 The renderer asks for the check per write: `refuseAtPrompt` on `pty:write`, set by a sender that passes `checked`

@@ -119,6 +119,11 @@ whole app — no switching sessions, no Draft, no Chat — and its Esc-to-cancel
 turned a stray controller B press into a lost handover. Only the one terminal
 needs protecting. Cancel is a button, never a key.
 
+The lock opens while the clear or compact, or the note's own paste, waits at a permission prompt: only the user can
+answer it. It closes again when Helm sees that prompt gone and is about to type the command, and opens anew if another
+prompt comes before the Enter. The bar and `pty:write` both go by `HandoverDelivery.isLocked`. `isPending` answers
+another question: it stays true at the prompt, so messages keep their place behind the note.
+
 ## Messages wait for the handover
 
 Anything sent to the session meanwhile — phone, desktop Chat, the Draft pane's
@@ -126,6 +131,9 @@ send, another session's `session_send_text` or `session_send_input` keys — is 
 after the handover paste lands, in arrival order (`HandoverDelivery.whenSettled`).
 The sender is answered at once with `deliveryStatus: 'held-for-handover'`, so a
 phone never times out on a compaction that can take minutes.
+
+Two kinds of keys are not held. The phone's terminal types directly, always. `session_send_input` from another session
+passes while the clear or compact waits at an open prompt, since those keys may be its answer. Text messages stay held.
 
 Holding rather than pasting matters twice over: a paste resets the silence the
 handover waits on, and during a quick compact it could land before the `/clear`
