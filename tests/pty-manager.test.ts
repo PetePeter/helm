@@ -212,7 +212,7 @@ describe('PtyManager', () => {
       (mock.pty.kill as any).mockImplementation(() => { throw new Error('fail1'); });
       (mock2.pty.kill as any).mockImplementation(() => { throw new Error('fail2'); });
 
-      expect(() => mgr.killAll()).not.toThrow();
+      expect(() => { void mgr.killAll(); }).not.toThrow();
       expect(mgr.getSessionIds()).toEqual([]);
     });
 

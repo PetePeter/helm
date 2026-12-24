@@ -1427,6 +1427,7 @@ export function registerIPCHandlers(
       ptyManager.beginShutdown();
       // Artifact data first, before any disposal below can throw and skip it.
       await settleArtifactWork();
+      let terminalsClosed: Promise<void> | undefined;
       try {
         if (mcpStartTimer) clearTimeout(mcpStartTimer);
         cleanupSession();
@@ -1453,7 +1454,7 @@ export function registerIPCHandlers(
         profileComposition.dispose();
         stateDetector.dispose();
         notificationManager.dispose();
-        ptyManager.killAll();
+        terminalsClosed = ptyManager.killAll();
         for (const runtime of registry.all()) runtime.sessionManager.flushPersist();
         await incomingWatcher.close();
         // Await the socket close so the next instance can bind the fixed port.
@@ -1469,6 +1470,8 @@ export function registerIPCHandlers(
         forgetOwnHelmProcess();
         // Whatever the disposals above changed (or failed before reaching), the artifact data still lands.
         await drainArtifactStores();
+        // Last, so no save waits for a terminal. An exit reported after the quit crashes Helm (see killAll).
+        await terminalsClosed;
       }
     },
     sessionManager,

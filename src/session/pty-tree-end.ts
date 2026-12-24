@@ -142,9 +142,9 @@ export class FreshPtyTrees {
     ).then(() => this.close(pty));
   }
 
-  /** App quit: close the terminals still waiting for their helper now. */
-  closeAll(): void {
-    for (const pty of [...this.ending]) this.close(pty);
+  /** App quit: a terminal still waiting for its helper closes now. No-op for any other. */
+  closeNow(pty: PtyProcess): void {
+    this.close(pty);
   }
 
   private close(pty: PtyProcess): void {

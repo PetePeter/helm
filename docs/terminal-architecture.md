@@ -436,6 +436,21 @@ A process whose own parent had already exited cannot be linked and is left. What
 with its pid. Later closes, plain Shell sessions, app quit and macOS/Linux just close the terminal, so
 programs a session started on purpose can outlive it.
 
+## Closing the terminals at quit
+
+node-pty 1.1.0 crashes the process when a terminal exits while Node shuts down, or when two terminals exit
+at the same moment. So `PtyManager.killAll()` closes them in turn and the cleanup waits for their exits
+before Helm quits:
+
+- Each terminal gets up to 250 ms before the next one closes. After 2 s the rest close together.
+- The whole wait is capped at 3 s, whatever the number of sessions. What has not exited by then is logged.
+- Terminals of sessions closed just before the quit are waited for too.
+- node-pty's exit event alone is not enough: when a CLI ignores the close it comes after about 1 s without an
+  exit code, while the shell lives up to 5 s. The wait goes on until the exit code is known.
+- The wait comes after all saving. `beginShutdown()` keeps these exits from closing any session.
+
+A restart and an update quit through the same cleanup.
+
 ## Key Modules
 
 | Module | File | Role |

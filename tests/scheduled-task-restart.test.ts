@@ -70,7 +70,7 @@ describe('a scheduled run still open when Helm restarts', () => {
       history,
       prompts: () => shells.reduce((total, shell) => total + shell.written.split(PROMPT).length - 1, 0),
       spawns: () => shells.length,
-      quit: () => { pty.beginShutdown(); scheduler.stop(); pty.killAll(); running = undefined; },
+      quit: () => { pty.beginShutdown(); scheduler.stop(); void pty.killAll(); running = undefined; },
     };
     running = helm;
     return helm;

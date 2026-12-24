@@ -22,6 +22,14 @@ import { FreshPtyTrees } from './pty-tree-end.js';
 import { ParentProbe } from './process-parents.js';
 import { launchesPlainShell } from './startup-prompt-gate.js';
 
+/** All the waiting a quit does for terminals. Below 5 s: main-app.ts caps the cleanup there, and node-pty then kills by bare pid. */
+const CLOSE_LIMIT_MS = 3_000;
+/** Until then terminals close in turn. The rest close together and have what is left of the limit. */
+const CLOSE_IN_TURN_MS = 2_000;
+/** How long one slow terminal holds up the next. */
+const CLOSE_STEP_MS = 250;
+const EXIT_POLL_MS = 10;
+
 const esmRequire = createRequire(import.meta.url);
 
 /**
@@ -119,6 +127,12 @@ export type DeliveryGate = (sessionId: string, isCancelled?: () => boolean) => P
  */
 export class PtyManager extends EventEmitter {
   private ptys: Map<string, PtyProcess> = new Map();
+  /** Every terminal started here whose shell is not known to have ended, also after kill(). Quitting waits for these. */
+  private readonly living = new Set<PtyProcess>();
+  /** The living ones whose exit event came too early; see noteExit(). */
+  private readonly reportedEarly = new Set<PtyProcess>();
+  /** Terminals whose session was already closed: they are not closed a second time. */
+  private readonly closing = new WeakSet<PtyProcess>();
   /** Set once the app is quitting — see beginShutdown(). */
   private shuttingDown = false;
   private factory: PtyFactory;
@@ -202,6 +216,8 @@ export class PtyManager extends EventEmitter {
       env: mergeEnv([process.env, env]),
     });
 
+    this.dropEnded();
+    this.living.add(ptyProcess);
     if (rawCommand || command) this.freshTrees?.watch(ptyProcess, { from: bornFrom, to: Date.now() });
 
     this.register(sessionId, ptyProcess, { cols, rows });
@@ -250,6 +266,8 @@ export class PtyManager extends EventEmitter {
     try {
       this.track(sessionId, ptyProcess, size);
     } catch (error) {
+      // Tracking stops before its own exit handler is attached.
+      ptyProcess.onExit(({ exitCode }) => this.noteExit(ptyProcess, exitCode));
       // A listener may already have replaced the process; that one is not ours.
       if (this.ptys.get(sessionId) === ptyProcess) this.kill(sessionId);
       throw error;
@@ -288,6 +306,7 @@ export class PtyManager extends EventEmitter {
     });
 
     ptyProcess.onExit(({ exitCode }: { exitCode: number }) => {
+      this.noteExit(ptyProcess, exitCode);
       const current = this.ptys.get(sessionId);
       // The id already runs a new process; this late exit is not its exit.
       if (current && current !== ptyProcess) return;
@@ -557,6 +576,7 @@ export class PtyManager extends EventEmitter {
   kill(sessionId: string): void {
     const pty = this.ptys.get(sessionId);
     if (!pty) return;
+    this.closing.add(pty);
     try {
       if (this.freshTrees) this.freshTrees.kill(pty);
       else pty.kill();
@@ -589,16 +609,76 @@ export class PtyManager extends EventEmitter {
     return this.shuttingDown;
   }
 
-  /** Kill all PTY processes. */
-  killAll(): void {
-    for (const [sessionId, pty] of this.ptys) {
-      try {
-        pty.kill();
-      } catch (error) {
-        logger.error(`[PTY] Kill failed during killAll for session=${sessionId}: ${error}`);
+  /**
+   * Close every terminal and wait for their exits, 3 s at most. Never rejects.
+   *
+   * node-pty 1.1.0 crashes the process when a terminal's exit is reported while Node shuts down, and when
+   * two exit threads change its list of terminals at once. So Helm quits only after the exits, and closes
+   * the terminals in turn. Terminals of sessions closed just before the quit are waited for too.
+   */
+  async killAll(): Promise<void> {
+    const start = Date.now();
+    const left = (limit: number) => start + limit - Date.now();
+    // Adopted processes (API, remote) have no terminal here; a delay would only let them work on.
+    for (const pty of this.ptys.values()) if (!this.living.has(pty)) this.closeForQuit(pty);
+    this.forgetAll();
+
+    const closed = new Set<PtyProcess>();
+    const next = () => [...this.living].find(pty => !closed.has(pty));
+    for (let pty = next(); pty; pty = next()) {
+      const current = pty;
+      closed.add(current);
+      this.closeForQuit(current);
+      if (left(CLOSE_IN_TURN_MS) > 0) {
+        await this.waitUntil(() => !this.living.has(current), Math.min(CLOSE_STEP_MS, left(CLOSE_IN_TURN_MS)));
       }
     }
-    this.freshTrees?.closeAll();
+    await this.waitUntil(() => this.living.size === 0, left(CLOSE_LIMIT_MS));
+    if (this.living.size > 0) {
+      // Not ended by pid: nothing here proves that the pid is still this shell's.
+      logger.warn(`[PTY] Quitting without the exit of ${this.living.size} terminal(s), shell pid ${[...this.living].map(pty => pty.pid).join(', ')}`);
+    }
+  }
+
+  private closeForQuit(pty: PtyProcess): void {
+    try {
+      if (this.closing.has(pty)) this.freshTrees?.closeNow(pty);
+      else {
+        this.closing.add(pty);
+        pty.kill();
+      }
+    } catch (error) {
+      logger.error(`[PTY] Kill failed during killAll for shell ${pty.pid}: ${error}`);
+    }
+  }
+
+  /**
+   * node-pty reports an exit when the terminal's pipe closes. After kill() that is about 1 s, also when the
+   * CLI ignores the close and the shell lives on (5 s, measured): the exit code is then missing. Such a
+   * shell still counts as living; its real exit comes without an event, only as the agent's exitCode.
+   */
+  private noteExit(pty: PtyProcess, exitCode: number | undefined): void {
+    if (exitCode === undefined && (pty as any)._agent) this.reportedEarly.add(pty);
+    else this.living.delete(pty);
+  }
+
+  private dropEnded(): void {
+    for (const pty of this.reportedEarly) {
+      if ((pty as any)._agent.exitCode === undefined) continue;
+      this.reportedEarly.delete(pty);
+      this.living.delete(pty);
+    }
+  }
+
+  /** Resolves once `done` holds, or after `ms`. */
+  private async waitUntil(done: () => boolean, ms: number): Promise<void> {
+    const end = Date.now() + ms;
+    for (this.dropEnded(); !done() && Date.now() < end; this.dropEnded()) {
+      await new Promise(resolve => setTimeout(resolve, Math.min(EXIT_POLL_MS, end - Date.now())));
+    }
+  }
+
+  private forgetAll(): void {
     this.ptys.clear();
     this.terminalOutputBuffer.clearAll();
     this.terminalReplayBuffer.clearAll();

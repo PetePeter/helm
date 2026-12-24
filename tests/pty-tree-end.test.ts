@@ -54,7 +54,7 @@ describe.runIf(process.platform === 'win32')('ending a session right after its s
     return manager;
   };
   const exitOf = (manager: PtyManager) => new Promise<void>(resolve => { manager.once('exit', () => resolve()); });
-  afterEach(() => { for (const manager of managers.splice(0)) manager.killAll(); });
+  afterEach(() => { for (const manager of managers.splice(0)) void manager.killAll(); });
 
   it('a spawn that fails at registration never starts its CLI', async () => {
     const manager = newManager();
@@ -156,7 +156,7 @@ describe.runIf(process.platform === 'win32')('FreshPtyTrees', () => {
   it('app quit closes the terminal at once instead of waiting for the helper', async () => {
     const { trees, kill, pty, finish } = await setup();
     trees.kill(pty);
-    trees.closeAll();
+    trees.closeNow(pty);
     expect(kill).toHaveBeenCalledTimes(1);
     finish();
     await pause(10);
