@@ -110,7 +110,7 @@ export function getAvailableTools(): McpToolSummary[] {
     { name: 'plan_reply', title: 'Reply to Plan Message', description: 'Give the user the one answer to what they wrote to your plan.' },
     { name: 'memory_take', title: 'Take Note', description: 'Take an open note of your plan (question, guess, idea) so only you work on it; tells who has it otherwise.' },
     { name: 'memory_release', title: 'Release Note', description: 'Put a taken note back with what you tried, or settle it with the fact that answers it.' },
-    { name: 'memory_update', title: 'Update Memory', description: 'Update a project memory resolved from the authenticated caller session with optional optimistic concurrency protection. kind=fact plus evidence verifies it; turning a verified note into a deadend needs a scope and evidence.' },
+    { name: 'memory_update', title: 'Update Memory', description: 'Update a project memory resolved from the authenticated caller session with optional optimistic concurrency protection. kind=fact plus evidence verifies it; turning a verified note into a deadend needs a scope and evidence; wrong hides an unchecked note with the reason.' },
     { name: 'memory_delete', title: 'Delete Memory', description: 'Delete a project memory resolved from the authenticated caller session and reroute valid project graph edges.' },
     { name: 'memory_search', title: 'Search Memories', description: 'Search memory tldr/content, ranked or with regex=true. Returns the 5 best hits as id + tldr and how many matched; memory_get the one you want.' },
     { name: 'memory_graph', title: 'Traverse Memory Graph', description: 'Traverse the project memory graph resolved from the authenticated caller session with graphDepth, breadcrumbs, and cycle-safe markers.' },

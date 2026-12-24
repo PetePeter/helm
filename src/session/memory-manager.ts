@@ -7,6 +7,7 @@ import { MemoryAttachmentManager } from './memory-attachment-manager.js';
 import { rankMemories, type RankedMemory } from './memory-search.js';
 import { isGeneralMemoryCandidate, withLiveAnswers, writeNote, type NoteInput } from './memory-kind-policy.js';
 import { isSettledGuess } from './closed-plan-notes.js';
+import { applyWrong, shouldAsk } from './unchecked-notes.js';
 import { guessFilter, mustGuessFirst } from './plan-notes/independent-start.js';
 import { canDispute, isCorrection, isDisputedPair, markDisputed, settleDisputes, tidyDisputes } from './memory-disputes.js';
 import {
@@ -80,6 +81,8 @@ export interface CreateMemoryInput extends NoteInput {
 export interface UpdateMemoryInput extends NoteInput {
   tldr?: string;
   content?: string;
+  /** Why an unchecked note is wrong; empty puts it back. Goes alone: it says nothing new about the text. */
+  wrong?: string;
 }
 
 /** Where a note of the user goes, and the request that asked for it. */
@@ -171,8 +174,8 @@ export class MemoryManager extends EventEmitter {
     return includeDormant ? records : records.filter((record) => record.dormantSince === undefined);
   }
 
-  /** Not a guess whose plan has closed. Asking for one by id does not come through here. */
-  private inRecall = (record: MemoryRecord): boolean => !isSettledGuess(record, this.isPlanClosed);
+  /** Not a guess whose plan has closed, and not marked wrong. Asking for one by id does not come through here. */
+  private inRecall = (record: MemoryRecord): boolean => !record.wrong && !isSettledGuess(record, this.isPlanClosed);
 
   private scopedRecords(sessionId: string, includeDormant = false): MemoryRecord[] {
     const projectId = this.resolveSessionProject?.(sessionId) ?? null;
@@ -320,6 +323,10 @@ export class MemoryManager extends EventEmitter {
     if (expectedUpdatedAt !== undefined && current.updatedAt !== expectedUpdatedAt) {
       throw new Error(`Memory ${id} was updated concurrently. Expected updatedAt=${expectedUpdatedAt}, current updatedAt=${current.updatedAt}. Re-read it before updating.`);
     }
+    if (updates.wrong !== undefined) {
+      if (Object.keys(updates).length > 1) throw new Error('Pass wrong on its own. To correct the note, pass the new text and a kind instead.');
+      return this.setWrong(id, updates.wrong, sessionId);
+    }
     const timestamp = this.now();
     const planId = sessionId ? this.resolveSessionPlan?.(sessionId) ?? null : null;
     const next = writeNote(cloneMemoryRecord(current), updates, { at: timestamp, sessionId, planId });
@@ -337,6 +344,34 @@ export class MemoryManager extends EventEmitter {
     return this.getRecord(id);
   }
 
+  /**
+   * Mark an unchecked note wrong, or with an empty reason put it back. Like
+   * dormancy not an edit: `updatedAt` stays. Without a session it is the user.
+   */
+  setWrong(id: string, reason: string, sessionId?: string): MemoryRecord | null {
+    const current = this.state.records.find((record) => record.id === id);
+    if (!current) return null;
+    if (!current.wrong && !reason.trim()) return this.getRecord(id);
+    const writer = { at: this.now(), sessionId, planId: sessionId ? this.resolveSessionPlan?.(sessionId) ?? null : null };
+    this.mutate((candidate) => {
+      applyWrong(candidate.records.find((record) => record.id === id)!, reason, writer);
+      return { type: 'wrong', id, ...writtenBy(sessionId, [id]) };
+    });
+    return this.getRecord(id);
+  }
+
+  /** The user puts a wrong note back from the window of a session that may change it. */
+  putBackForSession(sessionId: string, id: string): boolean {
+    assertSessionId(sessionId);
+    return this.owns(sessionId, id) && this.setWrong(id, '') !== null;
+  }
+
+  /** Whether reading this note now should come with the question to settle it. */
+  shouldAskToSettle(sessionId: string, id: string): boolean {
+    const record = this.state.records.find((item) => item.id === id);
+    return record !== undefined && this.owns(sessionId, id) && shouldAsk(record, sessionId);
+  }
+
   updateForSession(sessionId: string, id: string, updates: UpdateMemoryInput, expectedUpdatedAt?: number): MemoryRecord | null {
     assertSessionId(sessionId);
     if (!this.owns(sessionId, id)) return null;
@@ -347,17 +382,18 @@ export class MemoryManager extends EventEmitter {
     assertSessionId(sessionId);
     const record = this.findableRecords(sessionId, options.includeDormant).find((item) => item.id === id);
     if (!record) return null;
-    this.stampAccess([record.id], sessionId);
+    this.stampAccess([record.id], options.byUser ? undefined : sessionId);
     return this.getRecord(id);
   }
 
   listRecordsForSession(sessionId: string, options: MemoryListOptions = {}): MemoryRecord[] {
     assertSessionId(sessionId);
     const heldBack = this.heldBack(sessionId, options.hideGuesses);
-    // Asking for a plan's notes asks for its guesses too, closed or not.
-    const everyGuess = options.includeSettled === true || options.planId !== undefined;
+    // Asking for a plan's notes asks for its guesses too, closed or not, but not for wrong notes.
+    const inScope = (record: MemoryRecord) => options.includeSettled === true
+      || (options.planId !== undefined ? !record.wrong : this.inRecall(record));
     const records = this.readableRecords(sessionId, options.includeDormant)
-      .filter((record) => matchesFilter(record, options) && (everyGuess || this.inRecall(record)) && !heldBack(record))
+      .filter((record) => matchesFilter(record, options) && inScope(record) && !heldBack(record))
       .map(cloneMemoryRecord);
     return options.sortBy ? sortRecords(records, options.sortBy, options.order ?? 'desc') : records;
   }
@@ -385,7 +421,7 @@ export class MemoryManager extends EventEmitter {
 
   /**
    * `recall` is a session reading: it may start from a memory that is set aside, and guesses of
-   * closed plans stay missing. A graph or export shows those. Dormant neighbours stay missing in both.
+   * closed plans and wrong notes stay missing. A graph or export shows those. Dormant neighbours stay missing in both.
    */
   private traverseForSession(sessionId: string, rootId: string, graphDepth: number, recall: boolean, hideGuesses: boolean): MemoryTraversal | null {
     const heldBack = this.heldBack(sessionId, hideGuesses);

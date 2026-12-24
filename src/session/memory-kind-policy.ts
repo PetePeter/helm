@@ -13,6 +13,8 @@ export const EVIDENCE_QUOTE_MAX = 500;
 /** Evidence source, scope, revisit condition and each file path. */
 export const NOTE_TEXT_MAX = 300;
 export const NOTE_FILES_MAX = 20;
+/** Tldr prefix marking an operator memory as a pending "call me when…" watch. */
+export const RING_ME_PREFIX = '[RING-ME]';
 
 /**
  * `checked` kinds claim that somebody looked: evidence on them stamps who did,
@@ -69,7 +71,7 @@ export interface NoteWriter {
 type KindSource = Pick<MemoryRecord, 'kind' | typeof UNKNOWN_MEMORY_FIELDS>;
 
 /** The kind on file, also when a broken field makes the note read as unchecked. */
-function storedKind(record: KindSource): unknown {
+export function storedKind(record: KindSource): unknown {
   return record.kind ?? record[UNKNOWN_MEMORY_FIELDS]?.kind;
 }
 
@@ -133,6 +135,8 @@ export function writeNote(
     delete next.stuck;
     delete next.emptyReturns;
   }
+  // Saying what a note is answers that it was wrong.
+  if (input.kind !== undefined) delete next.wrong;
   // Settling a note, by whoever does it, ends the work on it.
   if (checked) {
     delete next.taken;
@@ -151,6 +155,11 @@ function assertKindRules(base: MemoryRecord, next: MemoryRecord, hasEvidence: bo
       + `kind: "fact", ${EVIDENCE_EXAMPLE}`);
   }
   const kindChanged = kind !== base.kind;
+  const textChanged = next.tldr !== base.tldr || next.content !== base.content;
+  if (base.wrong && !kind && textChanged) {
+    throw new Error('This note is marked wrong. Pass a kind with the corrected text, for example '
+      + `kind: "fact", ${EVIDENCE_EXAMPLE}, or put it back first with wrong: "".`);
+  }
   if (kind === 'fact' && kindChanged && !hasEvidence) {
     throw new Error('A fact needs evidence in this call: a short quote and its source. Pass for example '
       + `${EVIDENCE_EXAMPLE}. Not checked yet? Use kind: "guess".`);
@@ -163,7 +172,6 @@ function assertKindRules(base: MemoryRecord, next: MemoryRecord, hasEvidence: bo
       throw new Error('This note was verified, so turning it into a deadend needs new evidence. Pass for example '
         + EVIDENCE_EXAMPLE);
     }
-    const textChanged = next.tldr !== base.tldr || next.content !== base.content;
     if (textChanged && (!kind || CHECKED_KINDS[kind])) {
       throw new Error('This note was verified, so changing its tldr or content needs new evidence. Pass for example '
         + `kind: "fact", ${EVIDENCE_EXAMPLE}. No evidence? Pass kind: "guess" with the new text.`);

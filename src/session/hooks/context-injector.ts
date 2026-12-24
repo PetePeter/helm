@@ -79,9 +79,6 @@ export interface PlanCompletionSummary {
   title: string;
 }
 
-/** Tldr prefix marking an operator memory as a pending "call me when…" watch. */
-export const RING_ME_PREFIX = '[RING-ME]';
-
 export interface ContextInjectorDeps {
   /** Session lookup; null means the hook was uncorrelated — never nudge it. */
   getSession(helmSessionId: string): SessionInfo | null;

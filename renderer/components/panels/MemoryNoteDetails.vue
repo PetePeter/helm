@@ -30,15 +30,19 @@ onMounted(async () => {
 });
 onUnmounted(() => clearInterval(clock));
 watch(() => props.record, () => { now.value = Date.now(); });
-const reopenFailed = ref(false);
-async function reopen(): Promise<void> {
+const changeFailed = ref(false);
+watch(() => props.record.id, () => { changeFailed.value = false; });
+async function change(call: (id: string, sessionId?: string) => Promise<void>): Promise<void> {
   try {
-    await memoryClient.memoryReopen(props.record.id, appState.activeSessionId ?? undefined);
-    reopenFailed.value = false;
+    await call(props.record.id, appState.activeSessionId ?? undefined);
+    changeFailed.value = false;
   } catch {
-    reopenFailed.value = true;
+    changeFailed.value = true;
   }
 }
+const reopen = () => change(memoryClient.memoryReopen);
+const putBack = () => change(memoryClient.memoryPutBack);
+const wrongBy = computed(() => (props.record.wrong?.sessionId ? sessionName(props.record.wrong.sessionId) : 'You'));
 const createdPlan = computed(() => planLink(props.record.planId));
 const verifiedPlan = computed(() => planLink(props.record.verifiedByPlanId));
 
@@ -61,6 +65,15 @@ watch(() => [props.record.planId, props.record.verifiedByPlanId], async (ids) =>
 <template>
   <dl class="memory-note">
     <div><dt>Kind</dt><dd class="memory-note-kind">{{ kindLabel }}</dd></div>
+    <div v-if="record.wrong">
+      <dt>Wrong</dt>
+      <dd>
+        <span class="memory-note-reason">{{ record.wrong.reason }}</span>
+        {{ wrongBy }}, {{ new Date(record.wrong.at).toLocaleString() }}. Sessions no longer find it.
+        <button type="button" class="memory-note-plan" @click="putBack">Put back</button>
+        <span v-if="changeFailed" class="memory-note-failed" role="alert">That did not work. Try again.</span>
+      </dd>
+    </div>
     <div v-if="record.evidence">
       <dt>Evidence</dt>
       <dd class="memory-note-evidence">
@@ -72,7 +85,7 @@ watch(() => [props.record.planId, props.record.verifiedByPlanId], async (ids) =>
     <div v-if="record.revisitWhen"><dt>Try again when</dt><dd>{{ record.revisitWhen }}</dd></div>
     <div v-if="record.files"><dt>Files</dt><dd><span v-for="file in record.files" :key="file" class="memory-note-file">{{ file }}</span></dd></div>
     <div v-if="record.taken"><dt>Taken by</dt><dd>{{ sessionName(record.taken.sessionId) }}, {{ left }} min left</dd></div>
-    <div v-else-if="record.stuck"><dt>Stuck</dt><dd>Came back {{ record.emptyReturns }} times without new evidence. <button type="button" class="memory-note-plan" @click="reopen">Let sessions take it again</button><span v-if="reopenFailed" class="memory-note-failed" role="alert">That did not work. Try again.</span></dd></div>
+    <div v-else-if="record.stuck"><dt>Stuck</dt><dd>Came back {{ record.emptyReturns }} times without new evidence. <button type="button" class="memory-note-plan" @click="reopen">Let sessions take it again</button><span v-if="changeFailed" class="memory-note-failed" role="alert">That did not work. Try again.</span></dd></div>
     <div v-if="record.answeredBy"><dt>Answered by</dt><dd>{{ record.answeredBy }}</dd></div>
     <div v-if="record.tried">
       <dt>Tried</dt>
@@ -97,9 +110,9 @@ watch(() => [props.record.planId, props.record.verifiedByPlanId], async (ids) =>
 .memory-note > div { display: flex; gap: 6px; }
 .memory-note dt { flex: 0 0 84px; }
 .memory-note dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
-.memory-note-kind, .memory-note-evidence q { color: var(--text-primary); }
+.memory-note-kind, .memory-note-reason, .memory-note-evidence q { color: var(--text-primary); }
 .memory-note-evidence q { white-space: pre-wrap; }
-.memory-note-source, .memory-note-file, .memory-note-tried { display: block; }
+.memory-note-source, .memory-note-reason, .memory-note-file, .memory-note-tried { display: block; }
 .memory-note-failed { display: block; color: var(--danger); }
 .memory-note-plan { padding: 0; border: 0; background: transparent; color: var(--accent); font: inherit; text-align: left; text-decoration: underline; cursor: pointer; }
 </style>

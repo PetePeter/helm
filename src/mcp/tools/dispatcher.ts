@@ -1580,8 +1580,9 @@ export async function callMcpTool(
         const updates: UpdateMemoryInput = asNoteInput(args);
         if (args.tldr !== undefined) updates.tldr = asString(args.tldr, 'tldr must be a non-empty string');
         if (args.content !== undefined) updates.content = asStringValue(args.content, 'content must be a string');
+        if (args.wrong !== undefined) updates.wrong = asStringValue(args.wrong, 'wrong must be a string');
         if (Object.keys(updates).length === 0) {
-          throw new Error('Provide at least one of tldr, content, kind, evidence, scope, revisitWhen, files');
+          throw new Error('Provide at least one of tldr, content, kind, evidence, scope, revisitWhen, files, wrong');
         }
         const expectedUpdatedAt = args.expectedUpdatedAt === undefined
           ? undefined

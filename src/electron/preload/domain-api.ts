@@ -1201,6 +1201,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   memoryExport: (format: 'markdown' | 'json', rootId?: string, graphDepth?: number, sessionId?: string) =>
     ipcRenderer.invoke('memory:export', format, rootId, graphDepth, sessionId),
   memoryReopen: (memoryId: string, sessionId?: string): Promise<void> => ipcRenderer.invoke('memory:reopen', memoryId, sessionId),
+  memoryPutBack: (memoryId: string, sessionId?: string): Promise<void> => ipcRenderer.invoke('memory:put-back', memoryId, sessionId),
   memoryDelete: (memoryId: string, sessionId?: string): Promise<boolean> =>
     ipcRenderer.invoke('memory:delete', memoryId, sessionId),
   memoryAttachmentList: (memoryId: string, sessionId?: string) =>

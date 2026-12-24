@@ -70,6 +70,7 @@ function toEntryDto(entry: MemoryTraversalEntry): MemoryTraversalEntry {
         const value = entry.record![field];
         return value === undefined ? [] : [[field, value]];
       })),
+      ...(entry.record.wrong ? { wrong: { ...entry.record.wrong } } : {}),
       attachments: entry.record.attachments.map((attachment) => ({ ...attachment })),
     } } : {}),
   };
@@ -78,6 +79,7 @@ function toEntryDto(entry: MemoryTraversalEntry): MemoryTraversalEntry {
 /** Kind, evidence and the rest, for the records that have them. */
 function noteLines(record: MemoryRecord): string[] {
   return [
+    ...(record.wrong ? [`- Marked wrong: ${escapeMarkdown(record.wrong.reason)}`] : []),
     ...(record.kind ? [`- Kind: ${record.kind}`] : []),
     ...(record.evidence ? [`- Evidence: ${escapeMarkdown(record.evidence.quote)} (${escapeMarkdown(record.evidence.source)})`] : []),
     ...(record.scope ? [`- Applies to: ${escapeMarkdown(record.scope)}`] : []),

@@ -6,6 +6,7 @@ import { MemoryExporter } from '../../session/memory-exporter.js';
 import { MemoryManager, type CreateMemoryInput, type UpdateMemoryInput } from '../../session/memory-manager.js';
 import { GUESS_FIRST } from '../../session/plan-notes/independent-start.js';
 import type { NotePool, TakeResult } from '../../session/plan-notes/note-pool.js';
+import { SETTLE_QUESTION } from '../../session/unchecked-notes.js';
 import { openGuesses } from '../../session/closed-plan-notes.js';
 import { toMemorySummary, toMemoryView } from '../../types/memory.js';
 import type {
@@ -102,13 +103,16 @@ export class HelmMemoryService {
   }
 
   getMemoryRecord(sessionId: string, id: string): MemoryRecord | null {
-    return this.memoryManager.getRecordForSession(sessionId, id);
+    return this.memoryManager.getRecordForSession(sessionId, id, { byUser: !this.pool });
   }
 
   /** One memory and its neighbourhood. The read is recorded; asking for a dormant memory by id wakes it. */
-  getMemory(sessionId: string, id: string, graphDepth = 0): MemoryTraversal | null {
+  getMemory(sessionId: string, id: string, graphDepth = 0): (MemoryTraversal & { settle?: string }) | null {
     this.refuseHeldBack(sessionId, id);
-    return this.memoryManager.readForSession(sessionId, id, graphDepth, this.hideGuesses);
+    // Asked before the read is recorded: that is what tells a first read from a later one.
+    const ask = this.memoryManager.shouldAskToSettle(sessionId, id);
+    const traversal = this.memoryManager.readForSession(sessionId, id, graphDepth, this.hideGuesses);
+    return traversal && ask ? { ...traversal, settle: SETTLE_QUESTION } : traversal;
   }
 
   createMemory(sessionId: string, input: CreateMemoryInput): MemoryRecord {
@@ -227,7 +231,7 @@ export class HelmMemoryService {
 
   private requireMemory(sessionId: string, id: string): MemoryRecord {
     this.refuseHeldBack(sessionId, id);
-    const memory = this.memoryManager.getRecordForSession(sessionId, id);
+    const memory = this.getMemoryRecord(sessionId, id);
     if (!memory) throw new Error(`Memory not found: ${id}`);
     return memory;
   }

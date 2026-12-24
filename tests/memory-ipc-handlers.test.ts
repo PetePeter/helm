@@ -83,4 +83,28 @@ describe('memory renderer IPC handlers', () => {
     reopen({ sender: {} }, id, 'mine');
     expect(pool.take('mine', id)).toMatchObject({ taken: true });
   });
+
+  it('puts a wrong note back only from its own project, and a look by the user is no read by the session', () => {
+    const manager = new MemoryManager({
+      persist: () => {},
+      resolveSessionProject: (id) => `project of ${id}`,
+      isProjectShared: () => true,
+    });
+    const { id } = manager.create({ tldr: 'old', content: 'body' });
+    manager.changePool([id], (record) => { record.projectId = 'project of mine'; });
+    manager.updateForSession('mine', id, { wrong: 'the setting is gone' });
+    const sessionManager = { getActiveSession: () => null, getSession: (session: string) => ({ id: session }) } as any;
+    const windowManager = { getMainWindow: () => senderWindow, getSessionsInWindow: () => [] } as any;
+    setupMemoryHandlers(manager, {} as any, sessionManager, windowManager, {} as any);
+    const call = (channel: string, session: string) => handlers.get(channel)!({ sender: {} }, id, session);
+
+    expect(call('memory:get', 'other').wrong.reason).toBe('the setting is gone');
+    expect(() => call('memory:put-back', 'other')).toThrow(/not found/i);
+    expect(manager.getRecord(id)!.wrong).toBeDefined();
+    call('memory:put-back', 'mine');
+    expect(manager.getRecord(id)!.wrong).toBeUndefined();
+
+    expect(call('memory:get', 'mine').lastAccessedAt).toEqual(expect.any(Number));
+    expect(manager.shouldAskToSettle('mine', id)).toBe(true);
+  });
 });

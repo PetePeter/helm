@@ -8,6 +8,7 @@ import PanelHeader from '../common/PanelHeader.vue';
 import SearchField from '../common/SearchField.vue';
 import { useAppStore } from '../../stores/app.js';
 import { MEMORY_READ_KINDS, readKind, type MemorySummary } from '../../../src/types/memory.js';
+import { needsCheck } from '../../../src/session/unchecked-notes.js';
 import MemoryNoteDetails from './MemoryNoteDetails.vue';
 import { MEMORY_KIND_LABELS } from '../../memories/memory-kinds.js';
 import { openPlanRef } from '../../plans/plan-screen.js';
@@ -66,10 +67,19 @@ const visibleMemories = computed(() => inDateRange.value
 
 function matchesKind(memory: MemorySummary): boolean {
   const filter = memoryScreenState.kindFilter;
-  return !filter || readKind(memory) === filter;
+  if (!filter) return true;
+  if (filter === 'wrong') return !!memory.wrong;
+  return filter === 'unchecked' ? needsCheck(memory) : readKind(memory) === filter;
 }
 
+const uncheckedLeft = computed(() => memoryScreenState.summaries.filter(needsCheck).length);
+const subtitle = computed(() => {
+  const total = `${memoryScreenState.summaries.length} memories`;
+  return uncheckedLeft.value > 0 ? `${total}, ${uncheckedLeft.value} unchecked left` : total;
+});
+
 function rowKindLabel(memory: MemorySummary): string {
+  if (memory.wrong) return 'Wrong';
   const kind = readKind(memory);
   if (kind === 'unchecked' && memory.agentRun) return 'Run';
   if (kind === 'unchecked' && memory.summary) return 'Summary';
@@ -164,7 +174,7 @@ onUnmounted(disposeMemoryChangedSubscription);
 
 <template>
   <section class="memory-screen">
-    <PanelHeader title="Memories" :subtitle="`${memoryScreenState.summaries.length} memories`">
+    <PanelHeader title="Memories" :subtitle="subtitle">
       <template #actions>
         <label class="memory-export-scope">Export
           <select v-model="exportScope" aria-label="Export scope">
@@ -188,6 +198,7 @@ onUnmounted(disposeMemoryChangedSubscription);
           <select v-model="memoryScreenState.kindFilter" aria-label="Memory kind">
             <option value="">All kinds</option>
             <option v-for="kind in MEMORY_READ_KINDS" :key="kind" :value="kind">{{ MEMORY_KIND_LABELS[kind].many }}</option>
+            <option value="wrong">Wrong</option>
           </select>
           <label title="Depth used when exporting connected memories">Export depth
             <input

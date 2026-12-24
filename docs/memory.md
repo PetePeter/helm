@@ -103,6 +103,43 @@ stateDiagram-v2
 `kind` and by `planId`: notes that plan created or was the last to verify. The
 Memories window filters by kind and links to both plans.
 
+### Unchecked notes
+
+Memories from before note kinds have no kind. They are not rewritten: they read as
+`unchecked` until a session that needs one settles it, in one `memory_update` call.
+
+```mermaid
+flowchart LR
+    U[unchecked] -->|kind fact + evidence| F[fact]
+    U -->|new text + kind| C[corrected]
+    U -->|"wrong: why"| W[wrong: hidden, kept]
+    W -->|"wrong: empty, or Put back"| U
+    W -->|a kind| C
+```
+
+- **The question comes with `memory_get`** (`settle`), nowhere else: that session chose
+  the note and has its text to judge it by. Hooks, lists and search only say `unchecked`.
+- **Once per session and note**, at its first read. Never to the author, for another
+  project's note, a run result, a summary, a `[RING-ME]` watch or a wrong note.
+  A look in the Memories window does not count as a read by the session.
+- **Wrong** is for unchecked notes only; other kinds are corrected as above. Helm records
+  the reason, time, session and plan (`wrong`). Text, links and `updatedAt` stay.
+  Changing its text needs a kind, which lifts the mark. Lifting it removes the reason.
+
+| A wrong note | |
+|--------------|---|
+| Left out of | `memory_search`, `memory_list` (also with `planId`), `similar`, linked notes in `memory_get`, hook lines, the plan's notebook |
+| Still in | `memory_get` by id, `memory_graph`, `memory_export`, the Memories window (filter **Wrong**, **Put back**) |
+
+**Preferences and rules of the user** can not be checked against code. They stay
+unchecked and in recall, and sessions follow them. Only the user's own words confirm one
+(quote them as evidence, source "user" and the date) or make it wrong. Helm can not
+enforce this; the mark is visible and can be undone.
+
+The Memories window shows how many notes are left to check in the project it shows.
+
+Code: `src/session/unchecked-notes.ts`.
+
 ### When the plan closes
 
 A plan is closed when it is done, or archived (rejecting a suggestion archives it).
@@ -423,6 +460,10 @@ idea is still kept out of reminders and suggestions, and keeps its size limit.
 store that holds a `fact`, `guess` or `deadend`. They show no memories and refuse
 to save any, so the file keeps everything; the memories are back once a newer
 Helm runs. Never delete or "repair" the file for this.
+
+An older Helm does not know the mark of a wrong note and shows the note as any other.
+Versions up to 5.0.13 also drop the mark and its reason when they save; the note itself
+stays whole. They can only save a store without a `fact`, `guess` or `deadend`.
 
 Older versions could save a memory that only its own session could see
 (`sessionBound`, with a `sourceTurn`). Both fields are dropped on load, so such a

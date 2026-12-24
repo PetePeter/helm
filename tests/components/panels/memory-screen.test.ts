@@ -115,6 +115,40 @@ describe('MemoryScreen shared-primitives anatomy', () => {
     wrapper.unmount();
   });
 
+  it('counts what is left to check, and shows why a note is wrong with a way back', async () => {
+    const at = Date.now();
+    const old = summary('old', 'Old setting');
+    const records = [
+      old, { ...summary('run', 'A run'), agentRun: true }, { ...summary('sum', 'Overview'), summary: true },
+      { ...summary('bad', 'Bad setting'), kind: 'unchecked', wrong: true }, { ...summary('fact', 'Checked'), kind: 'fact' },
+    ];
+    const memoryPutBack = vi.fn().mockResolvedValue(undefined);
+    Object.assign(window.helm.memory, {
+      memoryPutBack,
+      memoryList: vi.fn().mockResolvedValue(records),
+      memoryGet: vi.fn().mockResolvedValue({
+        id: 'bad', tldr: 'Bad setting', content: '', createdAt: 1, updatedAt: 1, attachments: [],
+        wrong: { reason: 'the setting is gone', at, sessionId: 'gone' },
+      }),
+    });
+    const wrapper = mountScreen();
+    await flushPromises();
+    expect(wrapper.text()).toContain('5 memories, 1 unchecked left');
+    const filter = wrapper.find('select[aria-label="Memory kind"]');
+    const titles = () => wrapper.findAll('.memory-row-title').map((row) => row.text());
+    await filter.setValue('unchecked');
+    expect(titles()).toEqual(['Old setting']);
+    await filter.setValue('wrong');
+    expect(titles()).toEqual(['Bad setting']);
+
+    await wrapper.find('.memory-row').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.memory-note').text()).toMatch(/the setting is gone.*Session gone/s);
+    await wrapper.findAll('.memory-note button').find((item) => item.text() === 'Put back')!.trigger('click');
+    expect(memoryPutBack).toHaveBeenCalledWith('bad', 'session-1');
+    wrapper.unmount();
+  });
+
   it('intersects text and date filters in the timeline list and histogram', async () => {
     const records = [
       summary('older', 'Older memory', 1),

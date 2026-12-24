@@ -61,6 +61,14 @@ export interface NoteStuck {
   told?: true;
 }
 
+/** Why an unchecked note is wrong. Without a session the user said so. */
+export interface NoteWrong {
+  reason: string;
+  at: number;
+  sessionId?: string;
+  planId?: string;
+}
+
 /** What a session tried before it put an open note back. */
 export interface NoteAttempt {
   text: string;
@@ -158,6 +166,8 @@ export interface MemoryRecord {
   userRequestId?: string;
   /** Who first wrote this as a guess; stays when the guess turns out to be a fact or a dead end. */
   guessedBySessionId?: string;
+  /** Left out of recall, but kept (`session/unchecked-notes.ts`). */
+  wrong?: NoteWrong;
   attachments: MemoryAttachment[];
   [UNKNOWN_MEMORY_FIELDS]?: Record<string, unknown>;
 }
@@ -173,6 +183,8 @@ export interface MemoryNoteDetails
   stuck?: true;
   /** How often it was put back; what was tried takes a full read. */
   triedCount?: number;
+  /** Marked wrong; the reason takes a full read. */
+  wrong?: true;
 }
 
 /**
@@ -213,8 +225,10 @@ export interface MemoryListOptions {
   order?: 'asc' | 'desc';
   /** Re-admit dormant memories — hidden from recall unless asked for. */
   includeDormant?: boolean;
-  /** Also the guesses of closed plans, which recall leaves out: for the user's window and exports. */
+  /** Also the guesses of closed plans and the notes marked wrong, which recall leaves out: for the user's window and exports. */
   includeSettled?: boolean;
+  /** The user looks, not the session: it does not count among the note's readers. */
+  byUser?: boolean;
   kind?: MemoryReadKind;
   /** Notes this plan created or was the last to verify. */
   planId?: string;
@@ -275,6 +289,8 @@ export interface MemoryRecallEntry extends Omit<MemoryTraversalEntry, 'record'> 
 /** A traversal whose root is whole and whose neighbours are `MemoryNeighbour`s. */
 export interface MemoryRecall extends Omit<MemoryTraversal, 'entries'> {
   entries: MemoryRecallEntry[];
+  /** Asks the reader to settle an unchecked note, once per session. */
+  settle?: string;
 }
 
 /** How many hits `memory_search` answers with; the rest are only counted. */
@@ -283,7 +299,7 @@ export const MEMORY_SEARCH_LIMIT = 5;
 export interface MemorySearchOptions {
   regex?: boolean;
   includeDormant?: boolean;
-  /** Also the guesses of closed plans, which recall leaves out: for the user's window and exports. */
+  /** Also the guesses of closed plans and the notes marked wrong, which recall leaves out: for the user's window and exports. */
   includeSettled?: boolean;
   kind?: MemoryReadKind;
   /** Keep only the best N hits. Absent = every match. */
@@ -353,6 +369,7 @@ export function toNoteDetails(record: MemoryRecord): MemoryNoteDetails {
     ...(record.stuck ? { stuck: true as const } : {}),
     ...(record.tried ? { triedCount: record.tried.length } : {}),
     ...(record.answeredBy !== undefined ? { answeredBy: record.answeredBy } : {}),
+    ...(record.wrong ? { wrong: true as const } : {}),
   };
 }
 
@@ -385,6 +402,7 @@ export function cloneMemoryRecord(record: MemoryRecord): MemoryRecord {
     ...(record.tried ? { tried: record.tried.map((attempt) => ({ ...attempt })) } : {}),
     ...(record.released ? { released: record.released.map((release) => ({ ...release })) } : {}),
     ...(record.stuck ? { stuck: { ...record.stuck } } : {}),
+    ...(record.wrong ? { wrong: { ...record.wrong } } : {}),
     ...(record.recallSessionIds ? { recallSessionIds: [...record.recallSessionIds] } : {}),
     attachments: record.attachments.map((attachment) => ({ ...attachment })),
   };
@@ -408,7 +426,7 @@ export const NOTE_FIELD_SHAPES = {
 export type NoteField = keyof typeof NOTE_FIELD_SHAPES;
 export const NOTE_FIELDS = Object.keys(NOTE_FIELD_SHAPES) as NoteField[];
 
-/** The pool's fields. Bookkeeping: a broken one is kept in the file as it is and does not cost the note its kind. */
+/** The pool's fields, and the mark of a wrong note. Bookkeeping: a broken one is kept in the file as it is and does not cost the note its kind. */
 export const POOL_FIELD_SHAPES = {
   taken: isTake,
   tried: (value) => Array.isArray(value) && value.length > 0
@@ -421,6 +439,8 @@ export const POOL_FIELD_SHAPES = {
   answeredBySessionId: isFilledString,
   userRequestId: isFilledString,
   guessedBySessionId: isFilledString,
+  wrong: (value) => typeof value === 'object' && value !== null
+    && isFilledString((value as NoteWrong).reason) && isDate((value as NoteWrong).at),
 } satisfies Partial<Record<keyof MemoryRecord, (value: unknown) => boolean>>;
 export const POOL_FIELDS = Object.keys(POOL_FIELD_SHAPES) as Array<keyof typeof POOL_FIELD_SHAPES>;
 

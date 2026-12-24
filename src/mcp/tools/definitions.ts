@@ -2641,7 +2641,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'memory_get',
     title: 'Get Memory',
-    description: 'Get a memory by id: your project\'s, or another project\'s found via memory_search. Returns the memory in full plus its cycle-safe graph neighbourhood, each linked memory as id + tldr + kind only: memory_get the ones you need. kind says how far to trust it: only a fact was checked, and its evidence and last check come with it; unchecked means nobody said. graphDepth defaults to 1 (direct links), 0 for the memory alone. Getting a dormant memory wakes it.',
+    description: 'Get a memory by id: your project\'s, or another project\'s found via memory_search. Returns the memory in full plus its cycle-safe graph neighbourhood, each linked memory as id + tldr + kind only: memory_get the ones you need. kind says how far to trust it: only a fact was checked, and its evidence and last check come with it; unchecked means nobody said. graphDepth defaults to 1 (direct links), 0 for the memory alone. Getting a dormant memory wakes it. `settle` asks you, once, to settle an unchecked note if it matters to your work.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2670,7 +2670,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'memory_update',
     title: 'Update Memory',
-    description: 'Update a memory in the project resolved from the authenticated caller session. Provide at least one field; expectedUpdatedAt enables optimistic concurrency protection. To verify a note, pass kind=fact with evidence, or only new evidence for a note that is a fact already. Changing the text of a verified note needs new evidence, or kind=guess. Turning a verified note into a deadend needs a scope and new evidence. An empty scope, revisitWhen or files clears it.',
+    description: 'Update a memory in the project resolved from the authenticated caller session. Provide at least one field; expectedUpdatedAt enables optimistic concurrency protection. To verify a note, pass kind=fact with evidence, or only new evidence for a note that is a fact already. Changing the text of a verified note needs new evidence, or kind=guess. Turning a verified note into a deadend needs a scope and new evidence. An empty scope, revisitWhen or files clears it. To drop an unchecked note that is wrong, pass wrong with the reason instead of deleting it.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2679,6 +2679,7 @@ export const MCP_TOOLS: McpTool[] = [
         content: { type: 'string' },
         expectedUpdatedAt: { type: 'number' },
         ...noteFieldSchemas,
+        wrong: { type: 'string', maxLength: NOTE_TEXT_MAX, description: 'Only for an unchecked note, on its own in the call: why it is wrong, with what you saw. Helm hides it from search and lists but keeps it with your reason; an empty text puts it back.' },
       },
       required: ['id'],
       additionalProperties: false,

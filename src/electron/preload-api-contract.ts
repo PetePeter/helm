@@ -244,6 +244,7 @@ export const PRELOAD_API_DOMAINS = {
     'memoryExport',
     'memoryDelete',
     'memoryReopen',
+    'memoryPutBack',
     'memoryAttachmentList',
     'memoryAttachmentOpen',
     'memoryAttachmentDelete',

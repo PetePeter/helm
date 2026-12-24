@@ -78,7 +78,7 @@ function ownerResolver(sessionManager: SessionManager, windowManager: WindowMana
   };
 }
 
-/** The renderer surface for durable memories: it reads, deletes and reopens a stuck note, but never writes one. */
+/** The renderer surface for durable memories: it reads, deletes, reopens a stuck note and puts a wrong one back, but never writes one. */
 export function setupMemoryHandlers(
   memoryManager: MemoryManager,
   attachmentManager: MemoryAttachmentManager,
@@ -124,8 +124,13 @@ export function setupMemoryHandlers(
   ipcMain.handle('memory:reopen', (event, id: unknown, sessionId?: unknown) => {
     const owner = requireOwner(event, sessionId);
     const noteId = validateId(id, 'memoryId');
-    if (!memoryManager.getRecordForSession(owner, noteId)) throw new Error(`Memory not found: ${noteId}`);
+    if (!service.getMemoryRecord(owner, noteId)) throw new Error(`Memory not found: ${noteId}`);
     notePool?.reopen(noteId);
+  });
+  // Another project's note can be shown, but only its own project may change it.
+  ipcMain.handle('memory:put-back', (event, id: unknown, sessionId?: unknown) => {
+    const noteId = validateId(id, 'memoryId');
+    if (!memoryManager.putBackForSession(requireOwner(event, sessionId), noteId)) throw new Error(`Memory not found: ${noteId}`);
   });
 
   ipcMain.handle('memory:attachment-list', (event, memoryId: unknown, sessionId?: unknown) =>

@@ -483,7 +483,7 @@ export class PlanChat extends EventEmitter {
   private notesOf(plan: PlanItem): MemoryRecord[] {
     const projectId = this.deps.projectOf(plan) ?? undefined;
     return this.deps.memory.listRecords().filter((note) =>
-      note.planId === plan.id && note.projectId === projectId && note.dormantSince === undefined);
+      note.planId === plan.id && note.projectId === projectId && note.dormantSince === undefined && !note.wrong);
   }
 
   private noteView(plan: PlanItem, note: MemoryRecord): PlanNotebookNote {

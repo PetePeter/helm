@@ -22,7 +22,7 @@ export const memoryScreenState = reactive({
   searchQuery: '',
   regex: false,
   /** '' = every kind. */
-  kindFilter: '' as '' | MemoryReadKind,
+  kindFilter: '' as '' | 'wrong' | MemoryReadKind,
   graphDepth: 1,
   timelinePreset: '30d' as MemoryTimelinePreset,
   timelineStart: null as number | null,
