@@ -25,6 +25,8 @@ under the same session id. Helm ships one built-in rule per CLI family, kept out
 the user's editable list and appended after it so user rule indices stay stable:
 Copilot CLI's bundled xterm-headless can throw `Cannot set properties of undefined
 (setting 'isWrapped')` mid-input, leaving the input region dead until a restart.
+A factory member is never restarted: the bin does not restore one, so the kill would lose it. Helm refuses
+before the kill, logs it and tells the member's manager once.
 
 Rules are **per CLI type**, because the strings being matched are a property of the
 tool, not of a particular session or directory.

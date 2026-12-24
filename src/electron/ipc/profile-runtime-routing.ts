@@ -1,3 +1,4 @@
+import { factoryRestoreRefusal } from '../../session/session-restart.js';
 import type { ProfileRuntime } from '../../session/profile-runtime.js';
 import type { ProfileRuntimeRegistry } from '../../session/profile-runtime-registry.js';
 import type { PtyManager } from '../../session/pty-manager.js';
@@ -62,10 +63,8 @@ export function createProfileRecycleBinRestorer(options: {
       if (request.expectedName !== undefined && request.expectedName !== entry.name) {
         throw new Error('Expected name does not match the recycle-bin entry');
       }
-      // Only the user's own sessions come back: a factory member's place in the tree and its worktree are gone (P-2586).
-      if (entry.factoryId) {
-        throw new Error(`"${entry.name}" is a factory session and cannot be restored from the recycle bin: only non-factory sessions can.`);
-      }
+      const refused = factoryRestoreRefusal(entry);
+      if (refused) throw new Error(refused);
       if (runtime.sessionManager.hasSession(entry.sessionId) || options.ptyManager.has(entry.sessionId)) {
         throw new Error(`Session is already running: ${entry.sessionId}`);
       }

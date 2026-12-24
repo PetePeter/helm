@@ -1,8 +1,10 @@
 /** Change of lead: the lead goes, the next worker takes its branch over, nothing is lost. Against real temp git repositories. */
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join as joinPath } from 'node:path';
 import { branchExists, currentBranch } from '../../src/session/factory-git.js';
+import { restartSessionWithResume } from '../../src/session/session-restart.js';
 import { recordRemovedSession } from '../../src/session/recycle-bin-manager.js';
 import { renderRolePrompt, resolveRoleContext, roleSourcesOf } from '../../src/session/hooks/role-context.js';
 import { commit, huddleTeam, sh } from './factory-harness.js';
@@ -24,6 +26,8 @@ const told = async (t: Team, id: string) => {
   await new Promise(resolve => setTimeout(resolve, 50));
   return t.h.delivered.filter(message => message.sessionId === id).map(message => message.text).join('\n');
 };
+/** A message goes out behind what is still on its way to that session, which takes longer on a busy machine. */
+const arrives = (check: () => Promise<void>) => vi.waitFor(check, { timeout: 20_000 });
 const rolePrompt = (t: Team, id: string) => renderRolePrompt(resolveRoleContext(t.h.sessions.get(id) as never, roleSourcesOf({
   roleManager: t.h.roles, factoryManager: t.h.factories, sessionManager: t.h.sessionManager as never, planManager: t.h.planManager,
 }))!);
@@ -196,5 +200,112 @@ describe('change of lead', () => {
     // It put the plan down but still sits there: no second worker beside it.
     t.h.planManager.releaseClaim(t.plan.id, fresh.sessionId);
     await expect(t.spawn()).rejects.toThrow(/already has a live worker/);
+  });
+
+  it('follows the advice for a lead whose CLI died in a living shell: closed, taken over, landed', async () => {
+    const t = await huddleTeam();
+    const { h, sm, worker, plan } = t;
+    sh(worker.worktree!.path, 'reset', '--hard', 'main'); // without commits it counts as landed, so cleanup gets as far as the advice
+    const next = await t.join();
+    commit(next.worktree!.path, 'two.txt', 'two\n');
+    const cleanup = () => h.service.factoryCleanup(sm.sessionId, worker.sessionId);
+    const [lead, helper] = [worker, next].map(w => h.sessions.get(w.sessionId)!.name);
+
+    h.sessions.get(worker.sessionId)!.locked = true;
+    await expect(cleanup()).rejects.toThrow(/locked.*user/);
+    h.sessions.get(worker.sessionId)!.locked = false;
+    await expect(cleanup()).rejects.toThrow(`session_close on "${lead}" (${worker.sessionId}), then "${helper}" (${next.sessionId}) calls factory_sync`);
+
+    await h.service.closeSession(worker.sessionId, sm.sessionId);
+    await arrives(async () => expect(await told(t, next.sessionId)).toContain('you lead the plan now'));
+    await sync(t, next.sessionId);
+    await t.merge(sm.sessionId, next.sessionId);
+    expect(existsSync(joinPath(h.workDir, 'two.txt'))).toBe(true);
+    expect(h.planManager.getItem(plan.id)?.status).toBe('done');
+  });
+});
+
+it('keeps a lead whose wedged CLI Helm would restart, because it could not bring it back, and tells its manager once', async () => {
+  const t = await huddleTeam();
+  const next = await t.join();
+  const restore = vi.fn();
+  // The real exit of a killed PTY removes its session.
+  const ptyManager = Object.assign(new EventEmitter(), { has: () => true, kill: (id: string) => { crash(t, id); ptyManager.emit('exit', id, 1); } });
+  const restart = () => restartSessionWithResume({
+    ptyManager, recycleBin: { list: () => [{ id: 'entry', sessionId: t.worker.sessionId }] }, restore, refusal: id => t.h.service.refuseRestart(id),
+  }, t.worker.sessionId);
+
+  await expect(restart()).rejects.toThrow(/factory session/);
+  await expect(restart()).rejects.toThrow(/factory session/);
+  expect(t.h.sessionManager.hasSession(t.worker.sessionId)).toBe(true);
+  expect((await sync(t, next.sessionId)).branch).toBe(next.worktree!.branch);
+  expect(await told(t, next.sessionId)).not.toContain('you lead the plan now');
+  await arrives(async () => expect((await told(t, t.sm.sessionId)).split('is stuck').length - 1).toBe(1));
+});
+
+describe('a lead whose CLI died in a living shell', () => {
+  /** A huddle team whose lead's shell is as bare as the test says; everything else is real. */
+  async function watched() {
+    const t = await huddleTeam();
+    const bare = new Set<string>();
+    const isShellBare = vi.fn(async (id: string) => bare.has(id));
+    Object.assign(t.h.ptyManager, { isShellBare });
+    const look = async (times = 1) => { for (let i = 0; i < times; i++) await t.h.service.huddleLeadsChecked(); };
+    const news = async () => (await told(t, t.sm.sessionId)).split('has quit').length - 1;
+    return { t, bare, isShellBare, look, news, lead: t.worker.sessionId };
+  }
+
+  it('tells the manager once, with the way out, and again only after the CLI was back', async () => {
+    const { t, bare, look, news, lead } = await watched();
+    const next = await t.join();
+    bare.add(lead);
+    await look();
+    expect(await news()).toBe(0);
+    await look(4);
+    await arrives(async () => expect(await news()).toBe(1));
+    expect(await told(t, t.sm.sessionId)).toContain(`(${next.sessionId}) calls factory_sync`);
+    expect(await told(t, next.sessionId)).not.toContain('you lead the plan now');
+
+    bare.clear();
+    await look(2);
+    bare.add(lead);
+    await look(2);
+    await arrives(async () => expect(await news()).toBe(2));
+  });
+
+  it('says nothing while the CLI is back in time, moves to another CLI, or no huddle needs it', async () => {
+    const { t, bare, isShellBare, look, news, lead } = await watched();
+    bare.add(lead);
+    await look(3);
+    expect(isShellBare).not.toHaveBeenCalled(); // no huddle: not one process snapshot
+
+    await t.join();
+    await look();
+    bare.clear();
+    await look();
+    bare.add(lead);
+    await look();
+    const { id: _old, ...row } = t.h.sessions.get(lead)!;
+    t.h.sessionManager.addSession({ ...row, id: 'replacement' });
+    t.h.planManager.claimPlan(t.plan.id, 'replacement');
+    crash(t, lead);
+    await look(3);
+    expect(await news()).toBe(0);
+  });
+
+  it('never looks twice at the same time, and says nothing once Helm quits', async () => {
+    const { t, isShellBare, look, news } = await watched();
+    await t.join();
+    let release = (_bare: boolean) => {};
+    isShellBare.mockImplementation(() => new Promise<boolean>(resolve => { release = resolve; }));
+    const first = [look(), look(), look()];
+    expect(isShellBare).toHaveBeenCalledTimes(1);
+    release(true);
+    await Promise.all(first);
+    const last = look();
+    t.h.service.dispose();
+    release(true);
+    await last;
+    expect(await news()).toBe(0);
   });
 });

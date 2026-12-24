@@ -28,7 +28,9 @@ import { factoryRepoDir } from '../../session/factory-repos.js';
 import { checkoutSnapshot } from '../../session/factory-helper-close.js';
 import { huddleLeadFor, huddleWorkerBrief, joinedBranches, joinedBranchesWithWork, joinedBranchHasWork, joinedWorktreeRefusal, planHuddle } from '../../session/plan-huddle.js';
 import { noteTakenPart, PART_TEXT_MAX, questionForPart, settlePart, type Notebook } from '../../session/plan-notes/part-note.js';
+import { factoryRestoreRefusal } from '../../session/session-restart.js';
 import { HuddleRequests } from '../../session/huddle-requests.js';
+import { HuddleLeadWatch } from '../../session/huddle-lead-watch.js';
 import { dropJoinedBranch, leftLeadWorktree, moveLeadBranch, nextLead, nextLeadText, uncommittedIn } from '../../session/huddle-handover.js';
 import { existsSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
@@ -132,6 +134,8 @@ export interface FactoryServiceDeps {
   sendChat: (sessionId: string, text: string) => Promise<{ sent: boolean; reason?: string }>;
   /** Deliver a message into a session's CLI (PTY) on behalf of another session, e.g. a child's "I am idle". */
   messageSession: (toSessionId: string, from: { id: string; name: string } | null, text: string) => Promise<unknown>;
+  /** Is only the shell left of this session's CLI? (PtyManager.isShellBare) */
+  isShellBare: (sessionId: string) => Promise<boolean>;
   /** What the recycle bin kept of a closed session: the handle a retry needs once the session row is gone. */
   removedSession?: (sessionId: string) => RemovedSessionRecord | null;
   now?: () => number;
@@ -199,6 +203,12 @@ export class HelmFactoryService {
 
   /** Workers asking for a huddle: factory_huddle_request and factory_huddle_decline. */
   readonly huddleRequests: HuddleRequests;
+  /** Notices a lead whose CLI ended in a living shell. */
+  readonly leadWatch = new HuddleLeadWatch({
+    leads: () => this.deps.sessionManager.getAllSessions().filter(s => this.successorOf(s)).map(s => s.id),
+    isShellBare: id => this.deps.isShellBare(id),
+    onGone: id => this.reportDeadLead(id),
+  });
 
   constructor(private readonly deps: FactoryServiceDeps) {
     this.huddleRequests = new HuddleRequests({
@@ -242,6 +252,40 @@ export class HelmFactoryService {
     logger.info(`[Factory] ${gone.name} is gone: ${next.name} leads next on ${leadBranch}`);
     void this.tellMember(next.id, nextLeadText(leadBranch));
     void this.tellMember(next.createdBySessionId, `"${gone.name}" is gone, so "${next.name}" (${next.id}) leads its huddle now. It takes over the branch ${leadBranch} with factory_sync; until then nobody can join or land.`);
+  }
+
+  /** Who takes over from this live lead once it is closed, or null when it leads no huddle or is landing. */
+  private successorOf(session: SessionInfo): SessionInfo | null {
+    if (!session.factoryId || !session.factoryBranch || session.factoryLeadBranch || this.landing.has(session.factoryBranch)) return null;
+    return this.nextLeadOn(session.factoryId, session.factoryBranch, session.id);
+  }
+
+  /** The step that hands a live lead's branch to the next one, only ever naming a close that Helm allows now. */
+  private handoverStep(lead: SessionInfo, next: SessionInfo): string {
+    const blocked = lead.locked ? `Session "${lead.name}" is locked: ask the user to unlock it first.` : this.closeBlock(lead);
+    return `${blocked ? `${blocked} Then call` : 'Call'} session_close on "${lead.name}" (${lead.id}), then "${next.name}" (${next.id}) calls factory_sync to take over.`;
+  }
+
+  /** The user may still resume the CLI in that shell, so the manager decides and nobody takes over by itself. */
+  private reportDeadLead(leadId: string): void {
+    const lead = this.deps.sessionManager.getSession(leadId);
+    const next = lead && this.successorOf(lead);
+    if (this.disposed || !lead || !next) return;
+    logger.info(`[Factory] The CLI of lead ${lead.name} has quit, its shell lives on: ${next.name} could take over`);
+    void this.tellMember(lead.createdBySessionId, `The CLI of "${lead.name}", which leads a huddle, has quit; only its shell is left. If nobody resumes it there: ${this.handoverStep(lead, next)}`);
+  }
+
+  /** Members reported as wedged: the text that shows it can match again and again. */
+  private readonly reportedWedged = new Set<string>();
+
+  /** Helm cannot restart a wedged member, so its manager hears once that it is stuck and what can be done. */
+  refuseRestart(member: SessionInfo): string | null {
+    const refused = factoryRestoreRefusal(member);
+    if (!refused || this.reportedWedged.has(member.id)) return refused;
+    this.reportedWedged.add(member.id);
+    const next = this.successorOf(member);
+    void this.tellMember(member.createdBySessionId, `The CLI of "${member.name}" (${member.id}) is stuck and takes no input, and Helm cannot restart a factory session. Its files and branch are safe. Ask the user to switch its CLI, which goes on in the same worktree.${next ? ` Or hand over: ${this.handoverStep(member, next)}` : ''}`);
+    return refused;
   }
 
   private async tellMember(sessionId: string | undefined, text: string): Promise<void> {
@@ -1343,7 +1387,7 @@ export class HelmFactoryService {
     return this.inRepo(projectDir, async () => {
       // A lead without commits counts as landed, but its huddle goes on with this branch, and its new files are only in its folder.
       const next = this.nextLeadOn(factory.id, branch, handle.sessionId);
-      if (next) throw new Error(`"${handle.name}" is not cleaned up: "${next.name}" (${next.id}) leads next and needs ${branch}. It calls factory_sync to take over.`);
+      if (next) throw new Error(`"${handle.name}" is not cleaned up: "${next.name}" (${next.id}) leads next and needs ${branch}. ${live ? this.handoverStep(live, next) : 'It calls factory_sync to take over.'}`);
       const owner = this.deps.sessionManager.getAllSessions().find(s => s.id !== handle.sessionId && s.factoryId === factory.id && s.factoryBranch === branch);
       if (owner) throw new Error(`"${handle.name}" is not cleaned up: "${owner.name}" (${owner.id}) works on ${branch} now. Clean up once that has landed.`);
       if (empty) {

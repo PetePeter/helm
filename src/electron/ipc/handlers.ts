@@ -674,6 +674,7 @@ export function registerIPCHandlers(
       ptyManager,
       recycleBin: runtime.recycleBinManager,
       restore: entryId => restoreRecycleBinEntry(entryId, { profileId: runtime.userProfileId }),
+      refusal: id => profileMcpServiceFactory.forProfile(runtime.userProfileId).service.refuseRestart(id),
     }, sessionId),
   );
   for (const runtime of registry.all()) wireSessionRestart(runtime);

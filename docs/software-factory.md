@@ -418,6 +418,13 @@ sequenceDiagram
 - **Cut off halfway**, the next `factory_sync` finishes it.
 - **Nobody left to take over**: the next `factory_spawn` on the plan takes the branch up, in the folder it is in.
 
+**When only the lead's CLI ends** (a crash, a kill, `/exit`) and the shell in its terminal lives on, the lead does not
+change by itself: the user may resume the CLI in that shell at any time, and then two sessions would work on one branch.
+Helm tells the lead's manager instead, once, with the steps: `session_close` on the lead, after which the next worker
+takes over as above. `src/session/huddle-lead-watch.ts` asks the operating system every 30 s whether the shell has a
+process under it, only while a huddle has somebody to take over. Two looks in a row must agree, so a quick quit and
+resume goes unnoticed. The refusal of `factory_cleanup` names the same steps while the lead's session is open.
+
 **The user can write to a plan** ([plan-chat.md](plan-chat.md)). The message goes to the sessions on it, and its
 sequence manager gets a copy; without one, whoever started those sessions does. The copy asks for nothing, but the
 manager must give no order that goes against it.

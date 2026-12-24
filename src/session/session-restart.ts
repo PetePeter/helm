@@ -5,6 +5,13 @@ export interface SessionRestartDeps {
   recycleBin: { list(): { id: string; sessionId: string }[] };
   restore: (entryId: string) => Promise<unknown>;
   exitTimeoutMs?: number;
+  /** Why this session may not be restarted, or null. Asked before the kill: a session the bin does not restore would be lost. */
+  refusal?: (sessionId: string) => string | null;
+}
+
+/** Only the user's own sessions come back from the bin: a factory member's place in the tree and its worktree are gone (P-2586). */
+export function factoryRestoreRefusal(session: { name: string; factoryId?: string }): string | null {
+  return session.factoryId ? `"${session.name}" is a factory session and cannot be restored from the recycle bin: only non-factory sessions can.` : null;
 }
 
 /**
@@ -17,6 +24,8 @@ export interface SessionRestartDeps {
  */
 export async function restartSessionWithResume(deps: SessionRestartDeps, sessionId: string): Promise<void> {
   if (!deps.ptyManager.has(sessionId)) throw new Error(`Session ${sessionId} is not running`);
+  const refused = deps.refusal?.(sessionId);
+  if (refused) throw new Error(refused);
 
   await new Promise<void>((resolve, reject) => {
     const onExit = (exitedId: string) => {

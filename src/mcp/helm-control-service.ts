@@ -34,6 +34,7 @@ import { HelmSchedulerService } from './services/helm-scheduler-service.js';
 import { attachFactoryWorkerChecks } from '../session/factory-worker-check.js';
 import { keepWarmAfterMs } from '../session/keep-warmer.js';
 import { HELPER_CHECK_MS, HelperCloser } from '../session/factory-helper-close.js';
+import { HUDDLE_LEAD_CHECK_MS } from '../session/huddle-lead-watch.js';
 import { unsentInput } from '../session/unsent-input.js';
 import { attachIdleSequenceManagerReaper } from '../session/factory-idle-sm.js';
 import { resolveWorkingDirectory } from './services/working-dir-gate.js';
@@ -576,6 +577,7 @@ export class HelmControlService extends EventEmitter {
       sendChat: (sessionId, text) => this.chatService.sendChat(sessionId, text),
       // A null sender is Helm itself: delivery refuses anonymous messages.
       messageSession: (sessionId, from, text) => this.sessionDelivery.sendTextToSession(sessionId, text, from ? { senderSessionId: from.id, senderSessionName: from.name, notice: true } : HELM_SENDER),
+      isShellBare: sessionId => ptyManager.isShellBare(sessionId),
       removedSession: sessionId => this.removedSessionRecord(sessionId),
       quotaLedger: () => this.quotaLedger(),
       providerFor: cliTypeId => {
@@ -1795,7 +1797,7 @@ export class HelmControlService extends EventEmitter {
     return this.sessionService.lookupSession(sessionRef);
   }
 
-  /** Ask idle sequence managers to close (factory-idle-sm.ts) and close finished helpers (factory-helper-close.ts). ProfileMcpServiceFactory starts it for every profile. */
+  /** Ask idle sequence managers to close (factory-idle-sm.ts), close finished helpers (factory-helper-close.ts) and watch the leads of huddles (huddle-lead-watch.ts). ProfileMcpServiceFactory starts it for every profile. */
   startIdleSequenceManagerReaper(): void {
     this.stopIdleSmReaper();
     const stopManagers = attachIdleSequenceManagerReaper({
@@ -1821,7 +1823,20 @@ export class HelmControlService extends EventEmitter {
     });
     const helpers = setInterval(() => void closer.check(), HELPER_CHECK_MS);
     helpers.unref?.();
-    this.stopIdleSmReaper = () => { stopManagers(); clearInterval(helpers); };
+    const leads = setInterval(() => void this.huddleLeadsChecked(), HUDDLE_LEAD_CHECK_MS);
+    leads.unref?.();
+    this.stopIdleSmReaper = () => { stopManagers(); clearInterval(helpers); clearInterval(leads); };
+  }
+
+  /** Why Helm may not kill and resume this wedged session, or null. A factory member's manager hears it. */
+  refuseRestart(sessionId: string): string | null {
+    const session = this.sessionManager.getSession(sessionId);
+    return session ? this.factoryService.refuseRestart(session) : null;
+  }
+
+  /** One look at the leads of huddles, or the one that is running. */
+  huddleLeadsChecked(): Promise<void> {
+    return this.factoryService.leadWatch.check();
   }
 
   /** Settles when the running look at the factory helpers is done (tests). */
