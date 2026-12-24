@@ -1880,6 +1880,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   mobilePairingState: (): Promise<{
     status: 'idle' | 'scanning' | 'awaiting-sas' | 'paired' | 'failed';
     sas?: string;
+    confirmed?: boolean;
     deviceName?: string;
     reason?: string;
   }> => ipcRenderer.invoke('mobile:pairingState'),
@@ -1943,6 +1944,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   onMobilePairingState: (callback: (data: {
     status: 'idle' | 'scanning' | 'awaiting-sas' | 'paired' | 'failed';
     sas?: string;
+    confirmed?: boolean;
     deviceName?: string;
     reason?: string;
   }) => void) => {

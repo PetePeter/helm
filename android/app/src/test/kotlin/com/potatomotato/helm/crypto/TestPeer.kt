@@ -255,6 +255,9 @@ class RecordingListener : SecureChannelListener {
     val messages = mutableListOf<ByteArray>()
     var refusal: Pair<RefusalCode, String>? = null
     var closedReason: String? = null
+    var peerAccepted = 0
+        private set
+    val proofFailures = mutableListOf<String>()
     var pings = 0
         private set
     var pongs = 0
@@ -271,6 +274,14 @@ class RecordingListener : SecureChannelListener {
 
     override fun onRefused(code: RefusalCode, message: String) {
         refusal = code to message
+    }
+
+    override fun onPeerAccepted() {
+        peerAccepted++
+    }
+
+    override fun onProofFailed(desktopId: String) {
+        proofFailures.add(desktopId)
     }
 
     override fun onPing() {

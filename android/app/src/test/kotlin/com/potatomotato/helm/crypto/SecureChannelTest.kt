@@ -1,6 +1,9 @@
 package com.potatomotato.helm.crypto
 
 import com.potatomotato.helm.fromHex
+import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -55,6 +58,7 @@ class SecureChannelTest {
 
         assertTrue(channel.sasConfirmationRequired)
         assertThrows { channel.send("too early".toByteArray()) }
+        assertThrows { channel.sendPing() }
 
         // Data that arrives before the user has looked is held, not dropped.
         desktop.send("queued".toByteArray())
@@ -103,6 +107,24 @@ class SecureChannelTest {
         assertTrue(channel.isClosed)
         assertNull(listener.established)
         assertEquals("Peer confirmation MAC failed", listener.closedReason)
+        assertEquals(listOf("desktop-test"), listener.proofFailures)
+    }
+
+    @Test
+    fun `only the desktop's own data or ping proves that its user confirmed`() {
+        val channel = phone()
+        val desktop = helm().also { it.start() }
+        channel.confirmSas(true)
+
+        // The desktop's channel answers this by itself, before anyone there has looked.
+        channel.sendPing()
+        assertEquals(1, listener.pongs)
+        assertFalse(channel.peerAccepted)
+
+        desktop.sendPing()
+        desktop.send("hello".toByteArray())
+        assertTrue(channel.peerAccepted)
+        assertEquals("told once", 1, listener.peerAccepted)
     }
 
     @Test
@@ -256,6 +278,30 @@ class SecureChannelTest {
         assertEquals(listOf(FrameType.PONG), pipes.phone.frameTypes().takeLast(1))
         assertEquals("the desktop got its PONG back", 1, desktop.pongs)
         assertFalse(channel.isClosed)
+    }
+
+    @Test
+    fun `frames sent while pings are answered each get their own number, in order`() {
+        val channel = phone()
+        val desktop = helm().also { it.start() }
+        channel.confirmSas(true)
+        val from = pipes.phone.written.size
+        val rounds = 500
+        val go = CountDownLatch(1)
+
+        // As in the app: messages from more than one thread, and the pipe's thread answering pings.
+        val senders = listOf<() -> Unit>(
+            { channel.send("a message".toByteArray()) },
+            { channel.send("another".toByteArray()) },
+            { desktop.sendPing() },
+        ).map { step -> thread { go.await(); repeat(rounds) { runCatching(step) } } }
+        go.countDown()
+        senders.forEach { it.join(30_000) }
+
+        assertNull(listener.closedReason)
+        // Behind the 4-byte length and the type byte, a sealed frame starts with its number.
+        val numbers = pipes.phone.written.drop(from).map { ByteBuffer.wrap(it, 5, 8).long }
+        assertEquals((0L until 3L * rounds).toList(), numbers)
     }
 
     @Test

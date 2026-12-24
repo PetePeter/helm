@@ -10,6 +10,7 @@ import com.potatomotato.helm.log.HelmLog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.ConcurrentHashMap
 
 /** What the pairing screen is showing. */
 sealed interface PairingState {
@@ -22,14 +23,26 @@ sealed interface PairingState {
      */
     data class Handshaking(val newPairing: Boolean) : PairingState
 
-    /** Screen 5: the user compares [sas] with the six digits on the desktop. */
-    data class Comparing(val desktopId: String, val sas: String) : PairingState
+    /**
+     * Screen 5: the user compares [sas] with the six digits on the desktop.
+     * [confirmed] once they said yes here and the desktop's user has not yet.
+     */
+    data class Comparing(val desktopId: String, val sas: String, val confirmed: Boolean = false) : PairingState
 
     /** Authenticated and usable. */
     data class Linked(val desktopId: String) : PairingState
 
-    /** Something the user can act on — a version mismatch, a failed handshake. */
-    data class Failed(val message: String) : PairingState
+    /** Something the user can act on: a failure page, until it is dismissed or a link works. */
+    sealed interface Failure : PairingState
+
+    /** The two ends cannot talk, as a version mismatch. [message] is ready to show. */
+    data class Failed(val message: String) : Failure
+
+    /** Confirmed here, but the link ended before the desktop's user confirmed too. Nothing was stored. */
+    data class NotConfirmed(val desktopId: String) : Failure
+
+    /** [desktopId] keeps failing to prove that it holds the key this phone has stored for it. */
+    data class KeyMismatch(val desktopId: String) : Failure
 }
 
 /**
@@ -40,8 +53,10 @@ sealed interface PairingState {
  * either below it (in [SecureChannel]) or above it (in the UI), and keeping it
  * free of Android types is what lets all three be tested on the JVM.
  *
- * A rejected pairing persists NOTHING. That is the whole reason the store is
- * touched here, after the verdict, and never inside the channel.
+ * A key is stored only when BOTH users confirmed the digits, in either order: a
+ * key only one end has makes every later handshake fail. Anything else persists
+ * NOTHING. That is the whole reason the store is touched here, after both
+ * verdicts, and never inside the channel.
  */
 class PairingController(
     private val store: PskStore,
@@ -72,7 +87,21 @@ class PairingController(
     private val _state = MutableStateFlow<PairingState>(PairingState.Idle)
     val state: StateFlow<PairingState> = _state.asStateFlow()
 
-    private var channel: SecureChannel? = null
+    /** The user confirms on the main thread while the desktop's proof arrives on the pipe's. */
+    private val lock = Any()
+
+    @Volatile private var channel: SecureChannel? = null
+
+    /** The key of the pairing this phone's user confirmed, until the desktop's user did too. */
+    private var unstored: Unstored? = null
+
+    private class Unstored(val desktopId: String, val psk: ByteArray) {
+        /** The desktop was told of the confirm here. Before that it cannot store its half. */
+        var announced = false
+    }
+
+    /** Failed key proofs in a row, per desktop. Several, because the desktop may try another phone's key first. */
+    private val failedProofs = ConcurrentHashMap<String, Int>()
 
     /**
      * The wire protocol the live link negotiated — 0 with no link. The upload
@@ -82,13 +111,24 @@ class PairingController(
     val protocolVersion: Int
         get() = channel?.negotiatedVersion ?: 0
 
-    /** Run a handshake over a freshly linked pipe. Replaces any previous one. */
-    fun attach(pipe: BytePipe) {
+    /**
+     * Run a handshake over a freshly linked pipe. Replaces any previous one.
+     *
+     * [pairAfresh] only when the user asked to pair on this very link: a stored key is then not
+     * offered, so a computer that lost its half can be paired again. The stored key stays until
+     * the new one replaces it.
+     */
+    fun attach(pipe: BytePipe, pairAfresh: Boolean = false) {
         HelmLog.i(HelmLog.CHANNEL, "handshake beginning on a fresh link")
         channel?.close("replaced by a new link")
         // Who is calling is known only once the computer has said so; with no key at all it can only be new.
-        _state.value = PairingState.Handshaking(newPairing = store.pairedMachineIds().isEmpty())
-        channel = openChannel(pipe, this, ::storedKey).also { it.start() }
+        val newPairing = pairAfresh || store.pairedMachineIds().isEmpty()
+        // A link that comes back by itself must not wipe a failure nobody has read yet.
+        if (newPairing || _state.value !is PairingState.Failure) {
+            _state.value = PairingState.Handshaking(newPairing)
+        }
+        channel = openChannel(pipe, this) { desktopId -> if (pairAfresh) null else storedKey(desktopId) }
+            .also { it.start() }
     }
 
     /** The channel asks this as soon as the computer has named itself, before any proof. */
@@ -99,8 +139,9 @@ class PairingController(
     }
 
     /**
-     * The user's verdict on the six digits. `true` is the ONLY path that writes
-     * a PSK to disk; `false` closes the link and leaves the store untouched.
+     * The user's verdict on the six digits. `true` stores the PSK once the
+     * desktop's user has confirmed too, and is the ONLY way to a stored one;
+     * `false` closes the link and leaves the store untouched.
      */
     fun confirm(matches: Boolean) {
         val live = channel ?: return
@@ -108,33 +149,62 @@ class PairingController(
             live.confirmSas(false)
             return
         }
-        val psk = live.pairingPsk
-        val desktopId = live.peerMachine
-        live.confirmSas(true)
-        if (live.isClosed) {
+        val mine = synchronized(lock) {
+            val asked = _state.value as? PairingState.Comparing ?: return
+            if (channel !== live || asked.confirmed) return
+            // Taken now: a channel that closes drops its keys.
+            val psk = runCatching { live.pairingPsk }.getOrNull() ?: return
+            _state.value = asked.copy(confirmed = true)
+            Unstored(asked.desktopId, psk).also { unstored = it }
+        }
+        HelmLog.i(HelmLog.CHANNEL, "SAS confirmed here for ${mine.desktopId}")
+        try {
+            live.confirmSas(true)
+            // The desktop's proof that this user confirmed; see SecureChannel.peerAccepted.
+            live.sendPing()
+        } catch (e: IllegalStateException) {
             HelmLog.w(HelmLog.CHANNEL, "the channel closed during SAS confirmation; nothing was persisted")
             return
         }
-        HelmLog.i(HelmLog.CHANNEL, "SAS confirmed for $desktopId; the pairing is now stored")
-        store.save(desktopId, psk)
-        _state.value = PairingState.Linked(desktopId)
+        storeIfBothConfirmed { mine.announced = true }
+    }
+
+    /** Both ends reach this in either order; only the later one stores. */
+    private fun storeIfBothConfirmed(first: () -> Unit = {}) {
+        synchronized(lock) {
+            first()
+            val live = channel ?: return
+            val both = unstored?.takeIf { it.announced && live.peerAccepted } ?: return
+            store.save(both.desktopId, both.psk)
+            unstored = null
+            HelmLog.i(HelmLog.CHANNEL, "both ends confirmed; the pairing with ${both.desktopId} is now stored")
+            showLinked(both.desktopId)
+        }
+        // Outside the lock: this may send, and a send that fails closes the channel, which needs the lock.
         onLinked()
+    }
+
+    private fun showLinked(desktopId: String) {
+        failedProofs.remove(desktopId)
+        _state.value = PairingState.Linked(desktopId)
     }
 
     /** Abort the in-flight handshake without changing the stored pairings. */
     fun cancel() {
+        // Their own choice, so it is not reported back to them as a failure.
+        synchronized(lock) { unstored = null }
         channel?.close("pairing cancelled by the user")
     }
 
     /**
      * Clear a failure the user has read, so the screen is not a dead end.
      *
-     * Deliberately narrow: only [PairingState.Failed] is cleared, because a
+     * Deliberately narrow: only a [PairingState.Failure] is cleared, because a
      * dismiss that could also wipe a live SAS prompt or a working link would be
      * a way to lose state the user never asked to lose.
      */
     fun dismissFailure() {
-        if (_state.value is PairingState.Failed) _state.value = PairingState.Idle
+        if (_state.value is PairingState.Failure) _state.value = PairingState.Idle
     }
 
     /** Send one application message. False when there is no usable link. */
@@ -153,6 +223,7 @@ class PairingController(
     /** Drop a pairing. The next connection from that desktop asks for the SAS again. */
     fun forget(desktopId: String) {
         store.forget(desktopId)
+        failedProofs.remove(desktopId)
         val live = channel ?: return
         // Also one that is still proving itself: it would end up linked with a key this phone just dropped.
         if (live.peerMachine == desktopId && _state.value !is PairingState.Comparing) live.close("pairing revoked")
@@ -168,9 +239,23 @@ class PairingController(
         if (channel.sasConfirmationRequired) {
             _state.value = PairingState.Comparing(channel.peerMachine, channel.sas)
         } else {
-            _state.value = PairingState.Linked(channel.peerMachine)
+            showLinked(channel.peerMachine)
             onLinked()
         }
+    }
+
+    override fun onPeerAccepted() = storeIfBothConfirmed()
+
+    /**
+     * One failure is retried quietly. After [PROOF_FAILURES_SHOWN] in a row the user has to act, and is
+     * told once: a dismissed page stays away until this desktop has linked again. The key is never
+     * dropped here, or anyone claiming that desktop's name could undo a pairing.
+     */
+    override fun onProofFailed(desktopId: String) {
+        val inARow = (failedProofs[desktopId] ?: 0) + 1
+        failedProofs[desktopId] = inARow
+        HelmLog.w(HelmLog.CHANNEL, "$desktopId failed its key proof, $inARow in a row")
+        if (inARow == PROOF_FAILURES_SHOWN) _state.value = PairingState.KeyMismatch(desktopId)
     }
 
     override fun onMessage(plaintext: ByteArray) {
@@ -187,9 +272,19 @@ class PairingController(
 
     override fun onClosed(reason: String) {
         HelmLog.i(HelmLog.CHANNEL, "the channel closed: $reason")
-        channel = null
-        // A refusal has already put an actionable message on screen; anything
-        // else is just a link that went away.
-        if (_state.value !is PairingState.Failed) _state.value = PairingState.Idle
+        synchronized(lock) {
+            channel = null
+            val lost = unstored
+            unstored = null
+            when {
+                lost != null -> _state.value = PairingState.NotConfirmed(lost.desktopId)
+                // The failure is already on screen; anything else is just a link that went away.
+                _state.value !is PairingState.Failure -> _state.value = PairingState.Idle
+            }
+        }
+    }
+
+    private companion object {
+        const val PROOF_FAILURES_SHOWN = 5
     }
 }

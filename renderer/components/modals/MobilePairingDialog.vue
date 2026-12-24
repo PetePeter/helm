@@ -6,7 +6,7 @@ import AppButton from '../common/AppButton.vue';
  * Shows the 6-digit short-authentication-string derived by the SecureChannel
  * handshake and asks the user to confirm it matches the code on the phone.
  * Confirm → mobileConfirmPairing(true); Reject → …(false). Nothing is persisted
- * until Confirm, so rejecting or walking away leaves no trust behind. The flow is
+ * until both ends confirmed, so rejecting or walking away leaves no trust behind. The flow is
  * time-boxed (~3 minutes) in the main process; cancelling on unmount aborts it.
  *
  * Deliberately the same shape and the same SAS cell treatment as
@@ -37,7 +37,8 @@ const sasCells = computed<string[]>(() => {
   return Array.from({ length: 6 }, (_, i) => digits[i] ?? '•');
 });
 
-const canConfirm = computed(() => status.value === 'awaiting-sas' && Boolean(sas.value));
+const waitingForPhone = computed(() => status.value === 'awaiting-sas' && pairing.value.confirmed === true);
+const canConfirm = computed(() => status.value === 'awaiting-sas' && Boolean(sas.value) && !waitingForPhone.value);
 
 async function onConfirm(): Promise<void> {
   if (!canConfirm.value) return;
@@ -119,7 +120,10 @@ defineExpose({ handleButton });
           </template>
 
           <template v-else-if="status !== 'paired'">
-            <p class="mp-instruction">
+            <p v-if="waitingForPhone" class="mp-instruction">
+              Confirmed here. Now tap <strong>They match</strong> on the phone.
+            </p>
+            <p v-else class="mp-instruction">
               Do these codes match on <strong>both</strong> screens?
             </p>
 

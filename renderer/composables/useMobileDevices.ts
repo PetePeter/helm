@@ -29,6 +29,8 @@ export type MobilePairingStatus = 'idle' | 'scanning' | 'awaiting-sas' | 'paired
 export interface MobilePairingState {
   status: MobilePairingStatus;
   sas?: string;
+  /** Confirmed here; the phone's user has not confirmed yet. */
+  confirmed?: boolean;
   deviceName?: string;
   reason?: string;
 }

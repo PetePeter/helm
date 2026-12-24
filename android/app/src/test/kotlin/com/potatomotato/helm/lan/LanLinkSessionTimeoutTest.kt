@@ -2,6 +2,7 @@ package com.potatomotato.helm.lan
 
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.SocketTimeoutException
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -36,6 +37,28 @@ class LanLinkSessionTimeoutTest {
             assertTrue(states.last() == LanLinkState.Idle)
             accepted.join(1_000)
         }
+    }
+
+    @Test
+    fun `a pairing link outlasts the ordinary silence limit until the pairing is done`() {
+        ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->
+            val accepted = Thread { runCatching { server.accept() } }.apply { isDaemon = true; start() }
+            val dialer = tcpDialer(readTimeoutMs = 200, pairingReadTimeoutMs = 1_000)
+            val connection = dialer.forPairing().dial("127.0.0.1", server.localPort)
+
+            assertTrue("while two people compare the code", silenceEndsAfterMs(connection) >= 900)
+            connection.pairingDone()
+            assertTrue("an ordinary link again", silenceEndsAfterMs(connection) in 150..800)
+
+            connection.close()
+            accepted.join(1_000)
+        }
+    }
+
+    private fun silenceEndsAfterMs(connection: LanLinkSession.Connection): Long {
+        val started = System.nanoTime()
+        assertTrue(runCatching { connection.input.read() }.exceptionOrNull() is SocketTimeoutException)
+        return (System.nanoTime() - started) / 1_000_000
     }
 
     @Test

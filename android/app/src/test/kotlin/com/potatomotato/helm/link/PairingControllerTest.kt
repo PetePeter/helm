@@ -11,6 +11,7 @@ import com.potatomotato.helm.data.PlanChatTarget
 import com.potatomotato.helm.data.PlanSend
 import com.potatomotato.helm.data.PlanWrite
 import com.potatomotato.helm.data.PskStore
+import kotlin.concurrent.thread
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -29,16 +30,27 @@ class PairingControllerTest {
     private val store = InMemoryPskStore()
     private val inbound = mutableListOf<ByteArray>()
 
+    /** The wire of the newest [connect]. */
+    private lateinit var pipes: PipePair
+
     private fun connect(
         controller: PairingController,
         range: ProtocolRange = ProtocolVersion.LOCAL_RANGE,
         machineId: String = "desktop-test",
+        psk: ByteArray? = store.load(machineId),
+        pairAfresh: Boolean = false,
     ): HelmInitiator {
-        val pipes = PipePair()
-        controller.attach(pipes.phone)
-        return HelmInitiator(pipes.helm, machineId = machineId, psk = store.load(machineId), range = range)
-            .also { it.start() }
+        pipes = PipePair()
+        controller.attach(pipes.phone, pairAfresh)
+        return HelmInitiator(pipes.helm, machineId = machineId, psk = psk, range = range).also { it.start() }
     }
+
+    /** A complete first pairing. The desktop's ping is its proof that its user confirmed too. */
+    private fun pair(controller: PairingController, machineId: String = "desktop-test"): HelmInitiator =
+        connect(controller, machineId = machineId).also {
+            controller.confirm(true)
+            it.sendPing()
+        }
 
     private fun controller(onLinked: () -> Unit = {}) = PairingController(
         store = store,
@@ -60,14 +72,129 @@ class PairingControllerTest {
     }
 
     @Test
-    fun `confirming stores the PSK under the desktop's machine id`() {
+    fun `the phone confirming first stores nothing until the desktop confirmed too`() {
+        var links = 0
+        val controller = controller(onLinked = { links++ })
+        val desktop = connect(controller)
+
+        controller.confirm(true)
+
+        // The desktop's channel has answered this phone's ping by itself; that is no proof of its user.
+        assertEquals("the desktop learns of the confirm here at once", 1, desktop.pings)
+        assertEquals(PairingState.Comparing("desktop-test", desktop.sas, confirmed = true), controller.state.value)
+        assertTrue(store.isEmpty)
+        assertFalse(controller.send("too early".toByteArray()))
+
+        desktop.sendPing()
+
+        assertEquals(PairingState.Linked("desktop-test"), controller.state.value)
+        assertEquals(setOf("desktop-test"), store.pairedMachineIds())
+        assertEquals(1, links)
+    }
+
+    @Test
+    fun `the desktop confirming first stores nothing until this phone's user confirmed`() {
         val controller = controller()
-        connect(controller)
+        val desktop = connect(controller)
+
+        desktop.sendPing()
+
+        assertEquals(PairingState.Comparing("desktop-test", desktop.sas), controller.state.value)
+        assertTrue(store.isEmpty)
 
         controller.confirm(true)
 
         assertEquals(PairingState.Linked("desktop-test"), controller.state.value)
         assertEquals(setOf("desktop-test"), store.pairedMachineIds())
+        assertEquals("and the desktop can store its half", 1, desktop.pings)
+    }
+
+    @Test
+    fun `a link lost while waiting for the desktop leaves nothing behind and the next try pairs`() {
+        val controller = controller()
+        pair(controller, "desktop-office")
+        val officePsk = store.load("desktop-office")
+        connect(controller)
+        controller.confirm(true)
+
+        pipes.helm.close()
+
+        assertEquals(PairingState.NotConfirmed("desktop-test"), controller.state.value)
+        assertEquals(setOf("desktop-office"), store.pairedMachineIds())
+
+        pair(controller)
+
+        assertEquals(PairingState.Linked("desktop-test"), controller.state.value)
+        assertEquals(setOf("desktop-office", "desktop-test"), store.pairedMachineIds())
+        assertArrayEquals("the other computer's key is untouched", officePsk, store.load("desktop-office"))
+    }
+
+    @Test
+    fun `a confirm the desktop never hears of stores nothing, though the desktop had confirmed`() {
+        val controller = controller()
+        connect(controller).sendPing()
+        pipes.phone.writeFails = true
+
+        controller.confirm(true)
+
+        assertTrue(store.isEmpty)
+        assertEquals(PairingState.NotConfirmed("desktop-test"), controller.state.value)
+    }
+
+    @Test
+    fun `cancelling while the desktop has yet to confirm is not reported as a failure`() {
+        val controller = controller()
+        connect(controller)
+        controller.confirm(true)
+
+        controller.cancel()
+
+        assertEquals(PairingState.Idle, controller.state.value)
+        assertTrue(store.isEmpty)
+    }
+
+    @Test
+    fun `pairing a known desktop afresh asks for the digits and keeps the old key until both confirmed`() {
+        val controller = controller()
+        pair(controller)
+        val oldPsk = store.load("desktop-test")
+
+        connect(controller, psk = null, pairAfresh = true)
+        assertTrue(controller.state.value is PairingState.Comparing)
+        controller.confirm(true)
+        pipes.helm.close()
+        assertArrayEquals("a failed try costs nothing", oldPsk, store.load("desktop-test"))
+
+        connect(controller, psk = null, pairAfresh = true).also { controller.confirm(true) }.sendPing()
+        assertEquals(PairingState.Linked("desktop-test"), controller.state.value)
+        assertFalse("the new key replaced the old one", oldPsk.contentEquals(store.load("desktop-test")))
+    }
+
+    @Test
+    fun `a desktop that keeps failing its key proof ends on one failure page and keeps its key`() {
+        val controller = controller()
+        pair(controller)
+        val goodPsk = store.load("desktop-test")
+        val failProof = { connect(controller, psk = null); Unit }
+
+        repeat(4) { failProof() }
+        assertEquals("a few failures are retried quietly", PairingState.Idle, controller.state.value)
+        connect(controller)
+        assertEquals(PairingState.Linked("desktop-test"), controller.state.value)
+
+        repeat(4) { failProof() }
+        assertEquals("a link that worked starts the count again", PairingState.Idle, controller.state.value)
+        failProof()
+        assertEquals(PairingState.KeyMismatch("desktop-test"), controller.state.value)
+        failProof()
+        assertEquals("the next retry does not wipe the page", PairingState.KeyMismatch("desktop-test"), controller.state.value)
+
+        controller.dismissFailure()
+        repeat(6) { failProof() }
+        assertEquals("a page the user has read stays away", PairingState.Idle, controller.state.value)
+        assertArrayEquals(goodPsk, store.load("desktop-test"))
+        connect(controller)
+        assertEquals(PairingState.Linked("desktop-test"), controller.state.value)
     }
 
     @Test
@@ -95,8 +222,7 @@ class PairingControllerTest {
 
     @Test
     fun `a paired desktop reconnects straight to linked, with no second SAS prompt`() {        val first = controller()
-        connect(first)
-        first.confirm(true)
+        pair(first)
         val storedPsk = store.load("desktop-test")
 
         val second = controller()
@@ -113,11 +239,12 @@ class PairingControllerTest {
         // First pairing: Linked only after the SAS verdict.
         val confirmCalls = mutableListOf<Int>()
         val first = controller(onLinked = { confirmCalls.add(1) })
-        connect(first)
+        val desktop = connect(first)
         assertTrue(first.state.value is PairingState.Comparing)
         assertEquals("a handshake alone is not a usable link", 0, confirmCalls.size)
 
         first.confirm(true)
+        desktop.sendPing()
         assertEquals(1, confirmCalls.size)
 
         // Reconnect: Linked the moment the stored PSK authenticates, no SAS.
@@ -125,6 +252,23 @@ class PairingControllerTest {
         val second = controller(onLinked = { reconnectCalls.add(1) })
         connect(second)
         assertEquals(1, reconnectCalls.size)
+    }
+
+    @Test
+    fun `the link-up work after a pairing may lose the link again without a deadlock`() {
+        var ended = false
+        lateinit var controller: PairingController
+        controller = controller(onLinked = {
+            // Its first send fails on another thread, which closes the channel there.
+            pipes.phone.writeFails = true
+            thread { controller.send("hello".toByteArray()) }.join(5_000)
+            ended = controller.state.value == PairingState.Idle
+        })
+        connect(controller).sendPing()
+
+        controller.confirm(true)
+
+        assertTrue("the close had to wait for the link-up work", ended)
     }
 
     @Test
@@ -146,7 +290,7 @@ class PairingControllerTest {
         }
 
         assertEquals(setOf(PairingState.Handshaking(newPairing = true)), handshakes("desktop-test"))
-        controller().let { connect(it); it.confirm(true) }
+        pair(controller())
         assertEquals(setOf(PairingState.Handshaking(newPairing = false)), handshakes("desktop-test"))
         assertEquals(
             setOf(PairingState.Handshaking(newPairing = false), PairingState.Handshaking(newPairing = true)),
@@ -156,7 +300,7 @@ class PairingControllerTest {
 
     @Test
     fun `nothing written on the kept screen leaves the phone until the stored desktop has proven itself`() {
-        controller().let { connect(it); it.confirm(true) }
+        pair(controller())
         val relinking = controller()
         val pipes = PipePair()
         val client = HelmClient(send = relinking::send, scheduler = TestScheduler())
@@ -184,8 +328,7 @@ class PairingControllerTest {
     @Test
     fun `forgetting a desktop sends the next connection back to the SAS screen`() {
         val first = controller()
-        connect(first)
-        first.confirm(true)
+        pair(first)
         first.forget("desktop-test")
 
         assertTrue(store.isEmpty)
@@ -196,10 +339,10 @@ class PairingControllerTest {
 
     @Test
     fun `pairing a second desktop keeps the first one paired`() {
-        controller().let { connect(it, machineId = "desktop-office"); it.confirm(true) }
+        pair(controller(), "desktop-office")
         val officePsk = store.load("desktop-office")
 
-        controller().let { connect(it, machineId = "desktop-home"); it.confirm(true) }
+        pair(controller(), "desktop-home")
 
         assertEquals(setOf("desktop-office", "desktop-home"), store.pairedMachineIds())
         assertArrayEquals("the first desktop's key is untouched", officePsk, store.load("desktop-office"))
@@ -207,11 +350,10 @@ class PairingControllerTest {
 
     @Test
     fun `forgetting a desktop other than the linked one leaves the live link alone`() {
-        controller().let { connect(it, machineId = "desktop-office"); it.confirm(true) }
+        pair(controller(), "desktop-office")
 
         val live = controller()
-        val desktop = connect(live, machineId = "desktop-home")
-        live.confirm(true)
+        val desktop = pair(live, "desktop-home")
         live.forget("desktop-office")
 
         assertEquals(PairingState.Linked("desktop-home"), live.state.value)
@@ -222,7 +364,7 @@ class PairingControllerTest {
 
     @Test
     fun `a desktop forgotten while it proves itself does not end up linked`() {
-        controller().let { connect(it); it.confirm(true) }
+        pair(controller())
         val relinking = controller()
         val pipes = PipePair()
         relinking.attach(pipes.phone)

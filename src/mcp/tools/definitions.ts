@@ -2964,7 +2964,7 @@ export const MCP_TOOLS: McpTool[] = [
     name: 'mobile_pair_confirm',
     title: 'Confirm Or Reject The Pairing SAS',
     description:
-      'Accept or reject the pairing candidate after comparing SAS digits. Pass accepted=true only when mobile_pair_status digits match the phone exactly; pass accepted=false on any mismatch rather than leaving it to time out. Returns the resulting pairing state. On success the phone is registered but has an EMPTY allow-list — call mobile_device_allow next.',
+      'Accept or reject the pairing candidate after comparing SAS digits. Pass accepted=true only when mobile_pair_status digits match the phone exactly; pass accepted=false on any mismatch rather than leaving it to time out. Returns the resulting pairing state: awaiting-sas with confirmed=true means the phone\'s user still has to confirm, and nothing is stored until then. On success the phone is registered but has an EMPTY allow-list — call mobile_device_allow next.',
     inputSchema: {
       type: 'object',
       properties: {

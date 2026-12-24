@@ -64,6 +64,8 @@ describe('SecureChannel handshake', () => {
 
     expect(initiator.sasConfirmationRequired).toBe(true);
     expect(() => initiator.send(Buffer.from('too early'))).toThrow(/confirm/i);
+    // Either frame is what the phone takes as proof that this end confirmed.
+    expect(() => initiator.sendPing()).toThrow(/confirm/i);
 
     initiator.confirmSas(true);
     responder.confirmSas(true);

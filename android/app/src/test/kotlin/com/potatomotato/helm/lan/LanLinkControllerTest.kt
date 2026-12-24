@@ -1,6 +1,7 @@
 package com.potatomotato.helm.lan
 
 import com.potatomotato.helm.ble.HelmLink
+import com.potatomotato.helm.ble.LinkState
 import com.potatomotato.helm.ble.RANK_BLE
 import com.potatomotato.helm.ble.RANK_LAN
 import com.potatomotato.helm.data.LanAddressStore
@@ -102,6 +103,119 @@ class LanLinkControllerTest {
 
         assertTrue(mac.closed)
         assertEquals("10.98.1.140:47476", dialer.attempts.last())
+    }
+
+    @Test
+    fun `only the link the user asked to pair on counts as a pairing, until it is done`() {
+        val dialer = FakeDialer(mapOf("10.98.1.21:47475" to FakeConnection(), "10.98.1.140:47476" to FakeConnection()))
+        val controller = LanLinkController(
+            MemoryAddresses(mutableMapOf("mac" to listOf("10.98.1.21:47475"))), dialer, DeferredPump(), schedule = never,
+        )
+        val seenOnLink = mutableListOf<Boolean>()
+        HelmLink.onLinkChanged = { _, state -> if (state == LinkState.Linked) seenOnLink += controller.pairing }
+        try {
+            controller.pairAt("10.98.1.140:47476")
+            controller.pairingDone("desk")
+            assertFalse(controller.pairing)
+
+            controller.pairAt("10.98.1.140:47476")
+            controller.switchTo("mac")
+        } finally {
+            HelmLink.onLinkChanged = null
+        }
+
+        assertEquals("a stored key may only be passed over on the pairing links", listOf(true, true, false), seenOnLink)
+    }
+
+    @Test
+    fun `a pairing that comes to nothing leads back to the old desktop, and is not interrupted before`() {
+        val schedule = ManualSchedule()
+        val pumps = PumpQueue()
+        val stranger = FakeConnection()
+        val mac = "10.98.1.21:47475"
+        val dialer = FakeDialer(mapOf(mac to FakeConnection(), "10.98.1.140:47476" to stranger))
+        val controller = LanLinkController(
+            MemoryAddresses(mutableMapOf("mac" to listOf(mac))), dialer, pumps, schedule = schedule, runWrite = { it() },
+        )
+        controller.tryConnect("mac")
+
+        controller.pairAt("10.98.1.140:47476")
+        assertFalse("a search finds the line taken", controller.tryConnect("mac"))
+        schedule.runNext()
+        assertFalse(stranger.closed)
+        assertEquals(listOf(mac, "10.98.1.140:47476"), dialer.attempts)
+
+        // Refused on the phone: the desktop does not know, so the phone has to hang up.
+        controller.pairingFailed()
+        assertTrue(stranger.closed)
+        pumps.bodies.last()()
+        schedule.runNext()
+        assertEquals(listOf(mac, "10.98.1.140:47476", mac), dialer.attempts)
+
+        controller.pairAt("10.98.1.99:47476")
+        schedule.runNext()
+        assertEquals("nobody at the address", listOf("10.98.1.99:47476", mac), dialer.attempts.takeLast(2))
+    }
+
+    @Test
+    fun `the search that starts when the old link is closed does not take the line from the user's choice`() {
+        val (mac, desk, stranger) = listOf("10.98.1.21:47475", "10.98.1.30:47475", "10.98.1.140:47476")
+        val known = mapOf("mac" to listOf(mac), "desk" to listOf(desk), "off" to listOf("10.98.1.99:47475"))
+        fun dialsAfter(choice: (LanLinkController) -> Unit): Pair<List<String>, ManualSchedule> {
+            lateinit var controller: LanLinkController
+            var closing = true
+            val live = object : FakeConnection() {
+                override fun close() {
+                    super.close()
+                    if (closing) { closing = false; controller.resume(listOf("mac", "desk")) }
+                }
+            }
+            val macLinks = ArrayDeque(listOf(live, FakeConnection(), FakeConnection()))
+            val dials = mutableListOf<String>()
+            val dialer = LanLinkSession.Dialer { host, port ->
+                dials += "$host:$port"
+                when (dials.last()) {
+                    mac -> macLinks.removeFirst()
+                    desk, stranger -> FakeConnection()
+                    else -> throw IOException("unreachable")
+                }
+            }
+            val schedule = ManualSchedule()
+            controller = LanLinkController(MemoryAddresses(known.toMutableMap()), dialer, PumpQueue(), schedule = schedule)
+            controller.tryConnect("mac")
+            choice(controller)
+            return dials to schedule
+        }
+
+        assertEquals(listOf(mac, stranger), dialsAfter { assertTrue(it.pairAt(stranger)) }.first)
+        assertEquals(listOf(mac, desk), dialsAfter { assertTrue(it.switchTo("desk")) }.first)
+
+        // Nobody answered: the search that was turned away goes on.
+        val (afterPairing, pairingRetry) = dialsAfter { assertFalse(it.pairAt("10.98.1.99:47476")) }
+        pairingRetry.runNext()
+        assertEquals(listOf(mac, "10.98.1.99:47476", mac), afterPairing)
+        val (afterSwitch, switchRetry) = dialsAfter { assertFalse(it.switchTo("off")) }
+        switchRetry.runNext()
+        assertEquals(listOf(mac, "10.98.1.99:47475", "10.98.1.99:47475"), afterSwitch)
+    }
+
+    @Test
+    fun `after a pairing that worked a redial is for the new desktop`() {
+        val schedule = ManualSchedule()
+        val pumps = PumpQueue()
+        val dialer = FakeDialer(
+            mapOf("10.98.1.21:47475" to FakeConnection(), "10.98.1.140:47476" to FakeConnection(), "10.98.1.140:47475" to FakeConnection()),
+        )
+        val known = MemoryAddresses(mutableMapOf("mac" to listOf("10.98.1.21:47475"), "new" to listOf("10.98.1.140:47475")))
+        val controller = LanLinkController(known, dialer, pumps, schedule = schedule, runWrite = { it() })
+        controller.tryConnect("mac")
+        controller.pairAt("10.98.1.140:47476")
+        controller.pairingDone("new")
+
+        pumps.bodies.last()()
+        schedule.runNext()
+
+        assertEquals("10.98.1.140:47475", dialer.attempts.last())
     }
 
     @Test

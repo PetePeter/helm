@@ -9,7 +9,11 @@
  * cross-language wire mismatch does not fail loudly: it fails as "pairing just
  * never works". So this module only drives the flow and owns the trust lifecycle:
  *
- *   start() -> offerLink() -> [SAS on both screens] -> confirm() -> persisted
+ *   start() -> offerLink() -> [SAS on both screens] -> confirm() -> [phone confirmed too] -> persisted
+ *
+ * BOTH users must confirm before anything is stored, in either order. A key kept
+ * by one end only makes every later handshake fail its confirm-MAC, and it would
+ * replace the good key of a phone that is being paired again.
  *
  * The CTL characteristic stays declared and RESERVED-BUT-UNUSED in
  * ble/characteristics.ts; removing the UUID would itself be a wire break.
@@ -17,7 +21,7 @@
  * Shaped after the fleet PairingCoordinator + PeerPairing.tryFinalize: one
  * pairing in flight, a TTL, an attempt cap, and an ATOMIC finalize that rolls
  * back every write if any part of it fails. Trust is persisted only when a real
- * handshake AND a real user confirmation have both happened.
+ * handshake AND a real user confirmation on both ends have happened.
  */
 
 import { EventEmitter } from 'node:events';
@@ -54,6 +58,8 @@ export type MobilePairingStatus = 'idle' | 'scanning' | 'awaiting-sas' | 'paired
 export interface MobilePairingState {
   status: MobilePairingStatus;
   sas?: string;
+  /** `awaiting-sas` only: confirmed here, the phone's user has not yet. */
+  confirmed?: boolean;
   deviceName?: string;
   reason?: string;
 }
@@ -88,7 +94,8 @@ interface ActivePairing {
   startedAt: number;
   channel: SecureChannel | null;
   link: MobileLink | null;
-  decided: boolean;
+  /** The local user confirmed; the phone's user may still have to. */
+  confirmed: boolean;
 }
 
 export class MobilePairing extends EventEmitter {
@@ -148,7 +155,7 @@ export class MobilePairing extends EventEmitter {
       return { ok: false, reason: 'Too many failed attempts — cooldown in effect' };
     }
 
-    this.active = { startedAt: now, channel: null, link: null, decided: false };
+    this.active = { startedAt: now, channel: null, link: null, confirmed: false };
     this.setState({ status: 'scanning' });
     return { ok: true };
   }
@@ -173,8 +180,10 @@ export class MobilePairing extends EventEmitter {
       this.active.link = link;
       const active = this.active;
       channel.once('close', () => {
-        if (this.active === active && !active.decided) this.fail('link-closed');
+        if (this.active !== active) return;
+        this.fail(active.confirmed ? 'the phone did not confirm the code, nothing was saved' : 'link-closed');
       });
+      channel.once('peer-accepted', () => this.finalizeIfBothConfirmed(active));
       this.setState({
         status: 'awaiting-sas',
         sas: channel.sas,
@@ -189,24 +198,36 @@ export class MobilePairing extends EventEmitter {
 
   /**
    * The user's verdict on the two 6-digit codes. `false` — or any failure below —
-   * persists nothing at all.
+   * persists nothing at all. `true` persists once the phone's user confirmed too.
    */
   confirm(accepted: boolean): void {
     this.reapExpired();
     const active = this.active;
-    if (!active || active.decided || !active.channel) return;
+    if (!active || !active.channel) return;
     if (active.channel.closed) {
       this.fail('link-closed');
       return;
     }
-    active.decided = true;
-
     if (!accepted) {
-      active.channel.confirmSas(false);
       this.fail('user-rejected');
       return;
     }
+    if (active.confirmed) return;
+    active.confirmed = true;
     active.channel.confirmSas(true);
+    // Tells the phone at once that this end confirmed; see SecureChannel.peerAccepted.
+    try {
+      active.channel.sendPing();
+    } catch (err) {
+      this.fail(`link-closed: ${truncate((err as Error)?.message)}`);
+      return;
+    }
+    if (!active.channel.peerAccepted) this.setState({ ...this.state, confirmed: true });
+    this.finalizeIfBothConfirmed(active);
+  }
+
+  private finalizeIfBothConfirmed(active: ActivePairing): void {
+    if (this.active !== active || !active.confirmed || !active.channel?.peerAccepted) return;
     this.finalize(active);
   }
 

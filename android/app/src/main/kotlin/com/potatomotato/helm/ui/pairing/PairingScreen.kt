@@ -35,6 +35,9 @@ import com.potatomotato.helm.ui.theme.HelmType
  * consequence of a mismatch is stated plainly rather than buried.
  *
  * Rejecting is not a cancel. It closes the link and persists nothing.
+ *
+ * [confirmed]: this user said yes and the desktop has not yet. Nothing is stored
+ * until it does, so the digits stay up and the only way out is to cancel.
  */
 @Composable
 fun PairingScreen(
@@ -43,6 +46,7 @@ fun PairingScreen(
     onMatch: () -> Unit,
     onReject: () -> Unit,
     onCancel: () -> Unit,
+    confirmed: Boolean = false,
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -61,7 +65,7 @@ fun PairingScreen(
         )
 
         Text(
-            text = stringResource(R.string.pairing_prompt),
+            text = stringResource(if (confirmed) R.string.pairing_confirmed_prompt else R.string.pairing_prompt),
             color = HelmColors.Dim,
             style = MaterialTheme.typography.bodyLarge,
             textAlign = TextAlign.Center,
@@ -83,8 +87,10 @@ fun PairingScreen(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(HelmSpacing.Sm),
         ) {
-            PrimaryButton(text = stringResource(R.string.pairing_match), onClick = onMatch)
-            GhostButton(text = stringResource(R.string.pairing_reject), onClick = onReject)
+            if (!confirmed) {
+                PrimaryButton(text = stringResource(R.string.pairing_match), onClick = onMatch)
+                GhostButton(text = stringResource(R.string.pairing_reject), onClick = onReject)
+            }
             GhostButton(text = stringResource(R.string.pairing_cancel), onClick = onCancel)
         }
     }

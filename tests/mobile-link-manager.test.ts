@@ -722,8 +722,17 @@ describe('MobileLinkManager LAN pairing listener', () => {
 
     expect(h.pairing.getState().status).toBe('awaiting-sas');
     h.pairing.confirm(true);
+    await flush();
+    expect(h.manager.isOnline(PHONE)).toBe(false);
+
+    // The phone's first call after its confirm: it both proves the confirm and must not be lost.
+    const received: string[] = [];
+    h.manager.on('message', (_id: string, message: Buffer) => received.push(message.toString()));
     phoneChannel.confirmSas(true);
+    phoneChannel.send(Buffer.from('session list please'));
+    await flush();
     expect(h.manager.isOnline(PHONE)).toBe(true);
+    expect(received).toEqual(['session list please']);
     expect(h.attempts).toEqual([]);
   });
 });

@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextAlign
 import com.potatomotato.helm.ble.BlePermissions
 import com.potatomotato.helm.ble.BluetoothAccess
 import com.potatomotato.helm.ble.HelmLinkService
+import com.potatomotato.helm.data.defaultDesktopLabel
 import com.potatomotato.helm.link.HelmPairing
 import com.potatomotato.helm.link.PairingState
 import com.potatomotato.helm.log.HelmLog
@@ -275,6 +276,17 @@ private fun HelmRoot() {
 }
 
 @Composable
+private fun failureText(failure: PairingState.Failure): String = when (failure) {
+    is PairingState.Failed -> failure.message
+    is PairingState.NotConfirmed -> stringResource(R.string.pairing_failed_not_confirmed)
+    is PairingState.KeyMismatch -> {
+        val desktops by HelmPairing.desktops.collectAsState()
+        val name = desktops.firstOrNull { it.machineId == failure.desktopId }?.label ?: defaultDesktopLabel(failure.desktopId)
+        stringResource(R.string.pairing_failed_key_mismatch, name)
+    }
+}
+
+@Composable
 private fun PairingInterruption(pairing: PairingState) {
     when (pairing) {
         // The SAS is the only moment that must interrupt whatever else is on
@@ -283,6 +295,7 @@ private fun PairingInterruption(pairing: PairingState) {
             PairingScreen(
                 desktopId = pairing.desktopId,
                 sas = pairing.sas,
+                confirmed = pairing.confirmed,
                 onMatch = { HelmPairing.confirm(true) },
                 onReject = { HelmPairing.confirm(false) },
                 onCancel = { HelmPairing.cancel() },
@@ -291,7 +304,7 @@ private fun PairingInterruption(pairing: PairingState) {
 
         // A failure the user cannot leave is a failure they have to force-quit
         // out of, so the message always comes with a way back.
-        is PairingState.Failed -> Interstitial {
+        is PairingState.Failure -> Interstitial {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(HelmSpacing.Lg),
@@ -302,7 +315,7 @@ private fun PairingInterruption(pairing: PairingState) {
                     style = MaterialTheme.typography.labelSmall,
                 )
                 Text(
-                    text = pairing.message,
+                    text = failureText(pairing),
                     color = HelmColors.Danger,
                     style = MaterialTheme.typography.bodyLarge,
                     textAlign = TextAlign.Center,

@@ -6,6 +6,7 @@ import com.potatomotato.helm.ble.HelmLink
 import com.potatomotato.helm.ble.LinkScheduler
 import com.potatomotato.helm.ble.LinkState
 import com.potatomotato.helm.ble.RANK_BLE
+import com.potatomotato.helm.ble.RANK_LAN
 import com.potatomotato.helm.lan.AndroidNetworkWatcher
 import com.potatomotato.helm.lan.LanLinkController
 import com.potatomotato.helm.lan.NetworkWatcher
@@ -248,6 +249,7 @@ object HelmPairing {
             // own machinery, and sending bytes back into it from that stack frame
             // is re-entrancy the channel never promised to survive.
             onLinked = {
+                (controller?.state?.value as? PairingState.Linked)?.let { lan?.pairingDone(it.desktopId) }
                 scope.launch {
                     client.onLinkUp()
                     client.broadcast.refreshPreview()
@@ -352,7 +354,8 @@ object HelmPairing {
      */
     /**
      * Pair over Wi-Fi with the desktop at [address] (host, or host:port). A bare
-     * host means the desktop's first-pairing port: its phone port plus one.
+     * host means the desktop's first-pairing port: its phone port plus one. A key
+     * already held for that desktop is not used, so this also repairs a broken pairing.
      */
     fun pairAt(address: String) {
         val target = if (':' in address) address else "$address:$PAIRING_PORT"
@@ -405,7 +408,9 @@ object HelmPairing {
         // Bound to the transport that just took the link — the channel above
         // must read only its bytes, never another transport's tail.
         val rank = HelmLink.holderRank ?: return
-        pipe = HelmLinkPipe(scope, rank).also { requireController().attach(it) }
+        val pairAfresh = rank == RANK_LAN && lan?.pairing == true
+        val onEnded = { if (pairAfresh) lan?.pairingFailed() }
+        pipe = HelmLinkPipe(scope, rank, onEnded).also { requireController().attach(it, pairAfresh) }
     }
 
     private fun detach() {

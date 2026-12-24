@@ -4,7 +4,7 @@
  * secret stores. Proves: it can pair, it keeps its own identity and stores, it is reachable
  * only from this machine, and the real instance's paired phones never see it.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { connect, createServer, type Socket } from 'node:net';
 import { hostname, networkInterfaces, tmpdir } from 'node:os';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -135,7 +135,9 @@ describe('pairing an emulator with the sandbox over the real LAN bridge', () => 
     expect(pairing.getState().sas).toBe(channel.sas);
     expect(channel.peerMachine).toBe(machineId); // the phone sees the SANDBOX's identity, not the host's
     channel.confirmSas(true);
+    channel.sendPing();
     pairing.confirm(true);
+    await vi.waitFor(() => expect(pairing.getState().status).toBe('paired'));
 
     expect(pairing.getState().status).toBe('paired');
     expect(sandbox.devices.getByMachineId('emulator-pixel-7')).toBeDefined();

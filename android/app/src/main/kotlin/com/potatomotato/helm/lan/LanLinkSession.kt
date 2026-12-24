@@ -37,12 +37,18 @@ class LanLinkSession(
         val input: InputStream
         val output: OutputStream
         fun close()
+
+        /** The pairing on this connection is finished; from here on it is an ordinary link. */
+        fun pairingDone() {}
     }
 
     /** Opening a connection. Injected so the policy above is testable. */
     fun interface Dialer {
         /** Throws [IOException] when the address cannot be reached. */
         fun dial(host: String, port: Int): Connection
+
+        /** The same dialler for a link that waits, in silence, for two people to compare a code. */
+        fun forPairing(): Dialer = this
     }
 
     private var connection: Connection? = null
@@ -161,6 +167,10 @@ class LanLinkSession(
             close()
             false
         }
+    }
+
+    fun pairingDone() {
+        runCatching { connection?.pairingDone() }
     }
 
     /** Drop the connection. Idempotent, and safe to call from any thread. */

@@ -51,6 +51,15 @@ interface SecureChannelListener {
     /** The peer is protocol-incompatible; [message] is fit to show the user. */
     fun onRefused(code: RefusalCode, message: String) {}
 
+    /** The peer's user confirmed the SAS too; see [SecureChannel.peerAccepted]. Fires once. */
+    fun onPeerAccepted() {}
+
+    /**
+     * [desktopId] could not prove that it holds the key this phone has stored for it.
+     * [onClosed] follows.
+     */
+    fun onProofFailed(desktopId: String) {}
+
     /** The peer pinged; a PONG has already been answered automatically. */
     fun onPing() {}
 
@@ -126,7 +135,17 @@ class SecureChannel(
     private val reader = FrameReader(::handleFrame)
     private var timeout: Cancellable? = null
 
-    private var closed = false
+    /**
+     * One frame at a time: the app sends on its own threads while the pipe's thread answers PINGs.
+     * Sealing takes the next counter, which is the nonce, so sealing and writing are one step. Two
+     * frames with one counter would break the encryption, and swapped ones close the desktop's channel.
+     *
+     * [close] never waits for this lock and never runs under it. It is called with the link's own
+     * locks held, and a write takes those in the other order.
+     */
+    private val sendLock = Any()
+
+    @Volatile private var closed = false
     private var started = false
 
     private var sessionId = ""
@@ -137,7 +156,7 @@ class SecureChannel(
 
     private var transcript: ByteArray? = null
     private var confirmSecret: ByteArray? = null
-    private var sender: AeadSender? = null
+    @Volatile private var sender: AeadSender? = null
     private var receiver: AeadReceiver? = null
 
     private var sasDigits = ""
@@ -176,6 +195,14 @@ class SecureChannel(
     val isClosed: Boolean get() = closed
 
     /**
+     * Whether the peer's user confirmed the SAS too: a DATA or PING frame arrived, and
+     * neither end can send one before its own confirm. A PONG proves nothing, the
+     * channel answers those by itself.
+     */
+    var peerAccepted = false
+        private set
+
+    /**
      * The PSK to persist so future connections skip the SAS comparison. Derived,
      * never transmitted, and only meaningful once the user has confirmed.
      */
@@ -207,10 +234,8 @@ class SecureChannel(
 
     /** Encrypt and send one application message. */
     fun send(message: ByteArray) {
-        check(!closed) { "SecureChannel is closed" }
-        val aead = sender ?: throw IllegalStateException("Handshake has not completed")
-        check(!sasConfirmationRequired) { "SAS must be confirmed before sending application data" }
-        writeFrame(FrameType.DATA, aead.seal(message))
+        checkMaySend()
+        writeSealed(FrameType.DATA, message)
     }
 
     /**
@@ -219,10 +244,14 @@ class SecureChannel(
      * desynchronised link. The peer answers PONG immediately.
      */
     fun sendPing() {
+        checkMaySend()
+        writeSealed(FrameType.PING, ByteArray(0))
+    }
+
+    private fun checkMaySend() {
         check(!closed) { "SecureChannel is closed" }
-        val aead = sender ?: throw IllegalStateException("Handshake has not completed")
+        checkNotNull(sender) { "Handshake has not completed" }
         check(!sasConfirmationRequired) { "SAS must be confirmed before sending application data" }
-        writeFrame(FrameType.PING, aead.seal(ByteArray(0)))
     }
 
     /** Close and drop all key material. Idempotent. */
@@ -328,6 +357,7 @@ class SecureChannel(
             throw IllegalStateException("CONFIRM received before the key exchange completed")
         }
         if (!PairingCrypto.verifyConfirmMac(secret, script, mac)) {
+            if (psk != null) listener.onProofFailed(peerMachineId)
             throw IllegalStateException("Peer confirmation MAC failed")
         }
         peerConfirmed = true
@@ -336,6 +366,8 @@ class SecureChannel(
 
     private fun handleData(body: ByteArray) {
         val plaintext = openSealed(body)
+        markPeerAccepted()
+        if (closed) return
         if (sasConfirmationRequired) {
             pending.addLast(plaintext)
             return
@@ -349,15 +381,21 @@ class SecureChannel(
      */
     private fun handlePing(body: ByteArray) {
         openSealed(body)
+        markPeerAccepted()
         listener.onPing()
         if (closed) return
-        val aead = sender ?: return
-        writeFrame(FrameType.PONG, aead.seal(ByteArray(0)))
+        writeSealed(FrameType.PONG, ByteArray(0))
     }
 
     private fun handlePong(body: ByteArray) {
         openSealed(body)
         listener.onPong()
+    }
+
+    private fun markPeerAccepted() {
+        if (peerAccepted) return
+        peerAccepted = true
+        listener.onPeerAccepted()
     }
 
     /** Open a DATA/PING/PONG body; any authentication failure closes the channel. */
@@ -448,15 +486,21 @@ class SecureChannel(
         listener.onEstablished(this)
     }
 
-    private fun writeFrame(type: FrameType, body: ByteArray) {
-        if (closed) return
-        try {
-            pipe.write(encodeFrame(type, body))
-        } catch (error: Exception) {
-            // A write the link could not carry leaves the peer waiting forever.
-            // Closing here is what turns that silence into a reconnect.
-            close(error.message ?: "link write failed (${error.javaClass.simpleName})")
-        }
+    private fun writeSealed(type: FrameType, plaintext: ByteArray): Unit = writeFrame(type) {
+        checkNotNull(sender) { "SecureChannel is closed" }.seal(plaintext)
+    }
+
+    private fun writeFrame(type: FrameType, body: ByteArray): Unit = writeFrame(type) { body }
+
+    private fun writeFrame(type: FrameType, body: () -> ByteArray) {
+        val failure = synchronized(sendLock) {
+            if (closed) return
+            val content = body()
+            runCatching { pipe.write(encodeFrame(type, content)) }.exceptionOrNull()
+        } ?: return
+        // A write the link could not carry leaves the peer waiting forever.
+        // Closing here is what turns that silence into a reconnect.
+        close(failure.message ?: "link write failed (${failure.javaClass.simpleName})")
     }
 }
 

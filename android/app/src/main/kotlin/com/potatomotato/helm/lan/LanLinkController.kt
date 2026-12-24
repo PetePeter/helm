@@ -88,6 +88,10 @@ class LanLinkController(
     private val lock = Any()
     @Volatile private var session: LanLinkSession? = null
 
+    /** True while the live LAN link is one the user asked to pair on, and that pairing is not finished. */
+    @Volatile var pairing = false
+        private set
+
     /** True while a dial is in flight, so stacked triggers make one attempt. */
     private var dialing = false
 
@@ -125,7 +129,9 @@ class LanLinkController(
      * Returns true when this call brought a LAN link up. The controller holds
      * ONE session, so callers walking several desktops stop at the first true.
      */
-    fun tryConnect(machineId: String): Boolean {
+    fun tryConnect(machineId: String): Boolean = connect(machineId, replaces = false)
+
+    private fun connect(machineId: String, replaces: Boolean): Boolean {
         // Quit can race a queued startup/retry dial; a stopped controller
         // must never open a socket nobody will close.
         if (stopped) return false
@@ -136,7 +142,7 @@ class LanLinkController(
             log("not dialling: the network is switched off by preference")
             return false
         }
-        val lan = dial(machineId)
+        val lan = dial(machineId, replaces)
         if (lan == null) {
             // A failed attempt is retried later — but never when there is
             // nothing to dial, which only a fresh address push can change.
@@ -156,10 +162,10 @@ class LanLinkController(
         return true
     }
 
-    private fun dial(machineId: String): LanLinkSession? {
+    private fun dial(machineId: String, replaces: Boolean): LanLinkSession? {
         val known = addresses.load(machineId)
         if (known.isEmpty()) return null
-        return open(known) {
+        return open(known, replaces) {
             // Recorded only for a desktop actually dialled: a trigger that
             // short-circuits above must not steal the redial target from the
             // desktop the live link belongs to.
@@ -171,13 +177,20 @@ class LanLinkController(
      * Pair with a desktop at [address] — for when Bluetooth cannot reach it.
      * Replaces any live LAN link: pairing is the user choosing THIS desktop now.
      * The handshake finds no stored PSK for it and falls through to the six-digit
-     * SAS, exactly as over Bluetooth. Never redials: an unreachable address is an
-     * answer the user needs to see, not something to retry in the background.
+     * SAS, exactly as over Bluetooth. Never redials [address]: an unreachable one is
+     * an answer the user needs to see, not something to retry in the background.
+     *
+     * The desktop the phone was on stays the redial target until [pairingDone], so a
+     * pairing that comes to nothing leads back to it.
      */
     fun pairAt(address: String): Boolean {
         if (stopped) return false
-        closeSession()
-        val lan = open(listOf(address)) { lastMachineId = null } ?: return false
+        retryDelayMs = RETRY_MIN_MS
+        val lan = open(listOf(address), replaces = true, forPairing = true)
+        if (lan == null) {
+            scheduleRetry()
+            return false
+        }
         runBlocking {
             try {
                 lan.pump()
@@ -188,16 +201,55 @@ class LanLinkController(
         return true
     }
 
-    private fun open(known: List<String>, onDialled: () -> Unit): LanLinkSession? {
+    /**
+     * The pairing over the live link is finished. The link goes back to noticing a dead desktop
+     * quickly, and a redial is for [machineId] from now on. Nothing on a link that was no pairing.
+     */
+    fun pairingDone(machineId: String) {
+        if (!pairing) return
+        pairing = false
+        lastMachineId = machineId
+        session?.pairingDone()
+    }
+
+    /**
+     * The pairing over the live link came to nothing on this side: refused, cancelled, or no proof.
+     * The desktop cannot see that and would hold the socket for minutes, with no way back to the old
+     * desktop meanwhile. Closed behind the queued writes, so a refusal still reaches the desktop.
+     */
+    fun pairingFailed() {
+        val ended = synchronized(lock) {
+            if (!pairing) return
+            pairing = false
+            session ?: return
+        }
+        runWrite { ended.close() }
+    }
+
+    /**
+     * [replaces] when the user chose this dial over the link that is up. Hanging up starts a search,
+     * which dials at once, so the line is taken in the same step as the old link is given up.
+     */
+    private fun open(
+        known: List<String>,
+        replaces: Boolean,
+        forPairing: Boolean = false,
+        onDialled: () -> Unit = {},
+    ): LanLinkSession? {
+        val old: LanLinkSession?
+        val mine: Boolean
         synchronized(lock) {
-            if (dialing || session?.connected == true) return null
-            dialing = true
+            mine = !dialing && (replaces || session?.connected != true)
+            if (mine) dialing = true
+            old = if (replaces) takeSession() else null
         }
         try {
+            old?.let(::hangUp)
+            if (!mine) return null
             onDialled()
 
             val lan = LanLinkSession(
-                dialer = dialer,
+                dialer = if (forPairing) dialer.forPairing() else dialer,
                 onBytes = { bytes ->
                     HelmLink.onInboundProgress()
                     HelmLink.publishInbound(RANK_LAN, bytes)
@@ -217,6 +269,7 @@ class LanLinkController(
             // registered but cannot carry bytes would silently swallow every send.
             synchronized(lock) {
                 session = lan
+                pairing = forPairing
                 HelmLink.attach(
                     rank = RANK_LAN,
                     send = { data -> runWrite { lan.send(data) } },
@@ -228,7 +281,7 @@ class LanLinkController(
             log("LAN link is up; it now carries the link")
             return lan
         } finally {
-            synchronized(lock) { dialing = false }
+            if (mine) synchronized(lock) { dialing = false }
         }
     }
 
@@ -241,6 +294,7 @@ class LanLinkController(
         synchronized(lock) {
             if (session !== lan) return
             session = null
+            pairing = false
             HelmLink.detachRank(RANK_LAN)
             log("LAN link ended; Bluetooth resumes if it is still up")
         }
@@ -318,10 +372,11 @@ class LanLinkController(
      */
     fun switchTo(machineId: String): Boolean {
         if (stopped) return false
-        closeSession()
         lastMachineId = machineId
         retryDelayMs = RETRY_MIN_MS
-        return tryConnect(machineId)
+        // With nothing to dial the line stays free for the search that hanging up starts.
+        if (!allowDial() || addresses.load(machineId).isEmpty()) closeSession()
+        return connect(machineId, replaces = true)
     }
 
     /**
@@ -371,12 +426,19 @@ class LanLinkController(
 
     /** Close the live session, if any, and release the rank. Never throws. */
     private fun closeSession() {
-        val open = synchronized(lock) {
-            val current = session ?: return
-            session = null
-            current
-        }
-        open.close()
+        synchronized(lock) { takeSession() }?.let(::hangUp)
+    }
+
+    /** Caller holds [lock], and hangs up the session it gets after letting go of it. */
+    private fun takeSession(): LanLinkSession? {
+        val current = session
+        session = null
+        if (current != null) pairing = false
+        return current
+    }
+
+    private fun hangUp(old: LanLinkSession) {
+        old.close()
         HelmLink.detachRank(RANK_LAN)
     }
 }
@@ -398,6 +460,9 @@ private fun LanLinkState.toLinkState(): LinkState = when (this) {
 /** ~128 KB in flight once Linux doubles it: enough for a fast LAN, honest on 5G. */
 private const val SEND_BUFFER_BYTES = 64 * 1024
 
+/** The desktop gives a pairing five minutes and says nothing meanwhile; this outlasts it. */
+private const val PAIRING_READ_TIMEOUT_MS = 330_000
+
 fun tcpDialer(
     connectTimeoutMs: Int = 1_500,
     /**
@@ -406,8 +471,19 @@ fun tcpDialer(
      * when TCP gives up ten-plus minutes later.
      */
     readTimeoutMs: Int = 100_000,
-): LanLinkSession.Dialer =
-    LanLinkSession.Dialer { host, port ->
+    pairingReadTimeoutMs: Int = PAIRING_READ_TIMEOUT_MS,
+): LanLinkSession.Dialer = TcpDialer(connectTimeoutMs, readTimeoutMs, pairingReadTimeoutMs, pairing = false)
+
+private class TcpDialer(
+    private val connectTimeoutMs: Int,
+    private val readTimeoutMs: Int,
+    private val pairingReadTimeoutMs: Int,
+    private val pairing: Boolean,
+) : LanLinkSession.Dialer {
+    override fun forPairing(): LanLinkSession.Dialer =
+        TcpDialer(connectTimeoutMs, readTimeoutMs, pairingReadTimeoutMs, pairing = true)
+
+    override fun dial(host: String, port: Int): LanLinkSession.Connection {
         val socket = Socket()
         // A small send buffer makes the blocking write track the wire: with the
         // OS default (MBs) an upload over a slow 5G/VPN uplink "sends" the whole
@@ -418,11 +494,15 @@ fun tcpDialer(
         // Helm's frames are small and chatty during a handshake; Nagle would add
         // latency to every one of them for no benefit.
         socket.tcpNoDelay = true
-        socket.soTimeout = readTimeoutMs
+        socket.soTimeout = if (pairing) pairingReadTimeoutMs else readTimeoutMs
         socket.keepAlive = true
-        object : LanLinkSession.Connection {
+        return object : LanLinkSession.Connection {
             override val input = socket.getInputStream()
             override val output = socket.getOutputStream()
             override fun close() = socket.close()
+            override fun pairingDone() {
+                socket.soTimeout = readTimeoutMs
+            }
         }
     }
+}

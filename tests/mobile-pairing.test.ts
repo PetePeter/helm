@@ -77,7 +77,74 @@ function makeHarness(): Harness {
   };
 }
 
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+/** The phone's user taps "They match": the app confirms and says so with a PING. */
+async function phoneConfirms(phone: SecureChannel): Promise<void> {
+  phone.confirmSas(true);
+  phone.sendPing();
+  await settle();
+}
+
+async function bothConfirm(h: Harness, phone: SecureChannel): Promise<void> {
+  h.pairing.confirm(true);
+  await phoneConfirms(phone);
+}
+
 describe('MobilePairing', () => {
+  it.each(['phone', 'desktop'])('stores the pairing only once both ends confirmed, %s first', async (first) => {
+    const h = makeHarness();
+    h.pairing.start();
+    const phone = await h.connect();
+
+    if (first === 'phone') await phoneConfirms(phone);
+    else h.pairing.confirm(true);
+    // The desktop's PING is answered by the phone's channel by itself: a PONG is not its user's yes.
+    await settle();
+    expect(h.devices.list()).toHaveLength(0);
+    expect(h.secrets.exportAll()).toEqual({});
+    expect(h.pairing.getState().status).toBe('awaiting-sas');
+
+    if (first === 'phone') h.pairing.confirm(true);
+    else await phoneConfirms(phone);
+    expect(h.pairing.getState().status).toBe('paired');
+    const device = h.devices.getByMachineId(PHONE_MACHINE)!;
+    expect(h.secrets.get(device.pskRef)).toEqual(phone.pairingPsk);
+    phone.close('test');
+  });
+
+  it.each(['link lost', 'cancelled', 'rejected'])(
+    'keeps every old key when the phone never confirms (%s), and the next try pairs', async (ending) => {
+      const h = makeHarness();
+      for (const machineId of [PHONE_MACHINE, 'phone-machine-2']) {
+        h.pairing.start();
+        const phone = await h.connect({ machineId });
+        await bothConfirm(h, phone);
+        phone.close('test');
+      }
+      const keys = h.secrets.exportAll();
+      const records = h.devices.list();
+
+      h.pairing.start();
+      const failed = await h.connect({ deviceId: '11:22:33:44:55:66' });
+      h.pairing.confirm(true);
+      if (ending === 'link lost') failed.close('test');
+      else if (ending === 'cancelled') h.pairing.cancel();
+      else h.pairing.confirm(false);
+      await settle();
+      expect(h.pairing.getState().status).toBe('failed');
+      expect(h.secrets.exportAll()).toEqual(keys);
+      expect(h.devices.list()).toEqual(records);
+
+      expect(h.pairing.start().ok).toBe(true);
+      const retry = await h.connect();
+      await bothConfirm(h, retry);
+      const device = h.devices.getByMachineId(PHONE_MACHINE)!;
+      expect(h.secrets.get(device.pskRef)).toEqual(retry.pairingPsk);
+      expect(h.devices.list()).toHaveLength(2);
+      retry.close('test');
+    });
+
   it('persists NOTHING until the user confirms the SAS', async () => {
     const h = makeHarness();
     h.pairing.start();
@@ -110,9 +177,7 @@ describe('MobilePairing', () => {
     const h = makeHarness();
     h.pairing.start();
     const phone = await h.connect();
-    phone.confirmSas(true);
-
-    h.pairing.confirm(true);
+    await bothConfirm(h, phone);
 
     const device = h.devices.getByMachineId(PHONE_MACHINE);
     expect(device).toBeDefined();
@@ -147,7 +212,7 @@ describe('MobilePairing', () => {
 
     h.pairing.start();
     const phone = await h.connect();
-    h.pairing.confirm(true);
+    await bothConfirm(h, phone);
 
     // All-or-nothing: no half-paired device may survive a persist failure.
     expect(h.devices.list()).toHaveLength(0);
@@ -159,14 +224,14 @@ describe('MobilePairing', () => {
     const h = makeHarness();
     h.pairing.start();
     const first = await h.connect();
-    h.pairing.confirm(true);
+    await bothConfirm(h, first);
     const device = h.devices.getByMachineId(PHONE_MACHINE)!;
     h.devices.update(device.id, { allow: ['session_*'] });
     first.close('test');
 
     h.pairing.start();
     const second = await h.connect({ deviceId: '11:22:33:44:55:66' });
-    h.pairing.confirm(true);
+    await bothConfirm(h, second);
 
     const repaired = h.devices.getByMachineId(PHONE_MACHINE)!;
     expect(h.devices.list()).toHaveLength(1);
@@ -180,7 +245,7 @@ describe('MobilePairing', () => {
     const h = makeHarness();
     h.pairing.start();
     const phone = await h.connect();
-    h.pairing.confirm(true);
+    await bothConfirm(h, phone);
 
     const device = h.devices.getByMachineId(PHONE_MACHINE)!;
 
@@ -255,7 +320,7 @@ describe('MobilePairing', () => {
     const h = makeHarness();
     h.pairing.start();
     const phone = await h.connect();
-    h.pairing.confirm(true);
+    await bothConfirm(h, phone);
 
     const device = h.devices.getByMachineId(PHONE_MACHINE)!;
     expect(h.pairing.revoke(device.id)).toBe(true);
@@ -272,7 +337,7 @@ describe('MobilePairing', () => {
     const h = makeHarness();
     h.pairing.start();
     const phone = await h.connect();
-    h.pairing.confirm(true);
+    await bothConfirm(h, phone);
 
     const serialised = JSON.stringify(h.states);
     const device = h.devices.getByMachineId(PHONE_MACHINE)!;

@@ -20,7 +20,12 @@ import kotlinx.coroutines.launch
  * retired Bluetooth link's draining reply used to reach the fresh LAN channel
  * and fail authentication. See HelmLink.inboundByRank.
  */
-class HelmLinkPipe(private val scope: CoroutineScope, private val rank: Int) : BytePipe {
+class HelmLinkPipe(
+    private val scope: CoroutineScope,
+    private val rank: Int,
+    /** The session on this pipe is over, whichever side ended it. The transport below may still be up. */
+    private val onEnded: () -> Unit = {},
+) : BytePipe {
     private var collector: Job? = null
     private var onClose: (() -> Unit)? = null
     private var closed = false
@@ -50,6 +55,7 @@ class HelmLinkPipe(private val scope: CoroutineScope, private val rank: Int) : B
         collector?.cancel()
         collector = null
         onClose?.invoke()
+        onEnded()
     }
 }
 

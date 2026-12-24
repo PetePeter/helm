@@ -27,6 +27,7 @@
 
     <string name="pairing_title">Pairing with</string>
     <string name="pairing_prompt">Do these six digits match the ones on your desktop?</string>
+    <string name="pairing_confirmed_prompt">Confirmed here. Waiting for you to confirm the same digits on your desktop.</string>
     <string name="pairing_warning">If they differ, do not continue — someone may be intercepting the connection.</string>
     <string name="pairing_match">They match</string>
     <string name="pairing_reject">Reject</string>
@@ -34,11 +35,13 @@
     <string name="pairing_pair_desktop">Pair a desktop</string>
     <string name="pairing_by_address_label">Or pair over Wi-Fi: the desktop address</string>
     <string name="pairing_allow_bluetooth">Pair over Bluetooth (asks for permission)</string>
-    <string name="pairing_by_address_hint">IP:port, e.g. 192.168.1.20:47475</string>
+    <string name="pairing_by_address_hint">IP:port, e.g. 192.168.1.20:47476</string>
     <string name="pairing_by_address_button">Pair over Wi-Fi</string>
     <string name="pairing_handshaking">Verifying…</string>
     <string name="pairing_handshaking_detail">Your desktop connected. Waiting for it to answer.</string>
     <string name="pairing_failed_title">Pairing failed</string>
+    <string name="pairing_failed_not_confirmed">The link ended before your desktop confirmed the digits. Nothing was stored on this phone. Pair again, and confirm on both.</string>
+    <string name="pairing_failed_key_mismatch">%1$s no longer has the same pairing key as this phone, so they cannot link. Pair them again over Wi-Fi, or unpair it here and pair again.</string>
     <string name="pairing_retry">Back</string>
 
     <string name="pairing_wait_title">Waiting for your desktop</string>

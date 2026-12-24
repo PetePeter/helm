@@ -67,12 +67,42 @@ sequenceDiagram
     User->>Tab: Confirm (codes match)
     Tab->>MP: confirm(true)
     MP->>SC: confirmSas(true)
+    SC->>Phone: PING (this end confirmed)
+    User->>Phone: They match
+    Phone->>SC: PING (the phone confirmed)
     MP->>MP: ATOMIC persist: device record + PSK
     MP-->>Tab: state = paired
 ```
 
-Reject, cancel, expiry or any persist failure all end the same way: **nothing is
-written at all**.
+Reject, cancel, expiry, a lost link or any persist failure all end the same way:
+**nothing is written at all**.
+
+## Both ends confirm before the key is stored
+
+Each end stores the key only when its own user confirmed **and** the other end is
+known to have confirmed, in either order. The proof is the first authenticated
+DATA or PING frame: `SecureChannel` refuses to send either before its own SAS
+confirm. A PONG is no proof, because the channel answers a PING by itself. Both
+ends send a PING the moment their user confirms, so nobody waits for the 30 s
+keepalive. There is no wire change.
+
+Storing on the local confirm alone left a key on one side when the link died in
+between. Every later handshake then failed with "Peer confirmation MAC failed",
+and pairing a known phone again could replace its good key with a dead one.
+
+On the phone (`PairingController`):
+
+- A link that ends after the confirm here and before the desktop's shows a
+  failure page: nothing was stored, pair again. Cancelling is not a failure.
+- A desktop that fails its key proof is retried quietly. After five failures in a
+  row of the same desktop the phone says so once; the page returns only after that
+  desktop linked again (or the app restarted). The key is never dropped by itself.
+- *Pair over Wi-Fi* does not offer a stored key, so it repairs a desktop that lost
+  its half. The old key stays until the new one replaces it. A link that comes
+  back by itself always uses the stored key.
+- A Wi-Fi pairing that fails, is refused or finds nobody leads back to the desktop
+  the phone was on. The typed address is never redialled, and a redial never
+  interrupts a pairing. The failure page goes away once that desktop is linked again.
 
 ## Identity is `machineId`, never the BLE address
 

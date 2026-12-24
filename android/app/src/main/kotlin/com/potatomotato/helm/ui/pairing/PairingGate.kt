@@ -32,7 +32,7 @@ internal fun PairingGate(
     val interrupts = when (state) {
         PairingState.Idle, is PairingState.Linked -> false
         is PairingState.Handshaking -> state.newPairing
-        is PairingState.Comparing, is PairingState.Failed -> true
+        is PairingState.Comparing, is PairingState.Failure -> true
     }
     if (interrupts) interruption(state) else holder.SaveableStateProvider(owner.key, home)
 }

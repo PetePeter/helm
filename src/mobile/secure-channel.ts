@@ -194,6 +194,7 @@ export class SecureChannel extends EventEmitter {
   private sasConfirmed = false;
   private confirmSent = false;
   private peerConfirmed = false;
+  private peerAcceptedSas = false;
   private handshakeSettled = false;
 
   /**
@@ -265,6 +266,15 @@ export class SecureChannel extends EventEmitter {
   /** True until the user has confirmed the SAS on a first pairing. */
   get sasConfirmationRequired(): boolean {
     return !this.psk && !this.sasConfirmed;
+  }
+
+  /**
+   * Whether the peer's user confirmed the SAS too: a DATA or PING frame arrived,
+   * and neither end can send one before its own confirm. A PONG proves nothing,
+   * the channel answers those by itself. `peer-accepted` fires when it turns true.
+   */
+  get peerAccepted(): boolean {
+    return this.peerAcceptedSas;
   }
 
   /**
@@ -485,6 +495,7 @@ export class SecureChannel extends EventEmitter {
 
   private handleData(body: Buffer): void {
     const plaintext = this.openSealed(body);
+    this.markPeerAccepted();
     this.pendingMessages.push(plaintext);
     this.flushPending();
   }
@@ -495,6 +506,7 @@ export class SecureChannel extends EventEmitter {
    */
   private handlePing(body: Buffer): void {
     this.openSealed(body);
+    this.markPeerAccepted();
     this.emit('ping');
     if (this.isClosed || !this.sender) return;
     this.writeFrame(FrameType.Pong, this.sender.seal(EMPTY_PAYLOAD));
@@ -503,6 +515,12 @@ export class SecureChannel extends EventEmitter {
   private handlePong(body: Buffer): void {
     this.openSealed(body);
     this.emit('pong');
+  }
+
+  private markPeerAccepted(): void {
+    if (this.peerAcceptedSas) return;
+    this.peerAcceptedSas = true;
+    this.emit('peer-accepted');
   }
 
   /** Open a Data/Ping/Pong body; any authentication failure closes the channel. */
