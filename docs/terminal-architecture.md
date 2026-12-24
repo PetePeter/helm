@@ -315,10 +315,15 @@ the echo and is generating. TUIs draw input inside ANSI boxes, so substring matc
 timestamps are not.
 
 **Open choice prompts.** An Enter at a permission or choice prompt takes the marked option, often
-"Yes". So a message reads the screen before every write (`findOpenPrompt`, via
+"Yes". So every delivery reads the screen before every write (`findOpenPrompt`, via
 `src/session/choice-prompt-hold.ts`) and waits while a prompt is open. It holds the session's
-delivery lock meanwhile; keys chosen on purpose (`session_send_input`) and a stop action pass it.
-Recovery never presses Enter at an open prompt. How long a message waits depends on who sent it:
+delivery lock meanwhile. The check is the default of `deliverPromptSequenceToSession`: a caller that says
+nothing waits 10 min and then gets an error with the reason. Only three kinds name themselves free: keys chosen
+on purpose (`explicitKeys`, for `session_send_input`), a stop action of keys only (`stopAction`) and the phone's
+terminal (`directTerminal`). A keys-only stop action gets no implied Enter, which a prompt left open would take as
+its answer. `choicePrompt` sets another limit; a caller that others wait for sets a short one.
+A caller's own `guard` is asked first, so it can refuse at once, and again after a wait.
+Recovery never presses Enter at an open prompt. How long a delivery waits depends on who sent it:
 
 | Sender | Waits | What the sender sees |
 |---|---|---|
@@ -326,6 +331,12 @@ Recovery never presses Enter at an open prompt. How long a message waits depends
 | The user, phone | 10 min | The call is answered after 10 s with `deliveryStatus: 'held-for-prompt'`, shown as Sent |
 | Another session | 10 s, also when queued behind a waiting message | An error: not delivered, send it again later |
 | Helm's own notices (factory, ComfyUI result, walkthrough intake) | 10 min | The caller is answered at once; a drop is logged |
+| Scheduled task into a session | 10 min | The run is "failed" with the reason in its history; a repeating task goes on |
+| Handover note | 10 min | The terminal lock opens so the user can answer; then "Handover lost" |
+| MQTT trigger, spawn context | 10 min | A log line |
+| Clear, compact and export commands, the note after a clear, system reminders, voice to the operator | 10 s | An error to the caller |
+| Keep-warm ping | Not at all | A log line; the next ping comes a minute later |
+| Broadcast, plan chat, note pool | Not at all | Their own guard refuses |
 
 When the CLI quits at the prompt, the waiting message and everything queued behind it are dropped, and
 later messages too until a CLI is up again: only the bare shell is left. A user message that is given
@@ -335,8 +346,9 @@ is left in the input box and the error says so. API tools are not checked: they 
 
 Known limits: a question without an option list, or with text below its key hints, is not recognised.
 A numbered draft in the input box can look like a prompt, which is why every wait has a limit. A screen
-that cannot be read counts as no prompt. Other automatic text (clear, compact and export commands,
-handover notes, scheduled prompts, system reminders) is not checked yet. A CLI that is killed or crashes
+that cannot be read counts as no prompt. Not checked yet: the rename and init items typed at start-up, pattern
+rules, text the renderer sends, and the Esc Helm presses by itself (quick compact, ETA overrun, keep-warm sleep,
+handover retry). A compact that is given up may still get its handover note pasted. A CLI that is killed or crashes
 while a message waits sends no paste-off code, so Helm does not see that it quit and the text could be
 typed into the shell.
 In the first 60 s of a CLI without a readiness hook, Helm takes a choice screen for a start-up prompt: a

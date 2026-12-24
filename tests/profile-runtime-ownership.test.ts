@@ -366,7 +366,7 @@ describe('profile-owned process services', () => {
       await composition.keepWarmers.get('2')!.tick();
 
       expect(composition.getRequiredRuntime('2').sessionManager.getSession('freeze-two')?.frozen).toBe(true);
-      expect(new Set(delivered)).toEqual(new Set(['warm-two']));
+      await vi.waitFor(() => expect(new Set(delivered)).toEqual(new Set(['warm-two'])));
       expect(composition.getRequiredRuntime('1').sessionManager.getSession('cache-one')?.frozen).toBeUndefined();
       expect(composition.getRequiredRuntime('1').sessionManager.getSession('cache-one')?.lastPromptAt).toBe(now - 2 * 60 * 60_000);
     } finally {

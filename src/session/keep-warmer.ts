@@ -144,11 +144,9 @@ export class KeepWarmer {
       logger.info(`[KeepWarmer] Pinging ${session.name} (${session.id}) — age ${Math.round(since / 1000)}s, due at ${Math.round(dueAfter / 1000)}s${retry}${count}`);
       // Recorded before the send so a slow delivery cannot double-ping on the next tick.
       this.lastPingAt.set(session.id, now);
-      try {
-        await this.send(session.id, buildKeepWarmPrompt(config?.keepWarmPrompt, { manager: keepWarmGroupOf(session.factoryRoleId) === 'managers' }));
-      } catch (error) {
-        logger.warn(`[KeepWarmer] Ping to ${session.id} failed: ${error}`);
-      }
+      // Not awaited: a session that holds its delivery back must not let the other caches lapse.
+      void this.send(session.id, buildKeepWarmPrompt(config?.keepWarmPrompt, { manager: keepWarmGroupOf(session.factoryRoleId) === 'managers' }))
+        .catch((error: unknown) => logger.warn(`[KeepWarmer] Ping to ${session.id} failed: ${error}`));
     }
   }
 

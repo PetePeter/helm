@@ -22,6 +22,7 @@ import type { MobileChatJournal } from '../../mobile/mobile-chat-journal.js';
 import type { WindowManager } from '../window-manager.js';
 import { setupOperatorHandlers } from './operator-handlers.js';
 import { DesktopVoiceBridge } from '../../voice/desktop-voice-bridge.js';
+import { SESSION_CHOICE_WAIT_MS } from '../../session/choice-prompt-hold.js';
 import { createAdminPromptDelivery } from './profile-runtime-routing.js';
 import { getMainProcessAdminGuard, type AdminGuard } from './admin-guard.js';
 
@@ -126,7 +127,8 @@ export function setupAdminVoiceSurface(options: {
     ask: async text => {
       const operatorId = operatorSessionManager.getOperatorId();
       if (!operatorId) return { ok: false, error: 'The Helm operator is off — enable it in Settings → Operator' };
-      await deliverPrompt(operatorId, text);
+      // The speaker waits for this answer, so it says soon that the operator is at a prompt.
+      await deliverPrompt(operatorId, text, { choicePrompt: { limitMs: SESSION_CHOICE_WAIT_MS } });
       mobileChatBridge.recordDesktopTurn(operatorId, text, randomUUID());
       return { ok: true };
     },

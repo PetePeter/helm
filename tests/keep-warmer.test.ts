@@ -53,6 +53,15 @@ describe('KeepWarmer', () => {
     expect(sent).toHaveLength(1);
   });
 
+  it('pings the next session while the ping of the first is held back', async () => {
+    const { sessions } = setup();
+    sessions.addSession({ ...sessions.getSession('s1')!, id: 's2', name: 'other' });
+    const sent: string[] = [];
+    const warmer = new KeepWarmer(sessions, id => { sent.push(id); return new Promise(() => {}); }, () => ({ cacheExpireMinutes: 5 }), { now: () => NOW });
+    await warmer.tick();
+    expect(sent).toEqual(['s1', 's2']);
+  });
+
   it('retries an unanswered ping a minute later, not sooner', async () => {
     const { warmer, sent, clock } = setup();
     await warmer.tick();

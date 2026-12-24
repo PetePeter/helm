@@ -48,8 +48,10 @@ function build(onWrite: (data: string, print: (data: string) => void) => void = 
     send: (text: string, limitMs = USER_CHOICE_WAIT_MS) => outcome(deliverPromptSequenceToSession({
       ...shared, text, choicePrompt: { limitMs }, verifyDelivery: { delayMs: 0 },
     })),
+    /** What a caller gets that says nothing about prompts. */
+    auto: (text: string, extra: object = {}) => outcome(deliverPromptSequenceToSession({ ...shared, text, ...extra })),
     /** What session_send_input and a stop action do. */
-    press: (text: string, kind: 'explicitKeys' | 'rawSequence') => outcome(deliverPromptSequenceToSession({
+    press: (text: string, kind: 'explicitKeys' | 'stopAction') => outcome(deliverPromptSequenceToSession({
       ...shared, text, [kind]: true, impliedSubmit: false,
     })),
   };
@@ -193,7 +195,7 @@ describe('a message to a session at a choice prompt', () => {
     expect(textWrites(writes).length).toBeGreaterThan(0);
   });
 
-  it.each([['1', 'explicitKeys'], ['{Down}', 'explicitKeys'], ['{Esc}', 'rawSequence']] as const)('lets %s (%s) reach the prompt past the waiting message', async (keys, kind) => {
+  it.each([['1', 'explicitKeys'], ['{Down}', 'explicitKeys'], ['{Esc}', 'stopAction']] as const)('lets %s (%s) reach the prompt past the waiting message', async (keys, kind) => {
     const { send, press, writes, print } = build();
     print(PROMPT);
     const sent = send('hello', SESSION_CHOICE_WAIT_MS);
@@ -203,5 +205,102 @@ describe('a message to a session at a choice prompt', () => {
     expect(textWrites(writes)).toEqual([]);
     await later(SESSION_CHOICE_WAIT_MS);
     await sent;
+  });
+});
+
+describe('automatic text whose caller says nothing about prompts', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('waits for the answer, then is delivered once', async () => {
+    const { auto, writes, print } = build();
+    print(PROMPT);
+    const sent = auto('hello');
+    await later(9 * 60_000);
+    expect(writes).toEqual([]);
+    print(COMPOSER);
+    await later(3_000);
+    await sent;
+    expect(writes).toEqual(['\x1b[200~hello\x1b[201~', '\r']);
+  });
+
+  it('is given up after 10 minutes, with the reason', async () => {
+    const { auto, writes, print } = build();
+    print(PROMPT);
+    const sent = auto('hello');
+    await later(USER_CHOICE_WAIT_MS + 1_000);
+    expect(await sent).toBeInstanceOf(ChoicePromptOpenError);
+    expect(writes).toEqual([]);
+  });
+
+  it('holds the rest of a sequence when a prompt opens between two items', async () => {
+    const { auto, writes, print } = build((data, show) => { if (data.includes('hello')) show(PROMPT); });
+    const sent = auto('hello{Enter}{Wait 1000}{Down}second');
+    await later(60_000);
+    expect(writes).toEqual(['\x1b[200~hello\x1b[201~']);
+    print(COMPOSER);
+    await later(1_100);
+    print(PROMPT);
+    await later(60_000);
+    expect(writes).toEqual(['\x1b[200~hello\x1b[201~', '\r']);
+    print(COMPOSER);
+    await later(5_000);
+    await sent;
+    expect(writes.slice(2)).toEqual(['\x1b[B', '\x1b[200~second\x1b[201~']);
+  });
+
+  it('holds a stop action that types text, which would not stop but answer', async () => {
+    const { auto, writes, print } = build();
+    print(PROMPT);
+    const sent = auto('/stop', { stopAction: true, choicePrompt: { limitMs: SESSION_CHOICE_WAIT_MS } });
+    await later(SESSION_CHOICE_WAIT_MS + 1_000);
+    expect(await sent).toBeInstanceOf(ChoicePromptOpenError);
+    expect(writes).toEqual([]);
+  });
+
+  it('adds no Enter to a stop action of keys only, which a prompt left open would take as its answer', async () => {
+    const { auto, writes, print } = build();
+    print(PROMPT);
+    const sent = auto('{Esc}', { stopAction: true, impliedSubmit: true });
+    await later(1_000);
+    await sent;
+    expect(writes).toEqual(['\x1b']);
+  });
+
+  it("is refused at once by its caller's own check, and that check runs again after a wait", async () => {
+    const { auto, writes, print } = build();
+    print(PROMPT);
+    let reason: string | null = 'at a prompt';
+    const guard = { check: async () => { if (reason) throw new Error(reason); }, onTextWritten: () => {} };
+    const refused = auto('hello', { guard });
+    await later(1_000);
+    expect(await refused).toMatchObject({ message: 'at a prompt' });
+
+    reason = null;
+    const sent = auto('hello', { guard });
+    await later(1_000);
+    reason = 'no longer wanted';
+    print(COMPOSER);
+    await later(1_000);
+    expect(await sent).toMatchObject({ message: 'no longer wanted' });
+    expect(writes).toEqual([]);
+  });
+
+  it('with no time to wait gives up at once, also behind a message that waits', async () => {
+    const { auto, send, writes, print } = build(answers);
+    const ping = () => auto('ping', { choicePrompt: { limitMs: 0 } });
+    print(PROMPT);
+    const alone = ping();
+    await later(1_000);
+    expect(await alone).toBeInstanceOf(ChoicePromptOpenError);
+    const message = send('hello');
+    await later(1_000);
+    const queued = ping();
+    await later(1_000);
+    expect(await queued).toBeInstanceOf(ChoicePromptOpenError);
+    print(COMPOSER);
+    await later(10_000);
+    await message;
+    expect(writes).toEqual(['\x1b[200~hello\x1b[201~', '\r']);
   });
 });

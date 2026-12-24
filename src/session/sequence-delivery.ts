@@ -8,7 +8,7 @@ import type { SessionManager } from './manager.js';
 import { SUBMIT_SETTLE_DELAY_MS, type DeliveryContext, type DeliveryGuard, type TextDeliveryOptions } from './delivery-context.js';
 import { logger } from '../utils/logger.js';
 import { isShowingStartupPrompt } from './startup-prompt-gate.js';
-import { ChoicePromptHold, isWaitingAtChoicePrompt, type ChoicePromptPolicy } from './choice-prompt-hold.js';
+import { ChoicePromptHold, isWaitingAtChoicePrompt, USER_CHOICE_WAIT_MS, type ChoicePromptPolicy } from './choice-prompt-hold.js';
 import { deliveryLock as sharedDeliveryLock, DeliveryLock } from './delivery-lock.js';
 import {
   verifyDeliveryAfterDelay,
@@ -143,6 +143,8 @@ export async function deliverPromptSequenceToSession(input: {
   directTerminal?: boolean;
   /** The keys were chosen by a caller looking at the screen (session_send_input): they may answer an open prompt. */
   explicitKeys?: boolean;
+  /** The CLI's stop action: as long as it is keys only, it may go to an open prompt, and gets no implied Enter. */
+  stopAction?: boolean;
   /** True once the delivery was called off: nothing more is written, re-sends included. */
   isCancelled?: () => boolean;
   /** Called once the whole text, last submit included, is in the terminal; never after a cancelled or refused write. */
@@ -151,7 +153,10 @@ export async function deliverPromptSequenceToSession(input: {
   writeIntent?: WriteIntent;
   /** Covers the verification's re-sends too. */
   guard?: DeliveryGuard;
-  /** For a message: it waits while a permission or choice prompt is open, and is given up at the limit. */
+  /**
+   * Every delivery waits while a permission or choice prompt is open, and is given up at a limit; this sets
+   * another limit than the default. Only explicitKeys, stopAction and directTerminal go to an open prompt.
+   */
   choicePrompt?: ChoicePromptPolicy;
   /** Defaults to 'system'. Set 'user' where the text is a human speaking (for example, on a phone). */
   origin?: DeliveryOrigin;
@@ -188,26 +193,34 @@ export async function deliverPromptSequenceToSession(input: {
   // answer it must not queue behind it. Elsewhere explicit keys keep their place between deliveries.
   const answersPrompt = input.explicitKeys === true && isShowingStartupPrompt(session)
     && parseSequence(processedText).every(action => action.type !== 'text');
-  // The same for a message waiting at a prompt in the middle of work: chosen input, or a stop, must get past it.
-  const passesWaiting = isWaitingAtChoicePrompt(sessionId) && (input.explicitKeys === true
-    || (input.rawSequence === true && parseSequence(processedText).every(action => action.type !== 'text')));
+  const isKeysOnlyStop = input.stopAction === true && parseSequence(processedText).every(action => action.type !== 'text');
+  const mayAnswer = input.explicitKeys === true || input.directTerminal === true || isKeysOnlyStop;
+  // The same for a delivery waiting at a prompt in the middle of work: what may answer it must get past.
+  const passesWaiting = mayAnswer && isWaitingAtChoicePrompt(sessionId);
   const lock = input.deliveryLock ?? (input.directTerminal || answersPrompt || passesWaiting ? terminalLock : sharedDeliveryLock);
   // A submit hook seen before this moment belongs to someone else's prompt, such as one typed while we waited.
   let submitCountsFrom = 0;
-  const hold = input.choicePrompt && new ChoicePromptHold({
+  // An API tool asks nothing on its screen, and a list in its answer could look like a prompt.
+  const hold = mayAnswer || cliEntry?.api ? undefined : new ChoicePromptHold({
     sessionId,
     sessionName: session.name,
     readScreen: () => ptyManager.getTerminalViewport(sessionId),
     isAlive: () => ptyManager.has(sessionId),
     hasCliExited: () => ptyManager.hasCliLeftShell(sessionId),
     ...(input.isCancelled ? { isCancelled: input.isCancelled } : {}),
-  }, input.choicePrompt);
-  const waitAtChoicePrompt = async (): Promise<void> => {
-    if (await hold?.beforeWrite()) submitCountsFrom = Date.now();
+  }, input.choicePrompt ?? { limitMs: USER_CHOICE_WAIT_MS });
+  /** Whether it had to wait. */
+  const waitAtChoicePrompt = async (): Promise<boolean> => {
+    const waited = await hold?.beforeWrite() ?? false;
+    if (waited) submitCountsFrom = Date.now();
+    return waited;
   };
   const ownGuard: DeliveryGuard | undefined = hold ? {
-    // The caller's own check last: it must be as fresh as it can be.
-    check: async () => { await waitAtChoicePrompt(); await input.guard?.check(); },
+    // The caller's own check first, as it may refuse at a prompt where this would wait; again after a wait.
+    check: async () => {
+      await input.guard?.check();
+      if (await waitAtChoicePrompt()) await input.guard?.check();
+    },
     onTextWritten: () => { hold.noteTextWritten(); input.guard?.onTextWritten(); },
   } : input.guard;
   // Without a guard the terminal drops a refused write silently, which onSubmitted would report as sent.
@@ -270,7 +283,8 @@ export async function deliverPromptSequenceToSession(input: {
         }
       }
     },
-    impliedSubmit: impliedSubmit ?? true,
+    // A prompt the stop keys left open would take an Enter added by Helm as its answer.
+    impliedSubmit: !isKeysOnlyStop && (impliedSubmit ?? true),
   });
 
   /**

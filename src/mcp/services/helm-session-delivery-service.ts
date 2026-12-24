@@ -613,8 +613,7 @@ export class HelmSessionDeliveryService {
         sessionManager: this.sessionManager,
         configLoader: this.configLoader,
         origin: fromUser ? 'user' : 'system',
-        // An API tool asks nothing on its screen, and a list in its answer could look like a prompt.
-        ...(isApiTool ? {} : { choicePrompt: { limitMs: choiceWaitMs } }),
+        choicePrompt: { limitMs: choiceWaitMs },
         verifyDelivery: {
           label: 'inter-session message',
           delayMs: getDeliveryVerifyDelayMs(),
@@ -772,6 +771,8 @@ export class HelmSessionDeliveryService {
       configLoader: this.configLoader,
       deliveryContext: 'background',
       writeIntent: 'system',
+      // Some callers wait for it in a round over all sessions.
+      choicePrompt: { limitMs: SESSION_CHOICE_WAIT_MS },
       ...(options?.guard ? { guard: options.guard } : {}),
       ...(options?.literal ? { literal: true } : {}),
       verifyDelivery: {
@@ -847,6 +848,7 @@ export class HelmSessionDeliveryService {
       sessionManager: this.sessionManager,
       configLoader: this.configLoader,
       literal: true,
+      choicePrompt: { limitMs: SESSION_CHOICE_WAIT_MS },
       verifyDelivery: {
         label: 'session_clear context',
         delayMs: getDeliveryVerifyDelayMs(),
@@ -1144,7 +1146,7 @@ export class HelmSessionDeliveryService {
   async stopSession(sessionRef: string): Promise<void> {
     const session = this.requireRunningSession(sessionRef);
     const stop = this.configLoader.getCliTypeEntry(session.cliType)?.helmActions?.stop?.trim();
-    await this.deliverActionSequence(session.id, stop || STOP_ESC_BURST);
+    await this.deliverActionSequence(session.id, stop || STOP_ESC_BURST, { stopAction: true });
   }
 
   /**
@@ -1154,11 +1156,15 @@ export class HelmSessionDeliveryService {
   async interruptTurn(sessionRef: string, isCancelled: () => boolean): Promise<void> {
     const session = this.requireRunningSession(sessionRef);
     const stop = this.configLoader.getCliTypeEntry(session.cliType)?.helmActions?.stop?.trim();
-    await this.deliverActionSequence(session.id, stop || '{Esc}{NoSend}', isCancelled);
+    await this.deliverActionSequence(session.id, stop || '{Esc}{NoSend}', { stopAction: true, isCancelled });
   }
 
-  /** Deliver an action sequence to a PTY with an implied submit ({NoSend} suppresses it). */
-  private async deliverActionSequence(sessionId: string, sequence: string, isCancelled?: () => boolean): Promise<void> {
+  /** Deliver an action sequence to a PTY with an implied submit ({NoSend} suppresses it). Its caller is waiting for the answer. */
+  private async deliverActionSequence(
+    sessionId: string,
+    sequence: string,
+    options: { stopAction?: boolean; isCancelled?: () => boolean } = {},
+  ): Promise<void> {
     await deliverPromptSequenceToSession({
       sessionId,
       text: sequence,
@@ -1167,7 +1173,8 @@ export class HelmSessionDeliveryService {
       configLoader: this.configLoader,
       impliedSubmit: true,
       rawSequence: true,
-      ...(isCancelled ? { isCancelled } : {}),
+      choicePrompt: { limitMs: SESSION_CHOICE_WAIT_MS },
+      ...options,
     });
   }
 

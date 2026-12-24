@@ -12,6 +12,7 @@ import { HandoverDelivery, type HandoverDeliveryOptions, type HandoverLossReason
 import type { NotificationManager } from '../../session/notification-manager.js';
 import { OperatorTaskWatcher } from '../../session/operator-task-watcher.js';
 import { deliverPromptSequenceToSession } from '../../session/sequence-delivery.js';
+import { USER_CHOICE_WAIT_MS } from '../../session/choice-prompt-hold.js';
 import { getMainProcessAdminGuard, type AdminGuard } from './admin-guard.js';
 import { reattachRestoredSession } from '../../session/runtime-group-restore.js';
 
@@ -166,8 +167,9 @@ export function createAdminHandoverDelivery(
   return new HandoverDelivery(
     ptyManager,
     runtime.sessionManager,
-    async (sessionId, text) => {
+    async (sessionId, text, onWaiting) => {
       await deliverPrompt(sessionId, text, {
+        choicePrompt: { limitMs: USER_CHOICE_WAIT_MS, onWaiting },
         verifyDelivery: { label: 'handover', delayMs: verifyDelayMs, retrySubmit: true },
       });
     },

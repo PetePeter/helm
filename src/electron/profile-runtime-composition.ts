@@ -29,6 +29,7 @@ import { bindWalkthroughIssues } from '../session/walkthrough-issues.js';
 import { createWalkthroughStore } from '../session/walkthrough-persistence.js';
 import type { SessionRemovedEvent } from '../types/session.js';
 import { deliverPromptSequenceToSession } from '../session/sequence-delivery.js';
+import { USER_CHOICE_WAIT_MS } from '../session/choice-prompt-hold.js';
 import type { HookReceiver } from '../session/hooks/hook-receiver.js';
 import type { HookEvent } from '../session/hooks/hook-normaliser.js';
 import { HookTracker } from '../session/hooks/hook-tracker.js';
@@ -192,6 +193,8 @@ export class ProfileRuntimeComposition {
       async (id, text) => {
         await deliverPromptSequenceToSession({
         sessionId: id, text, ptyManager: this.ptyManager, sessionManager: runtime.sessionManager, configLoader,
+        // Given up at once at an open prompt: the next ping comes a minute later, and waiting ones would pile up.
+        choicePrompt: { limitMs: 0 },
         });
       },
       cli => configLoader.getCliTypeEntry(cli),
@@ -620,7 +623,7 @@ export class ProfileRuntimeComposition {
     return new HandoverDelivery(
       this.ptyManager,
       sessionManager,
-      async (sessionId, text) => {
+      async (sessionId, text, onWaiting) => {
         await deliverPromptSequenceToSession({
           sessionId,
           text,
@@ -629,6 +632,7 @@ export class ProfileRuntimeComposition {
           configLoader,
           // A handover is a note for the session to READ: braces in it are text, never keys to press.
           literal: true,
+          choicePrompt: { limitMs: USER_CHOICE_WAIT_MS, onWaiting },
           verifyDelivery: { label: 'handover', delayMs: 4000, retrySubmit: true },
         });
       },

@@ -200,8 +200,8 @@ describe('deliverPromptSequenceToSession', () => {
     // {NoSend} is a recognized token — smart escaping preserves it
     await deliver('hello{NoSend}', mocks);
 
-    expect(mocks.ptyManager.deliverText).toHaveBeenCalledWith('s1', 'hello');
-    expect(mocks.ptyManager.deliverText).not.toHaveBeenCalledWith('s1', '', { submitSuffix: '\r' });
+    expect(mocks.ptyManager.deliverText).toHaveBeenCalledWith('s1', 'hello', expect.anything());
+    expect(mocks.ptyManager.deliverText).not.toHaveBeenCalledWith('s1', '', expect.objectContaining({ submitSuffix: '\r' }));
   });
 
   it('{Send} submits at token position with no extra final submit', async () => {
@@ -210,8 +210,8 @@ describe('deliverPromptSequenceToSession', () => {
     // {Send} is a recognized token — smart escaping preserves it
     await deliver('part1{Send}part2', mocks);
 
-    expect(mocks.ptyManager.deliverText).toHaveBeenCalledWith('s1', 'part1');
-    expect(mocks.ptyManager.deliverText).toHaveBeenCalledWith('s1', 'part2');
+    expect(mocks.ptyManager.deliverText).toHaveBeenCalledWith('s1', 'part1', expect.anything());
+    expect(mocks.ptyManager.deliverText).toHaveBeenCalledWith('s1', 'part2', expect.anything());
     // Only one submit for the explicit {Send}, no final implied submit
     const submitCalls = mocks.ptyManager.deliverText.mock.calls.filter(
       (c: any[]) => c[0] === 's1' && c[2]?.submitSuffix === '\r',
@@ -224,7 +224,7 @@ describe('deliverPromptSequenceToSession', () => {
 
     await deliver('hello', mocks);
 
-    expect(mocks.ptyManager.deliverText).toHaveBeenCalledWith('s1', '', { submitSuffix: '\n' });
+    expect(mocks.ptyManager.deliverText).toHaveBeenCalledWith('s1', '', expect.objectContaining({ submitSuffix: '\n' }));
   });
 
   it('combo tokens like {Ctrl+C} are preserved and executed', async () => {
@@ -242,7 +242,7 @@ describe('deliverPromptSequenceToSession', () => {
     await deliver('say "{Ctrl+C}{Enter}" {"a":1}', mocks, { literal: true });
 
     expect(mocks.ptyManager.write).not.toHaveBeenCalled();
-    expect(mocks.ptyManager.deliverText).toHaveBeenCalledWith('s1', 'say "{Ctrl+C}{Enter}" {"a":1}');
+    expect(mocks.ptyManager.deliverText).toHaveBeenCalledWith('s1', 'say "{Ctrl+C}{Enter}" {"a":1}', expect.anything());
   });
 
   it('unrecognized brace groups like {variable} are escaped to literal text', async () => {
@@ -250,7 +250,7 @@ describe('deliverPromptSequenceToSession', () => {
 
     await deliver('value: {variable} end', mocks);
 
-    expect(mocks.ptyManager.deliverText).toHaveBeenCalledWith('s1', 'value: {variable} end');
+    expect(mocks.ptyManager.deliverText).toHaveBeenCalledWith('s1', 'value: {variable} end', expect.anything());
   });
 
   describe('nested literal braces', () => {
@@ -258,8 +258,8 @@ describe('deliverPromptSequenceToSession', () => {
     it('preserves nested JSON and still honors trailing {Send}', async () => {
       const mocks = makeMocks();
       await deliver('{"a":{"b":1}}{Send}more text', mocks);
-      expect(mocks.ptyManager.deliverText).toHaveBeenCalledWith('s1', '{"a":{"b":1}}');
-      expect(mocks.ptyManager.deliverText).toHaveBeenCalledWith('s1', 'more text');
+      expect(mocks.ptyManager.deliverText).toHaveBeenCalledWith('s1', '{"a":{"b":1}}', expect.anything());
+      expect(mocks.ptyManager.deliverText).toHaveBeenCalledWith('s1', 'more text', expect.anything());
       const submitCalls = mocks.ptyManager.deliverText.mock.calls.filter(
         (c: any[]) => c[0] === 's1' && c[2]?.submitSuffix === '\r',
       );

@@ -44,6 +44,8 @@ export function setupHandoverHandlers(handover: HandoverDelivery, windowManager:
 
   handover.on('handover-armed', onArmed);
   handover.on('handover-delivered', onDelivered);
+  // Its lock is the same: off, so the user can answer the prompt the paste waits for.
+  handover.on('handover-at-prompt', onDelivered);
   handover.on('handover-lost', onLost);
 
   logger.info('[Handover IPC] Handlers registered');
@@ -55,6 +57,7 @@ export function setupHandoverHandlers(handover: HandoverDelivery, windowManager:
     ipcMain.removeHandler('handover:list');
     handover.off('handover-armed', onArmed);
     handover.off('handover-delivered', onDelivered);
+    handover.off('handover-at-prompt', onDelivered);
     handover.off('handover-lost', onLost);
   };
 }

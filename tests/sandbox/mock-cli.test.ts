@@ -43,7 +43,7 @@ interface LogLine { at: string; kind: string; [key: string]: unknown }
 let root: string;
 let home: string;
 let work: string;
-const running: Array<{ pty: IPty; exited: Promise<void> }> = [];
+const running: Array<{ pty: IPty; exited: Promise<void>; hasExited: () => boolean }> = [];
 let server: Server | undefined;
 
 beforeEach(() => {
@@ -56,8 +56,10 @@ beforeEach(() => {
 
 afterEach(async () => {
   // Windows keeps a folder locked while a process works in it, so wait for the end before removing it.
-  await Promise.all(running.splice(0).map(({ pty, exited }) => {
-    try { pty.kill(); } catch { /* already gone */ }
+  // Never pty.kill(): when it cannot list the console's processes, node-pty kills the mock's pid 5 s later, and
+  // Windows may have given that pid to the mock of a later test by then.
+  await Promise.all(running.splice(0).map(({ pty, exited, hasExited }) => {
+    try { if (!hasExited()) process.kill(pty.pid); } catch { /* just gone */ }
     return exited;
   }));
   await new Promise<void>(done => { if (server) server.close(() => done()); else done(); });
@@ -78,7 +80,7 @@ function start(args: string[], env: Record<string, string> = {}) {
   });
   pty.onData(data => { output += data; buffer.append(id, data); });
   const exited = new Promise<void>(done => { pty.onExit(event => { exitCode = event.exitCode; done(); }); });
-  running.push({ pty, exited });
+  running.push({ pty, exited, hasExited: () => exitCode !== undefined });
   const screen = async () => (await buffer.viewport(id)).map(line => line.trimEnd());
   const log = (): LogLine[] => {
     const file = join(home, 'logs', `${id}.jsonl`);

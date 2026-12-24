@@ -190,11 +190,12 @@ export class MqttTriggerManager extends EventEmitter {
   /** Fire every enabled rule matching `topic`. Exposed for the in-process path and tests. */
   async handleMessage(topic: string, payload: string): Promise<void> {
     const matching = this.state.rules.filter(rule => rule.enabled && topicMatches(rule.topic, topic));
-    for (const rule of matching) {
+    // Side by side: a delivery may wait minutes at an open prompt, and must not hold up the other rules.
+    await Promise.all(matching.map(async (rule) => {
       const now = this.now();
       if (rule.lastFiredAt !== undefined && now - rule.lastFiredAt < rule.minIntervalMs) {
         logger.info(`[MqttTrigger] Rule "${rule.name}" dropped ${topic}: rate limited`);
-        continue;
+        return;
       }
       rule.lastFiredAt = now;
       const prompt = renderTriggerPrompt(rule.prompt, topic, payload);
@@ -206,7 +207,7 @@ export class MqttTriggerManager extends EventEmitter {
         logger.error(`[MqttTrigger] Rule "${rule.name}" failed on ${topic}: ${err instanceof Error ? err.message : err}`);
       }
       this.save();
-    }
+    }));
   }
 
   private async fire(rule: MqttRule, prompt: string): Promise<string> {

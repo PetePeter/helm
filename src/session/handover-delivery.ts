@@ -75,6 +75,8 @@ interface PendingHandover {
 interface Settlement {
   promise: Promise<void>;
   resolve: () => void;
+  /** The paste waits at an open prompt, which the user may have to answer in the locked terminal. */
+  atPrompt?: boolean;
 }
 
 /**
@@ -98,6 +100,7 @@ interface Settlement {
  *
  * Events:
  * - 'handover-armed'     ({ sessionId })          — pending, terminal should lock
+ * - 'handover-at-prompt' ({ sessionId })          — the paste waits for the user's answer, terminal released
  * - 'handover-delivered' ({ sessionId })          — pasted, terminal released
  * - 'handover-lost'      ({ sessionId, reason })  — dropped undelivered
  */
@@ -133,7 +136,7 @@ export class HandoverDelivery extends EventEmitter {
     /** Emits `data (sessionId, chunk)` per PTY write — the silence clock. */
     private readonly ptyOutput: EventEmitter,
     private readonly sessionManager: SessionManager,
-    private readonly deliver: (sessionId: string, text: string) => Promise<void>,
+    private readonly deliver: (sessionId: string, text: string, onWaiting: () => void) => Promise<void>,
     private readonly notifyLoss: (sessionId: string, reason: HandoverLossReason) => void,
     options: HandoverDeliveryOptions = {},
   ) {
@@ -167,6 +170,7 @@ export class HandoverDelivery extends EventEmitter {
       const promise = new Promise<void>(r => { resolve = r; });
       this.settlements.set(sessionId, { promise, resolve });
     }
+    this.settlements.get(sessionId)!.atPrompt = false;
     this.pending.set(sessionId, {
       text,
       armedAt: Date.now(),
@@ -247,10 +251,18 @@ export class HandoverDelivery extends EventEmitter {
 
   /**
    * Sessions with a handover waiting or mid-paste — seeds a reloaded
-   * renderer's lock, which must hold until the delivered event.
+   * renderer's lock, which must hold until the delivered or at-prompt event.
    */
   pendingIds(): string[] {
-    return [...this.settlements.keys()];
+    return [...this.settlements].filter(([, settlement]) => !settlement.atPrompt).map(([sessionId]) => sessionId);
+  }
+
+  private releaseAtPrompt(sessionId: string): void {
+    const settlement = this.settlements.get(sessionId);
+    // A note armed meanwhile locks the terminal for itself.
+    if (!settlement || this.pending.has(sessionId)) return;
+    settlement.atPrompt = true;
+    this.emit('handover-at-prompt', { sessionId });
   }
 
   /**
@@ -287,7 +299,7 @@ export class HandoverDelivery extends EventEmitter {
 
     logger.info(`[HandoverDelivery] Delivering handover to ${sessionId} (trigger: ${trigger})`);
     try {
-      await this.deliver(sessionId, entry.text);
+      await this.deliver(sessionId, entry.text, () => this.releaseAtPrompt(sessionId));
       // A note armed mid-paste keeps the terminal locked: no stale unlock.
       if (this.pending.has(sessionId)) return;
       this.settle(sessionId);

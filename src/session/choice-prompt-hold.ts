@@ -1,6 +1,6 @@
 /**
- * A message must never answer a permission or choice prompt a CLI opened in the middle of work: there
- * its Enter takes the marked option, often "Yes". So a message waits before each write while such a
+ * Text Helm delivers must never answer a permission or choice prompt a CLI opened in the middle of work: there
+ * its Enter takes the marked option, often "Yes". So every delivery waits before each write while such a
  * prompt is on screen, and gives up after a limit: a list that only looks like a prompt must not hold
  * it for ever. Start-up prompts are the job of startup-prompt-gate.ts, which comes first.
  */
@@ -8,7 +8,7 @@ import { logger } from '../utils/logger.js';
 import { findOpenPrompt } from './open-prompt.js';
 import { CLI_EXIT_SETTLE_MS, CliExitedError } from './startup-prompt-gate.js';
 
-/** How long the user's own message waits for the prompt to be answered. */
+/** How long the user's own message, and any text whose sender set no limit, waits for the prompt to be answered. */
 export const USER_CHOICE_WAIT_MS = 10 * 60_000;
 /** A session's message only waits out a prompt that closes by itself: its sender can act on a refusal. */
 export const SESSION_CHOICE_WAIT_MS = 10_000;
@@ -17,6 +17,8 @@ export const CHOICE_POLL_MS = 250;
 export interface ChoicePromptPolicy {
   /** Longest wait before each write. */
   limitMs: number;
+  /** Told once, when the delivery starts to wait: whoever keeps the user out of the terminal must let them answer. */
+  onWaiting?: () => void;
 }
 
 interface ChoicePromptFacts {
@@ -64,6 +66,7 @@ export function isWaitingAtChoicePrompt(sessionId: string): boolean {
 export class ChoicePromptHold {
   private textWritten = false;
   private retrying = false;
+  private toldWaiting = false;
 
   constructor(private readonly facts: ChoicePromptFacts, private readonly policy: ChoicePromptPolicy) {}
 
@@ -85,6 +88,7 @@ export class ChoicePromptHold {
     while (!hasStarted()) {
       await sleep(CHOICE_POLL_MS);
       since = waiting.has(this.facts.sessionId) ? since ?? Date.now() : undefined;
+      if (since !== undefined && !hasStarted()) this.tellWaiting();
       if (since !== undefined && Date.now() - since >= this.policy.limitMs && !hasStarted()) throw this.givenUp();
     }
   }
@@ -106,6 +110,7 @@ export class ChoicePromptHold {
     const deadline = Date.now() + this.policy.limitMs;
     logger.info(`[ChoicePrompt] Message for ${sessionId} waits: a prompt is open`);
     waiting.add(sessionId);
+    this.tellWaiting();
     try {
       let clear = 0;
       let settled = false;
@@ -142,6 +147,12 @@ export class ChoicePromptHold {
       logger.warn(`[ChoicePrompt] Could not read the screen of ${this.facts.sessionId}: ${error}`);
       return unreadable;
     }
+  }
+
+  private tellWaiting(): void {
+    if (this.toldWaiting) return;
+    this.toldWaiting = true;
+    this.policy.onWaiting?.();
   }
 
   private givenUp(): ChoicePromptOpenError {

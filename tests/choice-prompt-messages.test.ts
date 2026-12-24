@@ -2,12 +2,16 @@
  * Who waits how long at a choice prompt opened in the middle of work, and what each sender hears: the
  * real delivery service, delivery, PtyManager and screen check over a scripted PTY.
  */
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/utils/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
+import { EventEmitter } from 'node:events';
+import { ScheduledTaskManager } from '../src/session/scheduled-task-manager.js';
 import { HelmSessionDeliveryService } from '../src/mcp/services/helm-session-delivery-service.js';
 import { SESSION_CHOICE_WAIT_MS, USER_CHOICE_WAIT_MS } from '../src/session/choice-prompt-hold.js';
 import { PtyManager } from '../src/session/pty-manager.js';
@@ -40,6 +44,19 @@ function build(entry: Record<string, unknown> = {}) {
     { getCliTypeEntry: () => ({ provider: 'copilot', submitSuffix: '\\r', ...entry }) } as any,
   );
   const chat: string[] = [];
+  const scheduled: Array<{ outcome: string; error?: string }> = [];
+  /** A timer that types into the session, due now. */
+  const schedule = () => {
+    const sessions = Object.assign(new EventEmitter(), { getSession: () => session, updateSession: () => {} });
+    const scheduler = new ScheduledTaskManager(sessions as any, ptyManager, Object.assign(new EventEmitter(), { getItem: () => null }) as any, {
+      getCliTypeEntry: () => ({ provider: 'copilot', submitSuffix: '\\r' }), resolveCliType: (id: string) => ({ id, config: {} }),
+    } as any, { append: (run: any) => { scheduled.push(run); } } as any, {}, join(tmpdir(), `helm-no-such-tasks-${session.id}.json`));
+    const task = scheduler.createTask({
+      title: 'Check', planIds: [], initialPrompt: 'timer text', cliType: 'copilot', dirPath: 'C:/work',
+      scheduledTime: new Date(Date.now() + 1_000), scheduleKind: 'interval', intervalMs: 3_600_000, mode: 'direct', targetSessionId: session.id,
+    });
+    return { scheduler, task };
+  };
   service.setChatLine(async (_id, text) => { chat.push(text); });
   /** The outcome so far: undefined while the sender still waits. */
   const track = (sent: Promise<unknown>) => {
@@ -48,7 +65,7 @@ function build(entry: Record<string, unknown> = {}) {
     return seen;
   };
   return {
-    service, writes, chat, print: (data: string) => print(data),
+    service, writes, chat, scheduled, schedule, track, sessionId: session.id, print: (data: string) => print(data),
     desktop: (text: string) => track(service.sendDesktopChatTextToSession(session.id, text)),
     from: (sender: object, text: string) => track(service.sendTextToSession(session.id, text, sender)),
     press: (keys: string) => track(service.sendInputToSession(session.id, keys, { ...WORKER, verify: false })),
@@ -179,5 +196,34 @@ describe('messages to a session at a choice prompt, by sender', () => {
     desktop('hello');
     await later(3_000);
     expect(typed('hello')).toBe(1);
+  });
+});
+
+describe('what Helm types by itself at a choice prompt', () => {
+  beforeEach(() => { vi.useFakeTimers(); vi.stubEnv('HELM_INTERSESSION_VERIFY_DELAY_MS', '0'); });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
+
+  it('a repeating timer is recorded as failed with the reason, and stays scheduled', async () => {
+    const { schedule, scheduled, writes, print } = build();
+    print(PROMPT);
+    const { scheduler, task } = schedule();
+    await later(USER_CHOICE_WAIT_MS);
+    expect(scheduled).toEqual([]);
+    await later(3_000);
+    expect(writes).toEqual([]);
+    expect(scheduled).toMatchObject([{ outcome: 'failed', error: expect.stringContaining('waiting for a choice') }]);
+    expect(scheduler.getTask(task.id)).toMatchObject({ status: 'pending' });
+    scheduler.stop();
+  });
+
+  it.each(['clear', 'reminder'] as const)('a %s is refused after 10 s, as its caller waits for it', async (kind) => {
+    const { service, sessionId, track, writes, print } = build();
+    print(PROMPT);
+    const sent = track(kind === 'clear' ? service.clearSession(sessionId, {}) : service.sendSystemReminder(sessionId, 'one line'));
+    await later(SESSION_CHOICE_WAIT_MS - 1_000);
+    expect(sent.outcome).toBeUndefined();
+    await later(2_000);
+    expect(sent.outcome).toMatchObject({ name: 'ChoicePromptOpenError' });
+    expect(writes).toEqual([]);
   });
 });

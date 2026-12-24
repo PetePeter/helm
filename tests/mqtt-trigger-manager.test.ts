@@ -94,6 +94,21 @@ describe('MqttTriggerManager over a real broker', () => {
     await waitFor(() => topics.every(t => subscribed.has(t)));
   }
 
+  it('fires the other rules of a message while the first waits for its session', async () => {
+    sessions.live.add('other');
+    const reached: string[] = [];
+    const waiting = new MqttTriggerManager({
+      ...sessions, persist: () => {}, now: () => clock,
+      deliver: async sessionId => { reached.push(sessionId); if (sessionId === 'orchestrator') await new Promise(() => {}); },
+    });
+    for (const sessionId of ['orchestrator', 'other']) {
+      waiting.createRule({ name: sessionId, topic: 'ha/door', prompt: 'ring', target: { kind: 'session', sessionId } });
+    }
+    void waiting.handleMessage('ha/door', 'x');
+    await waitFor(() => reached.includes('other'));
+    waiting.stop();
+  });
+
   it('delivers a matching message to the target session with placeholders filled', async () => {
     manager.createRule({
       name: 'agent question',

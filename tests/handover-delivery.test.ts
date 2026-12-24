@@ -57,6 +57,29 @@ describe('HandoverDelivery', () => {
     handover.dispose();
   });
 
+  it('unlocks the terminal while its paste waits at a prompt, so the user can answer it', async () => {
+    vi.useFakeTimers();
+    let paste = () => {};
+    const handover = new HandoverDelivery(new EventEmitter(), new EventEmitter() as any,
+      (_id, _text, onWaiting) => { onWaiting(); return new Promise<void>(resolve => { paste = resolve; }); }, () => {}, { silenceMs: SILENCE_MS });
+    const events: string[] = [];
+    for (const name of ['handover-at-prompt', 'handover-delivered']) handover.on(name, () => { events.push(name); });
+    handover.arm('s1', 'note', { floorMs: 0 });
+    expect(handover.pendingIds()).toEqual(['s1']);
+    await vi.advanceTimersByTimeAsync(SILENCE_MS);
+    expect(events).toEqual(['handover-at-prompt']);
+    expect(handover.pendingIds()).toEqual([]);
+    let settled = false;
+    void handover.whenSettled('s1').then(() => { settled = true; });
+    await flush();
+    expect(settled).toBe(false);
+    paste();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settled).toBe(true);
+    expect(events).toEqual(['handover-at-prompt', 'handover-delivered']);
+    handover.dispose();
+  });
+
   it('output restarts the silence window; output from other sessions does not', async () => {
     vi.useFakeTimers();
     const { handover, delivered, output } = setup();
