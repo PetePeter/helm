@@ -42,6 +42,9 @@ const items = computed(() => roles.value.map(role => ({
   tag: ROLE_WRITE_TAGS[role.write],
 })));
 const locked = computed(() => draft.value ? roleIsLocked(draft.value.id) : true);
+// Read from the stored role: only a save sets or clears its customised mark, and the draft never takes it over.
+const storedIsResettable = (id: string): boolean => roles.value.some(role => role.id === id && roleIsResettable(role));
+const resettable = computed(() => draft.value ? storedIsResettable(draft.value.id) : false);
 const nameError = computed(() => draft.value ? roleNameError(draft.value.name, roles.value, draft.value.id) : null);
 const briefError = computed(() => draft.value ? roleBriefError(draft.value.brief) : null);
 // The matrix reflects the saved role: enforcement is derived in main from what is stored.
@@ -81,6 +84,9 @@ onMounted(async () => {
 watch(roles, list => {
   if (!list.some(role => role.id === selectedId.value)) selectedId.value = list[0]?.id ?? null;
 }, { immediate: true });
+
+// A save can bring a built-in back to its default: then there is nothing left to confirm.
+watch(resettable, can => { if (!can) confirmingDelete.value = false; });
 
 let savedSignature = '';
 /** The role being deleted or reset: a save of its old draft would bring the old text back. */
@@ -139,11 +145,13 @@ function onClone(): void {
 
 async function onDelete(): Promise<void> {
   const role = draft.value;
-  if (!role || !(roleIsDeletable(role.id) || roleIsResettable(role))) return;
+  if (!role || !(roleIsDeletable(role.id) || resettable.value)) return;
   if (!confirmingDelete.value) { confirmingDelete.value = true; return; }
   confirmingDelete.value = false;
   // Let a waiting or running save land first, so none can arrive after the delete.
   await autosave.flush();
+  // That save may have been the default typed back by hand: nothing left to reset.
+  if (!roleIsDeletable(role.id) && !storedIsResettable(role.id)) return;
   removingId = role.id;
   const removed = await trackSave(() => factoryClient.factoryRoleDelete(role.id));
   await refresh();
@@ -181,10 +189,10 @@ function removeSkill(id: string): void {
             <div v-if="!locked" class="tools-page__actions">
               <AppButton variant="secondary" size="sm" class="focusable" @click="onClone">Clone</AppButton>
               <AppButton v-if="roleIsDeletable(draft.id)" variant="danger" size="sm" class="focusable" @click="onDelete">{{ confirmingDelete ? 'Delete anyway' : 'Delete' }}</AppButton>
-              <AppButton v-else-if="roleIsResettable(draft)" variant="danger" size="sm" class="focusable" @click="onDelete">{{ confirmingDelete ? 'Reset anyway' : 'Reset to default' }}</AppButton>
+              <AppButton v-else-if="resettable" variant="danger" size="sm" class="focusable" @click="onDelete">{{ confirmingDelete ? 'Reset anyway' : 'Reset to default' }}</AppButton>
             </div>
           </div>
-          <p v-if="!locked && confirmingDelete" class="te-section__hint tools-page__note" role="status">{{ roleIsResettable(draft) ? `Reset ${draft.name} to the shipped brief? Press again to confirm.` : inUseWarning ?? `Delete ${draft.name}? Press again to confirm.` }}</p>
+          <p v-if="!locked && confirmingDelete" class="te-section__hint tools-page__note" role="status">{{ resettable ? `Reset ${draft.name} to the shipped brief? Press again to confirm.` : inUseWarning ?? `Delete ${draft.name}? Press again to confirm.` }}</p>
           <p v-if="!locked && !roleIsDeletable(draft.id)" class="te-section__hint tools-page__note">Built-in: it can be edited, not deleted.</p>
           <div class="tool-editor__body">
             <p v-if="locked" class="te-section__hint">Ad hoc is the unrestricted default every session without a role runs under, so it cannot be changed.</p>
