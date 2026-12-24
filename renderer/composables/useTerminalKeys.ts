@@ -9,7 +9,8 @@
 
 import { onMounted, onUnmounted, ref } from 'vue';
 import { createTerminalKeyHandlers } from '../keyboard/handlers/terminal-keys.js';
-import { registerKeyHandler } from '../keyboard/router.js';
+import { registerKeyHandler, type KeyHandler } from '../keyboard/router.js';
+import { isKeyboardModalOpen } from '../keyboard/install.js';
 import { deliverBulkText } from '../paste-handler.js';
 import { terminalClient } from '../ipc/clients.js';
 import { useEscProtection } from './useEscProtection.js';
@@ -21,6 +22,24 @@ export interface TerminalKeysOptions {
   getEscProtectionEnabled?: () => Promise<boolean>;
   renameSession?: (sessionId: string) => void;
   clearNotifications?: (sessionId: string) => void;
+  /**
+   * Serve only a terminal shown inside this element, over a panel that otherwise
+   * blocks the terminal keys (the plan editor). Undefined is the window's own terminal.
+   */
+  host?: () => HTMLElement | null;
+}
+
+/** The keys xterm cannot do alone, for a terminal on top of a panel. A real modal above it still wins. */
+function boundToHost(handlers: KeyHandler[], host: () => HTMLElement | null, getSessionId: () => string | null): KeyHandler[] {
+  return handlers
+    .filter(({ id }) => id === 'terminal-escape' || id === 'terminal-paste')
+    .map((handler) => ({
+      id: `${handler.id}-hosted`,
+      scope: 'modal',
+      claims: ({ event }) => event.target instanceof Node && !!host()?.contains(event.target)
+        && getSessionId() !== null && !isKeyboardModalOpen(),
+      handle: (ctx) => handler.handle({ ...ctx, activeSessionId: getSessionId() }),
+    }));
 }
 
 export function useTerminalKeys(options: TerminalKeysOptions): void {
@@ -66,7 +85,8 @@ export function useTerminalKeys(options: TerminalKeysOptions): void {
     renameSession: options.renameSession,
     clearNotifications: options.clearNotifications,
   });
-  for (const handler of handlers) unregisters.push(registerKeyHandler(handler));
+  const active = options.host ? boundToHost(handlers, options.host, options.getActiveSessionId) : handlers;
+  for (const handler of active) unregisters.push(registerKeyHandler(handler));
 
   onMounted(() => { void refreshEscProtection(); });
 

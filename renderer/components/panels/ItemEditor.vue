@@ -96,6 +96,7 @@ const typeSelectRef = ref<HTMLSelectElement | null>(null);
 const sizeSelectRef = ref<HTMLSelectElement | null>(null);
 const fieldsRef = ref<HTMLElement | null>(null);
 const conversationRef = ref<HTMLElement | null>(null);
+const conversation = ref<InstanceType<typeof PlanConversation> | null>(null);
 const bodyPromptRef = ref<InstanceType<typeof PromptTextarea> | null>(null);
 
 const attachments = ref<PlanAttachment[]>([]);
@@ -253,7 +254,7 @@ function handleButton(button: string): boolean {
   if (dir === 'down') { focusIndex.value = (focusIndex.value + 1) % focusableElements.value.length; applyFocus(); return true; }
   if (dir === 'up') { const len = focusableElements.value.length; focusIndex.value = (focusIndex.value - 1 + len) % len; applyFocus(); return true; }
   if (button === 'A') { const active = document.activeElement; if (active?.tagName === 'BUTTON') (active as HTMLButtonElement).click(); return true; }
-  if (button === 'B') { emit('close'); return true; }
+  if (button === 'B') { if (!conversation.value?.leaveTerminal()) emit('close'); return true; }
   return false;
 }
 
@@ -423,7 +424,7 @@ defineExpose({ handleButton, hasUnsavedChanges: getHasUnsavedChanges });
 
     <!-- The form stays mounted behind the conversation, so half-typed details survive a look at the other tab. -->
     <div v-if="planId && tab === 'conversation'" ref="conversationRef" class="item-editor-conversation">
-      <PlanConversation :plan-id="planId" />
+      <PlanConversation ref="conversation" :plan-id="planId" />
     </div>
     <div v-show="tab === 'details'" class="item-editor-columns">
       <div ref="fieldsRef" class="item-editor-fields">

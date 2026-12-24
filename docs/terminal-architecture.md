@@ -180,6 +180,26 @@ branch instead: the pane blanks rather than silently activating an invisible ses
 runs before `refreshSessions()`, so navList still holds the departing session — that position is
 what makes "the next one down the list" resolvable rather than restarting from the top.
 
+## A terminal shown in the plan editor
+
+The plan's conversation (Terminal tab) shows the picked session's terminal. It is the same xterm, moved, never a
+second one: two views would fight over the one PTY size and both answer the CLI's queries.
+
+```mermaid
+stateDiagram-v2
+    Pane: Terminal pane
+    Plan: Plan editor (guest place)
+    Pane --> Plan: showElsewhere(session, host)
+    Plan --> Pane: release — tab, other pick, editor closed, moved to a grid
+```
+
+- `TerminalManager.showElsewhere()` holds one guest place. The guest is drawn live like the active terminal and the PTY takes the plan column's size.
+- On release it gets its former size back, or a fresh fit when the pane changed size meanwhile. Scrollback never moves out of the xterm.
+- `TerminalPane.vue` with a `sessionId` is that view; `useGuestTerminal` borrows and gives back. A session in a grid window shows the usual placeholder.
+- While the plan editor is open no terminal behind it takes the keyboard. Otherwise, when the active session closes, its successor would receive what the user is typing.
+- The open editor blocks the terminal keys, so `useTerminalKeys({ host })` serves Esc (with its protection) and Ctrl+V for the terminal inside it. Gamepad B steps out of the terminal first.
+- The planner's own window holds no terminals (main routes a PTY to the main window or a grid) and says so.
+
 ## Delivery & Recovery
 
 Programmatic text (inter-session sends, scheduled tasks) is written to the

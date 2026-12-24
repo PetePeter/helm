@@ -14,6 +14,7 @@ import { loadStoredSessions } from '../session-store.js';
 import { eventsClient, terminalClient } from '../ipc/clients.js';
 import { cliTypeWantsMouseTracking } from '../utils.js';
 import { useHandover } from '../composables/useHandover.js';
+import { isItemEditorVisible } from '../stores/item-editor-registry.js';
 import { HiddenOutputQueue, needsImmediateReply } from './hidden-output-queue.js';
 
 /** The replay tail fed to the list preview on adoption: enough for its last lines, never the whole scrollback. */
@@ -32,6 +33,17 @@ export interface TerminalSession {
 export type ManagedTerminalSession = SessionInfo & {
   title?: string;
 };
+
+/** A place outside the terminal pane that shows one session's terminal: the plan editor. */
+interface GuestPlace {
+  sessionId: string;
+  host: HTMLElement;
+  /** Size to go back to, and the pane it belonged to; null while the session has no terminal here. */
+  home: { cols: number; rows: number; paneWidth: number; paneHeight: number } | null;
+  onPresence?: (present: boolean) => void;
+  observer: ResizeObserver;
+  cancelFit: (() => void) | null;
+}
 
 /** Bound on re-asking main for its list while sessions keep changing under the call. */
 const MAX_LIST_ATTEMPTS = 3;
@@ -54,6 +66,7 @@ export class TerminalManager {
   private container: HTMLElement;
   private unsubscribers: Array<() => void> = [];
   private resizeObserver: ResizeObserver | null = null;
+  private guest: GuestPlace | null = null;
   private hostHidden = false;
   private revealPending = false;
   private onEmpty: (() => void) | null = null;
@@ -210,6 +223,7 @@ export class TerminalManager {
 
     // Always activate the newly created terminal
     this.switchTo(sessionId);
+    this.seatGuest();
 
     return true;
   }
@@ -343,6 +357,7 @@ export class TerminalManager {
       });
     });
 
+    this.seatGuest();
     // Don't auto-switch — let the user choose when to look at it
   }
 
@@ -357,7 +372,7 @@ export class TerminalManager {
     // Hide current
     if (this.activeSessionId) {
       const current = this.terminals.get(this.activeSessionId);
-      if (current) {
+      if (current && !this.isGuest(this.activeSessionId)) {
         current.element.style.display = 'none';
         current.view.blur();
       }
@@ -376,9 +391,94 @@ export class TerminalManager {
       session.view,
       (id, cols, rows) => terminalClient.ptyResize?.(id, cols, rows),
     );
-    session.view.reveal();
+    session.view.reveal({ focus: this.mayFocus(sessionId) });
 
     this.onSwitch?.(sessionId);
+  }
+
+  /**
+   * Show a session's terminal in another place of this window. Its one xterm moves
+   * there and back; a second one would mean a second size and a second set of
+   * answers to the CLI's queries. The place is held for the session: a terminal
+   * that appears later (back from a grid) is seated too. Only one place at a time.
+   * Returns the release, which is safe to call late.
+   */
+  showElsewhere(sessionId: string, host: HTMLElement, onPresence?: (present: boolean) => void): () => void {
+    this.releaseGuest();
+    const guest: GuestPlace = {
+      sessionId, host, home: null, onPresence, cancelFit: null,
+      observer: new ResizeObserver(() => this.scheduleFit()),
+    };
+    this.guest = guest;
+    guest.observer.observe(host);
+    this.ensureTerminal(sessionId);
+    this.seatGuest();
+    if (!guest.home) onPresence?.(false);
+    return () => { if (this.guest === guest) this.releaseGuest(); };
+  }
+
+  private isGuest(sessionId: string): boolean {
+    return this.guest?.sessionId === sessionId;
+  }
+
+  /** Behind the plan editor no terminal takes the keyboard, or typing meant for the editor would reach a CLI. */
+  private mayFocus(sessionId: string): boolean {
+    return this.guest ? this.isGuest(sessionId) : !isItemEditorVisible();
+  }
+
+  private seatGuest(): void {
+    const guest = this.guest;
+    const session = guest && this.terminals.get(guest.sessionId);
+    if (!guest || !session || guest.home) return;
+    guest.home = {
+      ...session.view.getDimensions(),
+      paneWidth: this.container.clientWidth,
+      paneHeight: this.container.clientHeight,
+    };
+    this.flushHiddenOutput(guest.sessionId);
+    guest.host.appendChild(session.element);
+    session.element.style.display = 'block';
+    guest.cancelFit = fitAndSyncPty(
+      guest.sessionId,
+      session.view,
+      (id, cols, rows) => terminalClient.ptyResize?.(id, cols, rows),
+    );
+    session.view.reveal();
+    guest.onPresence?.(true);
+  }
+
+  private releaseGuest(): void {
+    const guest = this.guest;
+    if (!guest) return;
+    this.guest = null;
+    guest.observer.disconnect();
+    guest.cancelFit?.();
+    const session = this.terminals.get(guest.sessionId);
+    if (!session || !guest.home) return;
+
+    const { cols, rows, paneWidth, paneHeight } = guest.home;
+    const { clientWidth, clientHeight } = this.container;
+    session.view.blur();
+    this.container.appendChild(session.element);
+    // A hidden pane cannot be measured; one that changed size meanwhile makes the old size wrong.
+    if (clientWidth > 0 && clientHeight > 0 && (clientWidth !== paneWidth || clientHeight !== paneHeight)) session.view.fit();
+    else session.view.resize(cols, rows);
+
+    if (this.activeSessionId === guest.sessionId) {
+      session.view.reveal({ focus: false });
+      this.fitActive();
+    } else {
+      session.element.style.display = 'none';
+    }
+  }
+
+  /** The guest's terminal is gone; its place stays held until released. */
+  private unseatGuest(sessionId: string): void {
+    if (!this.guest?.home || !this.isGuest(sessionId)) return;
+    this.guest.cancelFit?.();
+    this.guest.cancelFit = null;
+    this.guest.home = null;
+    this.guest.onPresence?.(false);
   }
 
   /** Get the active session ID */
@@ -396,20 +496,20 @@ export class TerminalManager {
   adoptHost(nextHost: HTMLElement | null): boolean {
     if (!nextHost || nextHost === this.container) return false;
     for (const session of this.terminals.values()) {
-      nextHost.appendChild(session.element);
+      if (!this.isGuest(session.sessionId)) nextHost.appendChild(session.element);
     }
     this.container = nextHost;
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.setupResizeObserver();
     this.fitActive();
-    this.getActiveView()?.reveal();
+    this.revealActive();
     return true;
   }
 
   /** Focus the currently active terminal */
   focusActive(): void {
-    if (this.activeSessionId) {
+    if (this.activeSessionId && this.mayFocus(this.activeSessionId)) {
       const session = this.terminals.get(this.activeSessionId);
       session?.view.focus();
     }
@@ -552,6 +652,7 @@ export class TerminalManager {
     this.terminals.delete(sessionId);
     this.hiddenOutput.delete(sessionId);
     this.managedSessions.delete(sessionId);
+    this.unseatGuest(sessionId);
 
     terminalClient.ptyKill?.(sessionId);
     this.outputBuffer.clear(sessionId);
@@ -604,6 +705,7 @@ export class TerminalManager {
     session.element.remove();
     this.terminals.delete(sessionId);
     this.hiddenOutput.delete(sessionId);
+    this.unseatGuest(sessionId);
     // A failed spawn may still turn out to be alive: its view is then rebuilt from this.
     if (!this.failedSpawns.has(sessionId)) this.outputBuffer.clear(sessionId);
     if (buffer) this.returnGapBuffer.set(sessionId, []);
@@ -615,7 +717,7 @@ export class TerminalManager {
   writeToTerminal(sessionId: string, data: string): void {
     const session = this.terminals.get(sessionId);
     if (session) {
-      if (sessionId === this.activeSessionId) {
+      if (sessionId === this.activeSessionId || this.isGuest(sessionId)) {
         session.view.write(data);
       } else if (needsImmediateReply(data)) {
         this.flushHiddenOutput(sessionId);
@@ -736,6 +838,7 @@ export class TerminalManager {
         showContextMenu(sessionId, selectedText, hasSelection, position);
       });
     });
+    this.seatGuest();
   }
 
   /** Read last N lines from a terminal's xterm.js buffer */
@@ -753,6 +856,7 @@ export class TerminalManager {
     }
     this.unsubscribers = [];
     this.onListOutdated = null;
+    this.releaseGuest();
 
     for (const id of Array.from(this.terminals.keys())) {
       this.destroyTerminal(id);
@@ -827,16 +931,25 @@ export class TerminalManager {
       const hidden = !!rect && (rect.width === 0 || rect.height === 0);
       if (this.hostHidden && !hidden) this.revealPending = true;
       this.hostHidden = hidden;
-      if (this.fitDebounceTimer !== null) clearTimeout(this.fitDebounceTimer);
-      this.fitDebounceTimer = setTimeout(() => {
-        this.fitDebounceTimer = null;
-        this.fitAll();
-        if (this.revealPending && !this.hostHidden) {
-          this.revealPending = false;
-          this.getActiveView()?.reveal();
-        }
-      }, 50);
+      this.scheduleFit();
     });
     this.resizeObserver.observe(this.container);
+  }
+
+  private scheduleFit(): void {
+    if (this.fitDebounceTimer !== null) clearTimeout(this.fitDebounceTimer);
+    this.fitDebounceTimer = setTimeout(() => {
+      this.fitDebounceTimer = null;
+      this.fitAll();
+      if (this.revealPending && !this.hostHidden) {
+        this.revealPending = false;
+        this.revealActive();
+      }
+    }, 50);
+  }
+
+  private revealActive(): void {
+    const id = this.activeSessionId;
+    if (id) this.getActiveView()?.reveal({ focus: this.mayFocus(id) });
   }
 }

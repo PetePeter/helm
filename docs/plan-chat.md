@@ -167,6 +167,8 @@ on the plan, the chat, and the notebook.
 - **Keys:** Ctrl+Enter sends, Enter starts a new line, Esc closes the editor.
 - **Colours** of people are in `renderer/plans/plan-person-colors.ts`, apart from the activity dots. Lime is the user's.
 - **Text** from sessions is shown as text; only `http` and `https` addresses become links.
+- **Terminal**, beside Chat, shows the picked session's own terminal, moved there while you look at it
+  ([terminal-architecture.md](terminal-architecture.md#a-terminal-shown-in-the-plan-editor)).
 
 ## Storage
 

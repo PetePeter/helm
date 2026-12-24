@@ -227,6 +227,11 @@ export class TerminalView {
     return true;
   }
 
+  /** Set the size directly, for a host that cannot be measured now. The PTY hears of it through onResize. */
+  resize(cols: number, rows: number): void {
+    if (!this.disposed && cols > 0 && rows > 0) this.terminal.resize(cols, rows);
+  }
+
   /** Get current terminal dimensions */
   getDimensions(): { cols: number; rows: number } {
     return { cols: this.terminal.cols, rows: this.terminal.rows };

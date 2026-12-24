@@ -3,17 +3,28 @@
 import { computed, nextTick, ref, toRef } from 'vue';
 import AppButton from '../common/AppButton.vue';
 import EmptyState from '../common/EmptyState.vue';
+import TerminalPane from '../dock/TerminalPane.vue';
+import PillTabs from '../settings/primitives/PillTabs.vue';
 import PlanChatComposer from './PlanChatComposer.vue';
 import PlanChatMembers from './PlanChatMembers.vue';
 import PlanChatThread from './PlanChatThread.vue';
 import PlanNotebook from './PlanNotebook.vue';
 import { usePlanChat } from '../../composables/usePlanChat.js';
+import { getTerminalManager } from '../../runtime/terminal-provider.js';
 
 const props = defineProps<{ planId: string }>();
 const chat = usePlanChat(toRef(props, 'planId'));
 const { plan, members, entries, more, notebook, readError, notebookError, sendError, sending, loadingOlder, target, draft } = chat;
 const thread = ref<InstanceType<typeof PlanChatThread> | null>(null);
 const composer = ref<InstanceType<typeof PlanChatComposer> | null>(null);
+const terminal = ref<InstanceType<typeof TerminalPane> | null>(null);
+const main = ref<HTMLElement | null>(null);
+
+const TABS = [{ id: 'chat', label: 'Chat' }, { id: 'terminal', label: 'Terminal' }] as const;
+/** Starts on Chat: showing a terminal resizes it, which only a look at it should do. */
+const tab = ref<string>('chat');
+/** Only the main window holds terminals; the planner's own window has none to show. */
+const hasTerminals = getTerminalManager() !== null;
 
 const pickedSession = computed(() => target.value.kind === 'session' ? target.value.sessionId : null);
 const teamText = computed(() => {
@@ -24,8 +35,17 @@ const teamText = computed(() => {
 
 function pickMember(sessionId: string): void {
   chat.setTarget({ kind: 'session', sessionId });
-  composer.value?.focus();
+  if (tab.value === 'terminal') terminal.value?.focus();
+  else composer.value?.focus();
 }
+
+/** Gamepad B inside the terminal steps out of it. False when the focus is elsewhere. */
+function leaveTerminal(): boolean {
+  if (tab.value !== 'terminal' || !main.value?.querySelector('.terminal-container')?.contains(document.activeElement)) return false;
+  main.value.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+  return true;
+}
+defineExpose({ leaveTerminal });
 
 async function send(): Promise<void> {
   // The user wants to see the own message, wherever the thread was scrolled to.
@@ -52,23 +72,31 @@ async function send(): Promise<void> {
           <h3 class="plan-conversation__bar">On this plan</h3>
           <PlanChatMembers :members="members" :open="plan.open" :selected-id="pickedSession" @pick="pickMember" />
         </div>
-        <div class="plan-conversation__column plan-conversation__column--main">
-          <h3 class="plan-conversation__bar">Chat</h3>
+        <div ref="main" class="plan-conversation__column plan-conversation__column--main">
+          <div class="plan-conversation__bar plan-conversation__bar--tabs"><PillTabs v-model="tab" :tabs="TABS" /></div>
           <p v-if="readError" class="plan-conversation__error" role="alert">Not up to date: {{ readError }}</p>
-          <EmptyState v-if="!entries.length" class="plan-conversation__empty" title="No messages yet" :hint="plan.open ? 'Write to everyone, ask a question, or pick one session.' : undefined" />
-          <PlanChatThread v-else ref="thread" :entries="entries" :more="more" :loading-older="loadingOlder" @older="chat.loadOlder()" />
-          <PlanChatComposer
-            v-if="plan.open"
-            ref="composer"
-            v-model:draft="draft"
-            :members="members"
-            :target="target"
-            :sending="sending"
-            :error="sendError"
-            @target="chat.setTarget"
-            @send="send"
-          />
-          <p v-else class="plan-conversation__closed">This plan is closed, so nobody would read a new message.</p>
+          <template v-if="tab === 'terminal'">
+            <EmptyState v-if="!hasTerminals" class="plan-conversation__empty" title="No terminals in this window" hint="Open this plan in the main window to see the terminal." />
+            <EmptyState v-else-if="!pickedSession" class="plan-conversation__empty" title="Nobody picked" hint="Pick a session to see its terminal." />
+            <!-- Its keys are the session's: none may reach the plan editor around it. -->
+            <TerminalPane v-else ref="terminal" :session-id="pickedSession" @keydown.stop />
+          </template>
+          <template v-else>
+            <EmptyState v-if="!entries.length" class="plan-conversation__empty" title="No messages yet" :hint="plan.open ? 'Write to everyone, ask a question, or pick one session.' : undefined" />
+            <PlanChatThread v-else ref="thread" :entries="entries" :more="more" :loading-older="loadingOlder" @older="chat.loadOlder()" />
+            <PlanChatComposer
+              v-if="plan.open"
+              ref="composer"
+              v-model:draft="draft"
+              :members="members"
+              :target="target"
+              :sending="sending"
+              :error="sendError"
+              @target="chat.setTarget"
+              @send="send"
+            />
+            <p v-else class="plan-conversation__closed">This plan is closed, so nobody would read a new message.</p>
+          </template>
         </div>
         <div class="plan-conversation__column plan-conversation__column--notebook">
           <h3 class="plan-conversation__bar">Notebook</h3>
@@ -90,6 +118,7 @@ async function send(): Promise<void> {
 .plan-conversation__column { display: flex; min-width: 0; min-height: 0; flex-direction: column; border-right: 1px solid var(--border); }
 .plan-conversation__column--notebook { border-right: 0; }
 .plan-conversation__bar { flex: none; margin: 0; padding: var(--spacing-sm) var(--spacing-md); border-bottom: 1px solid var(--border); background: var(--bg-secondary); color: var(--text-secondary); font-size: var(--font-size-sm); font-weight: 400; }
+.plan-conversation__bar--tabs { padding-block: 3px; }
 .plan-conversation__empty { flex: 1; }
 .plan-conversation__error { flex: none; margin: 0; padding: var(--spacing-sm) var(--spacing-md); color: var(--danger); }
 .plan-conversation__closed { flex: none; margin: 0; padding: var(--spacing-sm) var(--spacing-md); border-top: 1px solid var(--border); color: var(--text-secondary); }
