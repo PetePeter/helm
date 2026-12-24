@@ -2,6 +2,7 @@
  * Who waits how long at a choice prompt opened in the middle of work, and what each sender hears: the
  * real delivery service, delivery, PtyManager and screen check over a scripted PTY.
  */
+import { rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,6 +13,7 @@ vi.mock('../src/utils/logger.js', () => ({
 
 import { EventEmitter } from 'node:events';
 import { ScheduledTaskManager } from '../src/session/scheduled-task-manager.js';
+import { createAdminHandoverDelivery } from '../src/electron/ipc/profile-runtime-routing.js';
 import { HelmSessionDeliveryService } from '../src/mcp/services/helm-session-delivery-service.js';
 import { SESSION_CHOICE_WAIT_MS, USER_CHOICE_WAIT_MS } from '../src/session/choice-prompt-hold.js';
 import { PtyManager } from '../src/session/pty-manager.js';
@@ -38,11 +40,13 @@ function build(entry: Record<string, unknown> = {}) {
   ptyManager.spawn({ sessionId: session.id, command: '' });
   print('\x1b[?2004h');
   print(COMPOSER);
-  const service = new HelmSessionDeliveryService(
-    { getAllSessions: () => [session], getSession: (id: string) => id === session.id ? session : null, updateSession: () => {} } as any,
-    ptyManager,
-    { getCliTypeEntry: () => ({ provider: 'copilot', submitSuffix: '\\r', ...entry }) } as any,
-  );
+  const sessionManager = Object.assign(new EventEmitter(), {
+    getAllSessions: () => [session], getSession: (id: string) => id === session.id ? session : null,
+    updateSession: (_id: string, patch: object) => Object.assign(session, patch),
+    setSessionFrozen: (_id: string, frozen: boolean) => { session.frozen = frozen; },
+  });
+  const configLoader = { getCliTypeEntry: () => ({ provider: 'copilot', submitSuffix: '\\r', ...entry }), getCliTypeLabel: (id: string) => id };
+  const service = new HelmSessionDeliveryService(sessionManager as any, ptyManager, configLoader as any);
   const chat: string[] = [];
   const scheduled: Array<{ outcome: string; error?: string }> = [];
   /** A timer that types into the session, due now. */
@@ -65,7 +69,7 @@ function build(entry: Record<string, unknown> = {}) {
     return seen;
   };
   return {
-    service, writes, chat, scheduled, schedule, track, sessionId: session.id, print: (data: string) => print(data),
+    service, session, writes, chat, scheduled, schedule, track, sessionId: session.id, print: (data: string) => print(data),
     desktop: (text: string) => track(service.sendDesktopChatTextToSession(session.id, text)),
     from: (sender: object, text: string) => track(service.sendTextToSession(session.id, text, sender)),
     press: (keys: string) => track(service.sendInputToSession(session.id, keys, { ...WORKER, verify: false })),
@@ -76,6 +80,15 @@ function build(entry: Record<string, unknown> = {}) {
       const settled = new Promise<void>(resolve => { settle = resolve; });
       service.setHandoverDelivery({ arm: () => {}, isPending: () => pending, whenSettled: () => settled, runWhenIdle: () => {} });
       return () => { pending = false; settle(); };
+    },
+    /** The real handover, wired as in the app. */
+    wireHandover: () => {
+      const notices: string[] = [];
+      const handover = createAdminHandoverDelivery({ userProfileId: '1', sessionManager, configLoader } as any, ptyManager,
+        { notifyLlmDirected: (_id: string, title: string, body: string) => { notices.push(`${title}: ${body}`); } } as any,
+        {}, 0, { requireAdmin: () => {} } as any);
+      service.setHandoverDelivery(handover);
+      return { handover, notices };
     },
     typed: (text: string) => writes.filter(data => data.includes(text)).length,
   };
@@ -225,5 +238,144 @@ describe('what Helm types by itself at a choice prompt', () => {
     await later(2_000);
     expect(sent.outcome).toMatchObject({ name: 'ChoicePromptOpenError' });
     expect(writes).toEqual([]);
+  });
+});
+
+describe('clear, compact, export and quick compact at a choice prompt', () => {
+  const ACTIONS = { helmActions: { clear: '/clear{Enter}', compact: '/compact{Enter}', export: '/export {path}{Enter}' } };
+  const log = join(tmpdir(), `helm-choice-prompt-${process.pid}.jsonl`);
+  const stripped: string[] = [];
+  const quickCompact = async (service: HelmSessionDeliveryService, sessionId: string) => {
+    const result = await service.quickCompactSession(sessionId, { handover: 'my note' });
+    if ('transcriptFile' in result) stripped.push(result.transcriptFile);
+  };
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubEnv('HELM_INTERSESSION_VERIFY_DELAY_MS', '0');
+    writeFileSync(log, JSON.stringify({ type: 'user', message: { content: 'hi' } }));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    for (const file of [log, ...stripped.splice(0)]) rmSync(file, { force: true });
+  });
+
+  it('a quick compact is refused at once and leaves the session as it was', async () => {
+    const { service, session, sessionId, track, writes, print, wireHandover } = build(ACTIONS);
+    wireHandover();
+    Object.assign(session, { cliTranscriptPath: log, frozen: true });
+    print(PROMPT);
+    const sent = track(quickCompact(service, sessionId));
+    await later(100);
+    expect(sent.outcome).toMatchObject({ name: 'ChoicePromptOpenError' });
+    expect(session).toMatchObject({ frozen: true });
+    expect(session.compactRequestedAt).toBeUndefined();
+    expect(service.isQuickCompactInFlight(sessionId)).toBe(false);
+    await later(USER_CHOICE_WAIT_MS);
+    expect(writes).toEqual([]);
+  });
+
+  it('a prompt that opens while the quick compact queues for its Esc still stops that Esc, and the next try works', async () => {
+    const { service, session, sessionId, track, writes, typed, print, wireHandover } = build(ACTIONS);
+    wireHandover();
+    session.cliTranscriptPath = log;
+    const other = track(service.exportSession(sessionId, { path: 'out.md' }));
+    const sent = track(quickCompact(service, sessionId));
+    await later(100);
+    expect(typed('/export')).toBe(1);
+    print(PROMPT);
+    await later(2_000);
+    expect(sent.outcome).toBeUndefined();
+    await later(SESSION_CHOICE_WAIT_MS);
+    expect(other.outcome).toMatchObject({ name: 'ChoicePromptOpenError' });
+    expect(sent.outcome).toMatchObject({ name: 'ChoicePromptOpenError' });
+    expect(writes.join('')).not.toContain('\x1b\x1b');
+    expect(writes).not.toContain('\x1b');
+    expect(service.isQuickCompactInFlight(sessionId)).toBe(false);
+    expect(session.compactRequestedAt).toBeUndefined();
+    print(COMPOSER);
+    track(quickCompact(service, sessionId));
+    await later(30_000);
+    expect(typed('/clear')).toBe(1);
+  });
+
+  it('a compact of a factory role is refused too, and does not fall back to the compact of the CLI', async () => {
+    const { service, session, sessionId, track, writes, print, wireHandover } = build(ACTIONS);
+    wireHandover();
+    Object.assign(session, { cliTranscriptPath: log, factoryRoleId: 'factory-manager', factoryId: 'f1' });
+    print(PROMPT);
+    const sent = track(service.compactSession(sessionId, { handover: 'my note' }));
+    await later(USER_CHOICE_WAIT_MS + 60_000);
+    expect(sent.outcome).toMatchObject({ name: 'ChoicePromptOpenError' });
+    expect(writes).toEqual([]);
+  });
+
+  it('a clear given up drops its note: it is not pasted after the answer either', async () => {
+    const { service, sessionId, track, writes, print, wireHandover } = build(ACTIONS);
+    const { handover, notices } = wireHandover();
+    print(PROMPT);
+    const sent = track(service.clearSession(sessionId, { context: 'my note' }));
+    await later(1_000);
+    expect(handover.pendingIds()).toEqual([]); // The terminal is open for the answer.
+    await later(SESSION_CHOICE_WAIT_MS);
+    expect(sent.outcome).toMatchObject({ name: 'ChoicePromptOpenError' });
+    print(COMPOSER);
+    await later(5 * 60_000);
+    expect(writes).toEqual([]);
+    expect(notices).toEqual([]); // Its caller has the error.
+  });
+
+  it('a queued compact waits for the answer, then runs and gets its note, once each', async () => {
+    const { service, sessionId, typed, writes, print, wireHandover } = build(ACTIONS);
+    const { handover, notices } = wireHandover();
+    print(PROMPT);
+    await service.compactSession(sessionId, { handover: 'my note' });
+    await later(5 * 60_000);
+    expect(writes).toEqual([]);
+    expect(handover.pendingIds()).toEqual([]);
+    print(COMPOSER);
+    await later(2_000);
+    expect([typed('/compact'), typed('my note')]).toEqual([1, 0]);
+    expect(handover.pendingIds()).toEqual([sessionId]);
+    await later(60_000);
+    expect([typed('/compact'), typed('my note')]).toEqual([1, 1]);
+    expect(handover.pendingIds()).toEqual([]);
+    expect(notices).toEqual([]);
+  });
+
+  it.each(['compact', 'quick compact'] as const)('a queued %s is given up after 10 min with its note, and the user is told once', async (kind) => {
+    const { service, session, sessionId, typed, print, wireHandover } = build(ACTIONS);
+    const { handover, notices } = wireHandover();
+    session.cliTranscriptPath = log;
+    print(COMPOSER); // Busy until now, so it queues.
+    if (kind === 'compact') await service.compactSession(sessionId, { handover: 'my note' });
+    else { void quickCompact(service, sessionId); await later(2_000); }
+    print(PROMPT);
+    await later(USER_CHOICE_WAIT_MS - 1_000);
+    expect(notices).toEqual([]);
+    await later(60_000);
+    expect(notices).toEqual([expect.stringContaining('waiting for a choice')]);
+    print(COMPOSER);
+    await later(5 * 60_000);
+    expect([typed('/compact'), typed('/clear'), typed('my note')]).toEqual([0, 0, 0]);
+    expect(notices).toHaveLength(1);
+    expect(handover.isPending(sessionId)).toBe(false);
+    expect(handover.pendingIds()).toEqual([]);
+    expect(service.isQuickCompactInFlight(sessionId)).toBe(false);
+    expect(session.compactRequestedAt).toBeUndefined();
+  });
+
+  it('the Esc of a handover that never finds a lull is sent, but not to an open prompt', async () => {
+    const { sessionId, writes, print, wireHandover } = build(ACTIONS);
+    const { handover } = wireHandover();
+    const busyFor = async (ms: number, screen: string) => { for (let t = 0; t < ms; t += 5_000) { print(screen); await later(5_000); } };
+    handover.arm(sessionId, 'my note', { escRetry: true });
+    await busyFor(125_000, PROMPT);
+    expect(writes).toEqual([]);
+    handover.cancel(sessionId);
+    handover.arm(sessionId, 'my note', { escRetry: true });
+    await busyFor(125_000, COMPOSER);
+    expect(writes).toEqual(['\x1b\x1b\x1b']);
+    handover.dispose();
   });
 });

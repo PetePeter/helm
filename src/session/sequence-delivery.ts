@@ -145,6 +145,8 @@ export async function deliverPromptSequenceToSession(input: {
   explicitKeys?: boolean;
   /** The CLI's stop action: as long as it is keys only, it may go to an open prompt, and gets no implied Enter. */
   stopAction?: boolean;
+  /** Asked once, when the first key of the sequence is next to go out: throw to call the delivery off. */
+  beforeFirstKey?: () => Promise<void>;
   /** True once the delivery was called off: nothing more is written, re-sends included. */
   isCancelled?: () => boolean;
   /** Called once the whole text, last submit included, is in the terminal; never after a cancelled or refused write. */
@@ -248,10 +250,15 @@ export async function deliverPromptSequenceToSession(input: {
 
   // An automatic key waits like text does: raw, a {Down} would move the selection of an open start-up menu.
   // `chosen`: the caller picked this very key; an Enter Helm adds to it is automatic again.
+  let firstKeyDue = true;
   const writeKeys = async (sid: string, data: string, chosen = false): Promise<boolean> => {
     if (!input.directTerminal && !chosen) {
       await (ptyManager as Partial<PtyManager>).waitForDeliveryGate?.(sid, input.isCancelled);
       await waitAtChoicePrompt();
+    }
+    if (firstKeyDue) {
+      firstKeyDue = false;
+      await input.beforeFirstKey?.();
     }
     return !input.isCancelled?.() && ptyManager.write(sid, data, writeIntent);
   };

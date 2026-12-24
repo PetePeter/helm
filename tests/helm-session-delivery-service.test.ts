@@ -735,10 +735,11 @@ describe('HelmSessionDeliveryService', () => {
       configLoader.getCliTypeEntry.mockReturnValue({ submitSuffix: '\\r', initialPromptDelay: 2500 } as any);
       const armed: Array<[string, string, unknown]> = [];
       let clearSentBeforeArm = true;
-      service.setHandoverDelivery({ arm: (id, text, opts) => {
+      service.setHandoverDelivery({ armFor: (id, text, command, opts) => {
         clearSentBeforeArm = ptyManager.deliverText.mock.calls.length > 0;
         armed.push([id, text, opts]);
-      } });
+        return command(() => {});
+      } } as any);
 
       const result = await service.clearSession(receiver.id, { context: 'read the transcript' });
 

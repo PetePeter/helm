@@ -27,7 +27,7 @@ import {
 import { buildTranscriptResumePrompt, writeStrippedTranscript } from '../../session/transcript-strip.js';
 import { pendingStartup, scheduleSessionReloadPrompt } from '../../session/session-reload-prompt.js';
 import {
-  CHOICE_POLL_MS, ChoicePromptOpenError, CliExitedAtChoiceError, isWaitingAtChoicePrompt, SESSION_CHOICE_WAIT_MS, USER_CHOICE_WAIT_MS,
+  CHOICE_POLL_MS, ChoicePromptOpenError, CliExitedAtChoiceError, isChoicePromptOpen, isWaitingAtChoicePrompt, SESSION_CHOICE_WAIT_MS, USER_CHOICE_WAIT_MS, type ChoicePromptPolicy,
 } from '../../session/choice-prompt-hold.js';
 import { promptTimerStamp } from '../../session/prompt-staleness.js';
 import { noLongerRecipient } from '../../session/broadcast-service.js';
@@ -98,14 +98,21 @@ function getClearSettleDelayMs(): number {
  */
 export interface HandoverArming {
   arm(sessionId: string, text: string, opts?: { floorMs?: number; escRetry?: boolean }): void;
+  /** `arm` for the note of `command`: held from now on, dropped when the command fails. */
+  armFor(
+    sessionId: string,
+    text: string,
+    command: (onWaiting: () => void) => Promise<void>,
+    opts?: { floorMs?: number; escRetry?: boolean },
+  ): Promise<void>;
   isPending(sessionId: string): boolean;
   whenSettled(sessionId: string): Promise<void>;
   /** Queue a compact until the session falls quiet (Esc at the ceiling). */
   runWhenIdle(sessionId: string, run: () => Promise<void>): void;
 }
 
-/** Longest a quick compact counts as in flight before the safety net clears it. */
-export const QUICK_COMPACT_IN_FLIGHT_MAX_MS = 5 * 60_000;
+/** Longest a quick compact counts as in flight before the safety net clears it: its /clear alone may wait at a prompt. */
+export const QUICK_COMPACT_IN_FLIGHT_MAX_MS = USER_CHOICE_WAIT_MS + 5 * 60_000;
 
 type SendInputOptions = { senderSessionId?: string; senderSessionName?: string; impliedSubmit?: boolean; verify?: boolean };
 type SendInputResult = { ok: true; verified: boolean; deliveryStatus: string; retryCount: number; codexBusySubmitRecoverySent: boolean };
@@ -799,6 +806,8 @@ export class HelmSessionDeliveryService {
   async clearSession(
     sessionRef: string,
     options: { senderSessionId?: string; senderSessionName?: string; context?: string },
+    /** How long the command waits at an open prompt. */
+    choiceWaitMs = SESSION_CHOICE_WAIT_MS,
   ): Promise<{ ok: true; action: 'clear'; sessionId: string; contextRelayed: boolean; usedTempFile: boolean; note: string }> {
     const session = this.requireRunningSession(sessionRef);
     const entry = this.configLoader.getCliTypeEntry(session.cliType);
@@ -810,20 +819,24 @@ export class HelmSessionDeliveryService {
 
     // With a handover wired, the note is pasted once the cleared CLI goes idle —
     // never before its own prompt delay — rather than after a blind fixed sleep.
-    // Armed before the clear is written, so the clear's own output is the edge.
+    // Held before the clear is written, so a hook of the clear finds it; dropped if the clear is not.
     const context = options.context?.trim();
     if (context && this.handover) {
       const rawContext = options.context as string;
       const deliveryText = this.offloadIfLarge(session.cliType, rawContext, 'session-clear-context', 'session_clear context');
-      this.handover.arm(session.id, deliveryText, { floorMs: entry?.initialPromptDelay ?? 0, escRetry: true });
-      await this.deliverActionSequence(session.id, template);
+      await this.handover.armFor(
+        session.id,
+        deliveryText,
+        onWaiting => this.deliverActionSequence(session.id, template, { choicePrompt: { limitMs: choiceWaitMs, onWaiting } }),
+        { floorMs: entry?.initialPromptDelay ?? 0, escRetry: true },
+      );
       return {
         ok: true, action: 'clear', sessionId: session.id, contextRelayed: true,
         usedTempFile: deliveryText !== rawContext, note: ACTION_WAIT_NOTE,
       };
     }
 
-    await this.deliverActionSequence(session.id, template);
+    await this.deliverActionSequence(session.id, template, { choicePrompt: { limitMs: choiceWaitMs } });
 
     // Give the CLI time to process the clear before relaying the note.
     await new Promise((resolve) => setTimeout(resolve, getClearSettleDelayMs()));
@@ -895,6 +908,12 @@ export class HelmSessionDeliveryService {
       };
     }
 
+    // Refused before anything changes: its stop action would answer the prompt, or cancel what asked.
+    await this.refuseQuickCompactAtPrompt(session);
+    // Another request may have come in during that look at the screen.
+    if (this.compactsPending.has(session.id)) {
+      return { ok: true, action: 'quick_compact', sessionId: session.id, note: ALREADY_COMPACTED_NOTE };
+    }
     const transcriptFile = writeStrippedTranscript(session);
     this.compactSnapshot?.(session.id);
     const withdrawCompactRequest = this.noteCompactRequested(session);
@@ -914,7 +933,7 @@ export class HelmSessionDeliveryService {
     const clear = () => this.clearSession(session.id, {
       ...(options.senderSessionId ? { senderSessionId: options.senderSessionId } : {}),
       ...(options.senderSessionName ? { senderSessionName: options.senderSessionName } : {}),
-    }).then(() => {
+    }, this.handover ? USER_CHOICE_WAIT_MS : SESSION_CHOICE_WAIT_MS).then(() => {
       this.stampCompacted(session.id);
       scheduleSessionReloadPrompt({
         sessionId: session.id,
@@ -939,8 +958,15 @@ export class HelmSessionDeliveryService {
       .finally(() => this.compactsPending.delete(session.id));
     // A half-typed composer or open menu can swallow the /clear: the stop action
     // unwedges it and interrupts any turn, whose Stop the injector lets through
-    // while the compact is pending.
-    await this.stopSession(session.id);
+    // while the compact is pending. It may queue behind another delivery, so the screen is read again
+    // right before its first key; not between its keys, as the first Escs may open a menu the next ones close.
+    try {
+      await this.stopSession(session.id, () => this.refuseQuickCompactAtPrompt(session));
+    } catch (error) {
+      landed();
+      this.compactsPending.delete(session.id);
+      withdrawCompactRequest(error);
+    }
     // Never clear mid-turn: a session quick-compacting itself finishes its turn first.
     if (this.handover) {
       this.handover.runWhenIdle(session.id, clear);
@@ -948,6 +974,12 @@ export class HelmSessionDeliveryService {
     }
     await clear();
     return { ok: true, action: 'quick_compact', sessionId: session.id, transcriptFile, note: ACTION_WAIT_NOTE };
+  }
+
+  private async refuseQuickCompactAtPrompt(session: SessionInfo): Promise<void> {
+    if (await isChoicePromptOpen(session.id, () => this.ptyManager.getTerminalViewport(session.id))) {
+      throw new ChoicePromptOpenError(session.name, false, 'quick compact');
+    }
   }
 
   /**
@@ -1023,6 +1055,8 @@ export class HelmSessionDeliveryService {
         logger.info(`[HelmSessionDelivery] session_compact for factory role "${session.name}" (${session.id}) ran as a quick compact`);
         return quick;
       } catch (error) {
+        // At an open prompt the CLI's own compact is no way out either.
+        if (error instanceof ChoicePromptOpenError) throw error;
         // No transcript yet (hooks never reported one): the CLI's own compact is the only one possible.
         logger.warn(`[HelmSessionDelivery] Quick compact of factory role "${session.name}" (${session.id}) impossible, using the CLI's compact: ${error}`);
       }
@@ -1042,12 +1076,13 @@ export class HelmSessionDeliveryService {
 
     const withdrawCompactRequest = this.noteCompactRequested(session);
     this.compactsPending.add(session.id);
+    const limitMs = handover ? USER_CHOICE_WAIT_MS : SESSION_CHOICE_WAIT_MS; // Not queued: the caller waits for it.
+    const command = (onWaiting?: () => void) =>
+      this.deliverActionSequence(session.id, sequence, { choicePrompt: { limitMs, ...(onWaiting ? { onWaiting } : {}) } });
     const compact = async (): Promise<void> => {
-      // Armed before the write, never after: the compact command's own output
-      // is the edge the delivery's silence clock waits behind.
-      if (deliveryText) handover?.arm(session.id, deliveryText);
       logger.info(`[HelmSessionDelivery] session_compact for "${session.name}" (${session.id})`);
-      await this.deliverActionSequence(session.id, sequence)
+      // Held before the write, never after: the CLI's own compact hook must find the note.
+      await (deliveryText && handover ? handover.armFor(session.id, deliveryText, command) : command())
         .then(() => this.stampCompacted(session.id), withdrawCompactRequest)
         .finally(() => this.compactsPending.delete(session.id));
     };
@@ -1143,10 +1178,10 @@ export class HelmSessionDeliveryService {
 
   /** Interrupt a session with its CLI's stop action (default: an even Esc burst —
    *  pairs cancel Esc-Esc toggles): cancels a turn, closes menus, empties the composer. */
-  async stopSession(sessionRef: string): Promise<void> {
+  async stopSession(sessionRef: string, beforeFirstKey?: () => Promise<void>): Promise<void> {
     const session = this.requireRunningSession(sessionRef);
     const stop = this.configLoader.getCliTypeEntry(session.cliType)?.helmActions?.stop?.trim();
-    await this.deliverActionSequence(session.id, stop || STOP_ESC_BURST, { stopAction: true });
+    await this.deliverActionSequence(session.id, stop || STOP_ESC_BURST, { stopAction: true, ...(beforeFirstKey ? { beforeFirstKey } : {}) });
   }
 
   /**
@@ -1163,7 +1198,7 @@ export class HelmSessionDeliveryService {
   private async deliverActionSequence(
     sessionId: string,
     sequence: string,
-    options: { stopAction?: boolean; isCancelled?: () => boolean } = {},
+    options: { stopAction?: boolean; isCancelled?: () => boolean; beforeFirstKey?: () => Promise<void>; choicePrompt?: ChoicePromptPolicy } = {},
   ): Promise<void> {
     await deliverPromptSequenceToSession({
       sessionId,

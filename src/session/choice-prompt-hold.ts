@@ -33,10 +33,10 @@ interface ChoicePromptFacts {
 
 /** The message was given up because the prompt stayed open. */
 export class ChoicePromptOpenError extends Error {
-  constructor(sessionName: string, readonly textWritten: boolean) {
+  constructor(sessionName: string, readonly textWritten: boolean, what = 'message') {
     super(textWritten
       ? `${sessionName} opened a prompt before the message was submitted. The text is in its input box, not submitted: do not send it again`
-      : `${sessionName} is waiting for a choice, so the message was not delivered. Send it again once that is answered`);
+      : `${sessionName} is waiting for a choice, so the ${what} was not delivered. Send it again once that is answered`);
     this.name = 'ChoicePromptOpenError';
   }
 }
@@ -60,6 +60,23 @@ const quitAtPrompt = new Set<string>();
 /** Whether a message to the session is waiting right now. It holds the delivery lock, so the answer must pass it. */
 export function isWaitingAtChoicePrompt(sessionId: string): boolean {
   return waiting.has(sessionId);
+}
+
+/**
+ * Whether a prompt is open right now: for keys that are free to answer one, such as an Esc, but that Helm
+ * would press by itself. `unreadable`: what a screen that cannot be read counts as.
+ */
+export async function isChoicePromptOpen(
+  sessionId: string,
+  readScreen: () => Promise<string[]>,
+  unreadable = false,
+): Promise<boolean> {
+  try {
+    return findOpenPrompt(await readScreen()) !== null;
+  } catch (error) {
+    logger.warn(`[ChoicePrompt] Could not read the screen of ${sessionId}: ${error}`);
+    return unreadable;
+  }
 }
 
 /** The wait of one delivery, asked right before each of its writes. */
@@ -139,14 +156,8 @@ export class ChoicePromptHold {
     }
   }
 
-  /** `unreadable`: what a screen that cannot be read counts as. */
-  private async isOpen(unreadable: boolean): Promise<boolean> {
-    try {
-      return findOpenPrompt(await this.facts.readScreen()) !== null;
-    } catch (error) {
-      logger.warn(`[ChoicePrompt] Could not read the screen of ${this.facts.sessionId}: ${error}`);
-      return unreadable;
-    }
+  private isOpen(unreadable: boolean): Promise<boolean> {
+    return isChoicePromptOpen(this.facts.sessionId, this.facts.readScreen, unreadable);
   }
 
   private tellWaiting(): void {

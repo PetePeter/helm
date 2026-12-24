@@ -8,7 +8,7 @@ import type { ProfileMcpServiceFactory } from '../../mcp/profile-mcp-service-fac
 import { spawnConfiguredSession } from '../../session/configured-session-spawn.js';
 import type { RecycleBinEntry, RecycleBinRestorer } from '../../types/recycle-bin.js';
 import { logger } from '../../utils/logger.js';
-import { HandoverDelivery, type HandoverDeliveryOptions, type HandoverLossReason } from '../../session/handover-delivery.js';
+import { createHandoverNudge, HandoverDelivery, handoverLossNotice, type HandoverDeliveryOptions } from '../../session/handover-delivery.js';
 import type { NotificationManager } from '../../session/notification-manager.js';
 import { OperatorTaskWatcher } from '../../session/operator-task-watcher.js';
 import { deliverPromptSequenceToSession } from '../../session/sequence-delivery.js';
@@ -173,21 +173,13 @@ export function createAdminHandoverDelivery(
         verifyDelivery: { label: 'handover', delayMs: verifyDelayMs, retrySubmit: true },
       });
     },
-    (sessionId, reason: HandoverLossReason) => {
-      const name = runtime.sessionManager.getSession(sessionId)?.name ?? sessionId;
-      notificationManager.notifyLlmDirected(
-        sessionId,
-        'Handover lost',
-        reason === 'cancelled'
-          ? `The pending handover for "${name}" was cancelled and will not be delivered.`
-          : reason === 'session-closed'
-            ? `"${name}" closed before its handover could be delivered.`
-            : `The handover for "${name}" could not be written to its terminal.`,
-      );
+    (sessionId, reason, detail) => {
+      const { title, body } = handoverLossNotice(runtime.sessionManager.getSession(sessionId)?.name ?? sessionId, reason, detail);
+      notificationManager.notifyLlmDirected(sessionId, title, body);
     },
     {
       ...options,
-      nudge: options.nudge ?? (sessionId => { ptyManager.write(sessionId, '\x1b\x1b\x1b', 'system'); }),
+      nudge: options.nudge ?? createHandoverNudge(ptyManager, runtime.sessionManager),
     },
   );
 }

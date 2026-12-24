@@ -1,5 +1,7 @@
 import { EventEmitter } from 'node:events';
 import type { SessionManager } from './manager.js';
+import type { PtyManager } from './pty-manager.js';
+import { isChoicePromptOpen } from './choice-prompt-hold.js';
 import { logger } from '../utils/logger.js';
 
 /**
@@ -39,8 +41,39 @@ export const HANDOVER_KICKOFF = 'Continue from the handover in your context.';
 /** After the ceiling's Esc, how long a busy CLI gets to stop before the compact. */
 export const ESC_SETTLE_MS = 2_000;
 
-/** Why a pending handover was dropped without being delivered. */
-export type HandoverLossReason = 'cancelled' | 'session-closed' | 'delivery-failed';
+/** Why a pending handover was dropped without being delivered. 'command-failed': its clear or compact did not run. */
+export type HandoverLossReason = 'cancelled' | 'session-closed' | 'delivery-failed' | 'command-failed';
+
+/** What the user is told about a loss. `detail`: the error of a queued compact that did not run. */
+export function handoverLossNotice(name: string, reason: HandoverLossReason, detail = ''): { title: string; body: string } {
+  if (reason === 'command-failed') {
+    return { title: 'Compact given up', body: `The queued compact of "${name}" did not run, and any handover note with it was dropped. ${detail}`.trim() };
+  }
+  const body = reason === 'cancelled'
+    ? `The pending handover for "${name}" was cancelled and will not be delivered.`
+    : reason === 'session-closed'
+      ? `"${name}" closed before its handover could be delivered.`
+      : `The handover for "${name}" could not be written to its terminal.`;
+  return { title: 'Handover lost', body };
+}
+
+/** The Esc for a terminal that never fell quiet. Not at an open prompt, where it would answer "no" for the user. */
+export function createHandoverNudge(
+  ptyManager: Pick<PtyManager, 'write' | 'getTerminalViewport'>,
+  sessionManager: Pick<SessionManager, 'getSession'>,
+): (sessionId: string) => void {
+  return sessionId => {
+    void (async () => {
+      // An API tool asks nothing on screen, and a list in its answer could look like a prompt.
+      const asksOnScreen = !sessionManager.getSession(sessionId)?.apiTool;
+      if (asksOnScreen && await isChoicePromptOpen(sessionId, () => ptyManager.getTerminalViewport(sessionId))) {
+        logger.info(`[HandoverDelivery] No Esc for ${sessionId}: a prompt is open`);
+        return;
+      }
+      ptyManager.write(sessionId, '\x1b\x1b\x1b', 'system');
+    })().catch(error => logger.warn(`[HandoverDelivery] Esc for ${sessionId} failed: ${error}`));
+  };
+}
 
 export interface HandoverDeliveryOptions {
   floorMs?: number;
@@ -63,7 +96,8 @@ interface PendingHandover {
   armedAt: number;
   /** Edges inside this window are ignored (see DEFAULT_HANDOVER_FLOOR_MS). */
   floorMs: number;
-  ceiling: ReturnType<typeof setTimeout>;
+  /** Unset while the command the note belongs to is not submitted yet: no clock runs. */
+  ceiling?: ReturnType<typeof setTimeout>;
   silence?: ReturnType<typeof setTimeout>;
   /** Nudge with Esc and wait once more before pasting at the ceiling. */
   escRetry: boolean;
@@ -100,7 +134,7 @@ interface Settlement {
  *
  * Events:
  * - 'handover-armed'     ({ sessionId })          — pending, terminal should lock
- * - 'handover-at-prompt' ({ sessionId })          — the paste waits for the user's answer, terminal released
+ * - 'handover-at-prompt' ({ sessionId })          — the paste or its command waits for the user's answer, terminal released
  * - 'handover-delivered' ({ sessionId })          — pasted, terminal released
  * - 'handover-lost'      ({ sessionId, reason })  — dropped undelivered
  */
@@ -137,7 +171,7 @@ export class HandoverDelivery extends EventEmitter {
     private readonly ptyOutput: EventEmitter,
     private readonly sessionManager: SessionManager,
     private readonly deliver: (sessionId: string, text: string, onWaiting: () => void) => Promise<void>,
-    private readonly notifyLoss: (sessionId: string, reason: HandoverLossReason) => void,
+    private readonly notifyLoss: (sessionId: string, reason: HandoverLossReason, detail?: string) => void,
     options: HandoverDeliveryOptions = {},
   ) {
     super();
@@ -163,6 +197,45 @@ export class HandoverDelivery extends EventEmitter {
    */
   arm(sessionId: string, text: string, opts: { floorMs?: number; escRetry?: boolean } = {}): void {
     if (this.disposed) return;
+    this.startClocks(sessionId, this.hold(sessionId, text, opts));
+  }
+
+  /**
+   * `arm` for a note that belongs to `command`, the clear or compact that discards the old context: the note is
+   * held at once, so other messages queue behind it, but its clocks start only when the command is submitted.
+   * A command that waits at a prompt would otherwise be overtaken by its own note. If it fails the note is
+   * dropped and the error is the caller's. `command` calls `onWaiting` when it starts to wait at a prompt.
+   */
+  async armFor(
+    sessionId: string,
+    text: string,
+    command: (onWaiting: () => void) => Promise<void>,
+    opts: { floorMs?: number; escRetry?: boolean } = {},
+  ): Promise<void> {
+    if (this.disposed) return command(() => {});
+    const entry = this.hold(sessionId, text, opts);
+    const isCurrent = () => this.pending.get(sessionId) === entry;
+    try {
+      await command(() => { if (isCurrent()) this.unlockAtPrompt(sessionId); });
+    } catch (error) {
+      if (isCurrent()) {
+        this.clearTimer(sessionId);
+        logger.warn(`[HandoverDelivery] Handover for ${sessionId} dropped: its command failed (${error})`);
+        this.settle(sessionId);
+        this.emit('handover-lost', { sessionId, reason: 'command-failed' });
+      }
+      throw error;
+    }
+    if (!isCurrent()) return;
+    const settlement = this.settlements.get(sessionId);
+    if (settlement?.atPrompt) {
+      settlement.atPrompt = false;
+      this.emit('handover-armed', { sessionId });
+    }
+    this.startClocks(sessionId, entry);
+  }
+
+  private hold(sessionId: string, text: string, opts: { floorMs?: number; escRetry?: boolean }): PendingHandover {
     // A second compaction supersedes the first; only the newer text is wanted.
     this.clearTimer(sessionId);
     if (!this.settlements.has(sessionId)) {
@@ -171,23 +244,32 @@ export class HandoverDelivery extends EventEmitter {
       this.settlements.set(sessionId, { promise, resolve });
     }
     this.settlements.get(sessionId)!.atPrompt = false;
-    this.pending.set(sessionId, {
+    const entry: PendingHandover = {
       text,
       armedAt: Date.now(),
       floorMs: opts.floorMs ?? this.floorMs,
-      ceiling: this.startCeiling(sessionId),
       escRetry: opts.escRetry ?? false,
-    });
-    this.armSilence(sessionId, this.silenceMs);
+    };
+    this.pending.set(sessionId, entry);
     logger.info(`[HandoverDelivery] Armed handover for ${sessionId} (${text.length} chars)`);
     this.emit('handover-armed', { sessionId });
+    return entry;
+  }
+
+  private startClocks(sessionId: string, entry: PendingHandover): void {
+    // A listener of 'handover-armed' may have dropped or replaced it.
+    if (this.pending.get(sessionId) !== entry) return;
+    entry.armedAt = Date.now();
+    entry.ceiling = this.startCeiling(sessionId);
+    this.armSilence(sessionId, this.silenceMs);
   }
 
   /**
    * Run `run` (a compact) once the session's terminal has been quiet for the
    * silence window, so a compact never lands mid-turn. Still busy at the
    * ceiling: Esc to stop it, a short settle, then run anyway. A newer request
-   * replaces a queued one; session close drops it.
+   * replaces a queued one; session close drops it. If `run` fails the user is
+   * told: whoever asked was answered "queued" long ago.
    */
   runWhenIdle(sessionId: string, run: () => Promise<void>): void {
     if (this.disposed) return;
@@ -258,9 +340,13 @@ export class HandoverDelivery extends EventEmitter {
   }
 
   private releaseAtPrompt(sessionId: string): void {
-    const settlement = this.settlements.get(sessionId);
     // A note armed meanwhile locks the terminal for itself.
-    if (!settlement || this.pending.has(sessionId)) return;
+    if (!this.pending.has(sessionId)) this.unlockAtPrompt(sessionId);
+  }
+
+  private unlockAtPrompt(sessionId: string): void {
+    const settlement = this.settlements.get(sessionId);
+    if (!settlement) return;
     settlement.atPrompt = true;
     this.emit('handover-at-prompt', { sessionId });
   }
@@ -350,7 +436,7 @@ export class HandoverDelivery extends EventEmitter {
   /** (Re)start the silence clock; silence inside the floor defers to its end. */
   private armSilence(sessionId: string, delayMs: number): void {
     const entry = this.pending.get(sessionId);
-    if (!entry) return;
+    if (!entry?.ceiling) return;
     clearTimeout(entry.silence);
     entry.silence = setTimeout(() => {
       const remainingFloor = entry.armedAt + entry.floorMs - Date.now();
@@ -371,7 +457,12 @@ export class HandoverDelivery extends EventEmitter {
     const wait = this.idleWaits.get(sessionId);
     if (!wait) return;
     this.clearIdleWait(sessionId);
-    wait.run().catch(error => logger.error(`[HandoverDelivery] Compact after idle failed for ${sessionId}: ${error}`));
+    wait.run().catch(error => {
+      logger.error(`[HandoverDelivery] Compact after idle failed for ${sessionId}: ${error}`);
+      // A session closed meanwhile needs no compact.
+      if (this.disposed || !this.sessionManager.getSession(sessionId)) return;
+      this.notifyLoss(sessionId, 'command-failed', error instanceof Error ? error.message : String(error));
+    });
   }
 
   private clearIdleWait(sessionId: string): void {

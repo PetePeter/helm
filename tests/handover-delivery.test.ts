@@ -356,6 +356,65 @@ describe('HandoverDelivery', () => {
     handover.dispose();
   });
 
+  describe('armFor (a note tied to the command that makes room for it)', () => {
+    function setupCommand() {
+      vi.useFakeTimers();
+      const base = setup();
+      const events: string[] = [];
+      for (const name of ['handover-armed', 'handover-at-prompt', 'handover-lost']) base.handover.on(name, () => { events.push(name); });
+      let submit = () => {};
+      let fail = (_error: Error) => {};
+      let atPrompt = () => {};
+      const result = base.handover.armFor('s1', 'note', onWaiting => {
+        atPrompt = onWaiting;
+        return new Promise<void>((resolve, reject) => { submit = resolve; fail = reject; });
+      }, { floorMs: 0 }).catch((error: Error) => error.message);
+      return { ...base, events, result, submit: () => submit(), fail: (error: Error) => fail(error), atPrompt: () => atPrompt() };
+    }
+
+    it('counts silence only from the submitted command, and opens the lock while that waits at a prompt', async () => {
+      const { handover, delivered, output, events, submit, atPrompt } = setupCommand();
+      atPrompt();
+      output('s1');
+      await vi.advanceTimersByTimeAsync(CEILING_MS * 2);
+      expect(delivered).toEqual([]);
+      expect(handover.isPending('s1')).toBe(true); // Other messages still queue behind the note.
+      expect(handover.pendingIds()).toEqual([]);
+      submit();
+      await vi.advanceTimersByTimeAsync(SILENCE_MS - 1);
+      expect(delivered).toEqual([]);
+      expect(handover.pendingIds()).toEqual(['s1']);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(delivered).toEqual([{ sessionId: 's1', text: 'note' }]);
+      expect(events).toEqual(['handover-armed', 'handover-at-prompt', 'handover-armed']);
+      handover.dispose();
+    });
+
+    it('drops the note and lets queued messages go when the command fails', async () => {
+      const { handover, delivered, losses, events, result, fail } = setupCommand();
+      let settled = false;
+      void handover.whenSettled('s1').then(() => { settled = true; });
+      fail(new Error('gave up'));
+      expect(await result).toBe('gave up');
+      await vi.advanceTimersByTimeAsync(CEILING_MS);
+      expect(settled).toBe(true);
+      expect(delivered).toEqual([]);
+      expect(losses).toEqual([]); // The caller has the error.
+      expect(events).toEqual(['handover-armed', 'handover-lost']);
+      handover.dispose();
+    });
+
+    it('leaves a newer note alone when the older command fails', async () => {
+      const { handover, delivered, result, fail } = setupCommand();
+      handover.arm('s1', 'newer', { floorMs: 0 });
+      fail(new Error('gave up'));
+      await result;
+      await vi.advanceTimersByTimeAsync(SILENCE_MS);
+      expect(delivered).toEqual([{ sessionId: 's1', text: 'newer' }]);
+      handover.dispose();
+    });
+  });
+
   describe('runWhenIdle (gate before a compact)', () => {
     function setupGate() {
       const ptyOutput = new EventEmitter();

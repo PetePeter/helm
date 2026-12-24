@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { statSync } from 'node:fs';
 import type { ConfigLoader } from '../config/loader.js';
 import type { UserProfileRecord, UserProfileStore } from '../config/user-profile-store.js';
-import { HandoverDelivery } from '../session/handover-delivery.js';
+import { createHandoverNudge, HandoverDelivery, handoverLossNotice } from '../session/handover-delivery.js';
 import type { NotificationManager } from '../session/notification-manager.js';
 import type { PtyManager } from '../session/pty-manager.js';
 import { ProfileRuntimeRegistry } from '../session/profile-runtime-registry.js';
@@ -636,19 +636,11 @@ export class ProfileRuntimeComposition {
           verifyDelivery: { label: 'handover', delayMs: 4000, retrySubmit: true },
         });
       },
-      (sessionId, reason) => {
-        const name = sessionManager.getSession(sessionId)?.name ?? sessionId;
-        notifications.notifyLlmDirected(
-          sessionId,
-          'Handover lost',
-          reason === 'cancelled'
-            ? `The pending handover for "${name}" was cancelled and will not be delivered.`
-            : reason === 'session-closed'
-              ? `"${name}" closed before its handover could be delivered.`
-              : `The handover for "${name}" could not be written to its terminal.`,
-        );
+      (sessionId, reason, detail) => {
+        const { title, body } = handoverLossNotice(sessionManager.getSession(sessionId)?.name ?? sessionId, reason, detail);
+        notifications.notifyLlmDirected(sessionId, title, body);
       },
-      { nudge: sessionId => { this.ptyManager.write(sessionId, '\x1b\x1b\x1b', 'system'); } },
+      { nudge: createHandoverNudge(this.ptyManager, sessionManager) },
     );
   }
 }

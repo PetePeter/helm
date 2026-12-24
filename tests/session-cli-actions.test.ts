@@ -55,10 +55,15 @@ function makeService(entry: Partial<CliTypeConfig> | null, ptyRunning = true, op
   // Records arm order against deliverSpy so "armed before the command was
   // written" is assertable, not merely "both happened".
   const armed: Array<{ sessionId: string; text: string; deliveriesBefore: number }> = [];
+  const arm = (sessionId: string, text: string) => {
+    reloadEvents.push('arm');
+    armed.push({ sessionId, text, deliveriesBefore: deliverSpy.mock.calls.length });
+  };
   const handover = {
-    arm: (sessionId: string, text: string) => {
-      reloadEvents.push('arm');
-      armed.push({ sessionId, text, deliveriesBefore: deliverSpy.mock.calls.length });
+    arm,
+    armFor: (sessionId: string, text: string, command: (onWaiting: () => void) => Promise<void>) => {
+      arm(sessionId, text);
+      return command(() => {});
     },
     isPending: () => false,
     whenSettled: async () => {},
@@ -283,7 +288,7 @@ describe('session_quick_compact', () => {
     rmSync((first as { transcriptFile: string }).transcriptFile, { force: true });
   });
 
-  it('a quick compact whose reload never lands stops counting as in flight after 5 min', async () => {
+  it('a quick compact whose reload never lands stops counting as in flight after its limit', async () => {
     vi.useFakeTimers();
     try {
       const { service, session } = makeService({ helmActions: { clear: '/clear{Enter}' } }, true, { holdIdle: true });

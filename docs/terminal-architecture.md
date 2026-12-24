@@ -334,9 +334,17 @@ Recovery never presses Enter at an open prompt. How long a delivery waits depend
 | Scheduled task into a session | 10 min | The run is "failed" with the reason in its history; a repeating task goes on |
 | Handover note | 10 min | The terminal lock opens so the user can answer; then "Handover lost" |
 | MQTT trigger, spawn context | 10 min | A log line |
-| Clear, compact and export commands, the note after a clear, system reminders, voice to the operator | 10 s | An error to the caller |
+| Clear and export commands, the note after a clear, system reminders, voice to the operator | 10 s | An error to the caller |
+| Queued compact, and the clear a quick compact queued | 10 min | The caller was answered "queued"; the user gets a "Compact given up" notification |
+| Quick compact | Not at all | An error before its first Esc; the session is left as it was. The compact of a factory role is one too |
+| The Esc of a queued compact or a handover note that never finds a lull | Not at all | A log line |
 | Keep-warm ping | Not at all | A log line; the next ping comes a minute later |
 | Broadcast, plan chat, note pool | Not at all | Their own guard refuses |
+
+A handover note belongs to its clear or compact command (`HandoverDelivery.armFor`): it is held from the start, so
+other messages queue behind it, but its clocks start only once the command is submitted. While the command waits
+at a prompt the terminal lock is open. A command that is given up takes its note with it, so the note never lands
+in the old context. A quick compact reads the screen when it is called and again right before its first Esc.
 
 When the CLI quits at the prompt, the waiting message and everything queued behind it are dropped, and
 later messages too until a CLI is up again: only the bare shell is left. A user message that is given
@@ -347,8 +355,9 @@ is left in the input box and the error says so. API tools are not checked: they 
 Known limits: a question without an option list, or with text below its key hints, is not recognised.
 A numbered draft in the input box can look like a prompt, which is why every wait has a limit. A screen
 that cannot be read counts as no prompt. Not checked yet: the rename and init items typed at start-up, pattern
-rules, text the renderer sends, and the Esc Helm presses by itself (quick compact, ETA overrun, keep-warm sleep,
-handover retry). A compact that is given up may still get its handover note pasted. A CLI that is killed or crashes
+rules, text the renderer sends, and the Esc of the ETA overrun and the keep-warm sleep. An open prompt looks like
+silence, so a compact queued in mid-turn can start to wait at it, and is typed right after the answer while the
+turn goes on. A CLI that is killed or crashes
 while a message waits sends no paste-off code, so Helm does not see that it quit and the text could be
 typed into the shell.
 In the first 60 s of a CLI without a readiness hook, Helm takes a choice screen for a start-up prompt: a
