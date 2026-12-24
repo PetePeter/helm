@@ -85,11 +85,25 @@ export type OutlineRow =
 /** Fold key for a sequence box; `null` sequence = plans in no sequence. */
 export const sequenceFoldKey = (sequenceId: string | null): string => `seq:${sequenceId ?? ''}`;
 
+/** Plans per sequence box (`null` = in no sequence), in the order given. */
+function bySequenceBox(graph: PlanGraph, items: Iterable<PlanItem>): Map<string | null, PlanItem[]> {
+  const boxes = new Map<string | null, PlanItem[]>();
+  for (const item of items) {
+    const seqId = sequenceOf(graph, item.id)?.id ?? null;
+    const box = boxes.get(seqId);
+    if (box) box.push(item); else boxes.set(seqId, [item]);
+  }
+  return boxes;
+}
+
 /**
  * Sequence boxes (display order, then "no sequence"), each holding a
  * dependency tree of its members. A plan nests under its first blocker inside
  * the same sequence; further in-sequence blockers become `alsoAfter`.
  * Blockers in other sequences show on the row's chips instead.
+ *
+ * Runs on every plan change while the list is open, so everything a row needs
+ * is looked up in maps built once: the cost grows with the number of plans.
  */
 export function buildOutline(
   graph: PlanGraph,
@@ -102,12 +116,13 @@ export function buildOutline(
     ? (() => { const c = chainOf(graph, selectedId); return new Set([selectedId, ...c.up, ...c.down]); })()
     : new Set<string>();
   const boxes: Array<SequenceInfo | null> = [...graph.sequences.values(), null];
+  const visibleByBox = bySequenceBox(graph, visible);
+  const allByBox = bySequenceBox(graph, graph.byId.values());
   for (const seq of boxes) {
     const seqId = seq?.id ?? null;
-    const inSeq = (item: PlanItem) => (sequenceOf(graph, item.id)?.id ?? null) === seqId;
-    const members = visible.filter(inSeq);
-    if (members.length === 0) continue;
-    const all = [...graph.byId.values()].filter(inSeq);
+    const members = visibleByBox.get(seqId);
+    if (!members) continue;
+    const all = allByBox.get(seqId) ?? [];
     const boxKey = sequenceFoldKey(seqId);
     const boxFolded = folded.has(boxKey);
     rows.push({
@@ -116,24 +131,29 @@ export function buildOutline(
     });
     if (boxFolded) continue;
     const inBox = new Set(members.map(m => m.id));
-    const innerAfter = (id: string) => (graph.after.get(id) ?? []).filter(a => inBox.has(a));
-    const children = (id: string) => members.filter(m => innerAfter(m.id)[0] === id);
+    const innerAfter = new Map(members.map(m => [m.id, (graph.after.get(m.id) ?? []).filter(a => inBox.has(a))]));
+    const childrenOf = new Map<string, PlanItem[]>(members.map(m => [m.id, []]));
+    const roots: PlanItem[] = [];
+    for (const member of members) {
+      const parent = innerAfter.get(member.id)![0];
+      (parent === undefined ? roots : childrenOf.get(parent)!).push(member);
+    }
     const descendants = (id: string, acc: string[] = []): string[] => {
-      for (const child of children(id)) { acc.push(child.id); descendants(child.id, acc); }
+      for (const child of childrenOf.get(id)!) { acc.push(child.id); descendants(child.id, acc); }
       return acc;
     };
     const emit = (item: PlanItem, depth: number) => {
-      const kids = children(item.id);
+      const kids = childrenOf.get(item.id)!;
       const isFolded = kids.length > 0 && folded.has(item.id);
       const hidden = isFolded ? descendants(item.id) : [];
       rows.push({
         kind: 'plan', key: item.id, item, depth, foldable: kids.length > 0, folded: isFolded,
         hidden: hidden.length, hiddenOpen: hidden.filter(id => graph.byId.get(id)?.status !== 'done').length,
-        holdsSelection: hidden.some(id => chain.has(id)), alsoAfter: innerAfter(item.id).slice(1),
+        holdsSelection: hidden.some(id => chain.has(id)), alsoAfter: innerAfter.get(item.id)!.slice(1),
       });
       if (!isFolded) for (const kid of kids) emit(kid, depth + 1);
     };
-    for (const root of members.filter(m => innerAfter(m.id).length === 0)) emit(root, 0);
+    for (const root of roots) emit(root, 0);
   }
   return rows;
 }

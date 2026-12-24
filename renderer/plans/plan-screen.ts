@@ -1,4 +1,4 @@
-import { reactive, watch } from 'vue';
+import { markRaw, reactive, watch } from 'vue';
 import type { PlanDependency, PlanItem, PlanSequence } from '../../src/types/plan.js';
 import type { LayoutNode, LayoutResult } from './plan-layout.js';
 import { computeLayout } from './plan-layout.js';
@@ -276,9 +276,11 @@ function setPlanData(
   if (!options?.preserveTransientFocus) {
     setRelatedTransientIds([]);
   }
-  planScreenState.items = items;
-  planScreenState.deps = deps;
-  planScreenState.sequences = sequences;
+  // Always replaced whole, never edited in place. Raw, because the list and the
+  // layout read every plan on each change and a proxy per read makes that slow.
+  planScreenState.items = markRaw(items);
+  planScreenState.deps = markRaw(deps);
+  planScreenState.sequences = markRaw(sequences);
   refreshRelatedFocus();
   const filteredItems = getFilteredItems();
   const filteredDeps = getFilteredDeps(deps);
