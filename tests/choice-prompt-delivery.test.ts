@@ -10,6 +10,7 @@ vi.mock('../src/utils/logger.js', () => ({
 
 import { ChoicePromptOpenError, SESSION_CHOICE_WAIT_MS, USER_CHOICE_WAIT_MS } from '../src/session/choice-prompt-hold.js';
 import { promptSubmitSignal } from '../src/session/prompt-submit-signal.js';
+import { ParentProbe } from '../src/session/process-parents.js';
 import { PtyManager } from '../src/session/pty-manager.js';
 import { deliverPromptSequenceToSession } from '../src/session/sequence-delivery.js';
 import { CliExitedError } from '../src/session/startup-prompt-gate.js';
@@ -35,7 +36,7 @@ function build(onWrite: (data: string, print: (data: string) => void) => void = 
     pid: SHELL_PID, resize: () => {}, kill: () => {}, onExit: () => {},
     onData: (cb: (data: string) => void) => { print = cb; },
     write: (data: string) => { writes.push(data); onWrite(data, print); },
-  }) as any }, os && { read: os.parents });
+  }) as any }, os && new ParentProbe(os.parents, 0));
   ptyManager.spawn({ sessionId: session.id, command: os?.command ?? '' });
   writes.length = 0;
   print('\x1b[?2004h');

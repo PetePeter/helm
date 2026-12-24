@@ -466,10 +466,12 @@ export class PtyManager extends EventEmitter {
   /**
    * Whether a CLI is provably up: it holds bracketed paste on AND the shell has a process under it
    * (`parents`, see process-parents.ts). Paste mode alone survives a CLI that was killed.
+   * Null when only the process list could tell and it failed.
    */
-  isCliLive(sessionId: string, parents: ReadonlySet<number>): boolean {
+  isCliLive(sessionId: string, parents: ReadonlySet<number> | null): boolean | null {
     const pty = this.ptys.get(sessionId);
-    return pty !== undefined && this.bracketedPaste.isEnabled(sessionId) && parents.has(pty.pid);
+    if (!pty || !this.bracketedPaste.isEnabled(sessionId)) return false;
+    return parents && parents.has(pty.pid);
   }
 
   /** Whether the session's CLI announced bracketed paste and has since dropped it (see BracketedPasteTracker.hasExited). */
@@ -485,10 +487,8 @@ export class PtyManager extends EventEmitter {
   async isShellBare(sessionId: string): Promise<boolean> {
     const pty = this.ptys.get(sessionId);
     if (!pty || !this.parentProbe || launchesPlainShell(this.launchCommands.get(sessionId))) return false;
-    // Every real snapshot has parents in it: an empty one failed, most likely on a busy machine, so ask once more.
-    let parents = await this.parentProbe.read();
-    if (parents.size === 0) parents = await this.parentProbe.read();
-    return parents.size > 0 && this.ptys.get(sessionId) === pty && !parents.has(pty.pid);
+    const parents = await this.parentProbe.read();
+    return parents !== null && this.ptys.get(sessionId) === pty && !parents.has(pty.pid);
   }
 
   /** Give a CLI that is still starting a short while to turn bracketed paste on; returns the mode after it. */

@@ -26,6 +26,8 @@ export interface BroadcastRecipient {
 export interface BroadcastChoice {
   recipients: BroadcastRecipient[];
   skipped: Array<{ sessionId: string; name: string; reason: BroadcastSkipReason }>;
+  /** Neither of the two: whether their CLI is live could not be found out. Nothing may be written to them. */
+  unknown: Array<{ sessionId: string; name: string }>;
 }
 
 export type BroadcastCliEntry = CliProviderHint & { api?: unknown; comfyUi?: unknown };
@@ -35,19 +37,20 @@ export interface BroadcastFacts {
   isRunning: (sessionId: string) => boolean;
   /** On Windows the PTY outlives a CLI that quit, as cmd.exe. */
   hasCliExited: (sessionId: string) => boolean;
-  /** Positive proof that the CLI is up in the PTY, with a screen Helm can read. A launch that failed leaves only the shell, and no sign of an exit. */
-  isCliLive: (sessionId: string) => boolean;
+  /** Positive proof that the CLI is up in the PTY, with a screen Helm can read. A launch that failed leaves only the shell, and no sign of an exit. Null when Helm could not find out. */
+  isCliLive: (sessionId: string) => boolean | null;
   /** The screen shows a question with a marked answer, which an Enter would choose. */
   isAtPrompt: (sessionId: string) => boolean;
 }
 
 export function chooseBroadcastRecipients(sessions: readonly SessionInfo[], facts: BroadcastFacts): BroadcastChoice {
   const byId = new Map(sessions.map(session => [session.id, session]));
-  const choice: BroadcastChoice = { recipients: [], skipped: [] };
+  const choice: BroadcastChoice = { recipients: [], skipped: [], unknown: [] };
   for (const session of sessions) {
     const { id: sessionId, name } = session;
     const reason = skipReason(session, byId, facts);
-    if (reason) choice.skipped.push({ sessionId, name, reason });
+    if (reason === 'unknown') choice.unknown.push({ sessionId, name });
+    else if (reason) choice.skipped.push({ sessionId, name, reason });
     else choice.recipients.push({ sessionId, name, kind: isFactoryManager(session) ? 'factoryManager' : 'individual' });
   }
   return choice;
@@ -55,7 +58,7 @@ export function chooseBroadcastRecipients(sessions: readonly SessionInfo[], fact
 
 const isFactoryManager = (session: SessionInfo): boolean => session.factoryRoleId === FACTORY_MANAGER_ROLE_ID;
 
-function skipReason(session: SessionInfo, byId: ReadonlyMap<string, SessionInfo>, facts: BroadcastFacts): BroadcastSkipReason | null {
+function skipReason(session: SessionInfo, byId: ReadonlyMap<string, SessionInfo>, facts: BroadcastFacts): BroadcastSkipReason | 'unknown' | null {
   if (session.remote) return 'remotePeer';
   if (session.role === 'operator') return 'operator';
   if (session.helperForFactoryId) return 'helper';
@@ -69,7 +72,9 @@ function skipReason(session: SessionInfo, byId: ReadonlyMap<string, SessionInfo>
   if (!isAiChat(session, entry)) return 'notAiChat';
   if (session.apiTool) return null; // Helm hosts it: there is no shell underneath
   if (facts.hasCliExited(session.id)) return 'cliExited';
-  if (!facts.isCliLive(session.id)) return 'notReady';
+  const live = facts.isCliLive(session.id);
+  if (live === null) return 'unknown';
+  if (!live) return 'notReady';
   if (isShowingStartupPrompt(session) || facts.isAtPrompt(session.id)) return 'atPrompt';
   return null;
 }

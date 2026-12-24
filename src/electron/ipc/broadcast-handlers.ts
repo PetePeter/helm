@@ -6,11 +6,14 @@ import type { MobileChatJournal } from '../../mobile/mobile-chat-journal.js';
 import type { HelmControlService } from '../../mcp/helm-control-service.js';
 import { logger } from '../../utils/logger.js';
 import { findOpenPrompt } from '../../session/open-prompt.js';
-import { ParentProbe } from '../../session/process-parents.js';
+import { ParentProbe, TIMEOUT_MS } from '../../session/process-parents.js';
 import { BroadcastService, type BroadcastPreview, type BroadcastResult } from '../../session/broadcast-service.js';
 
 export type BroadcastPreviewReply = ({ ok: true } & BroadcastPreview) | { ok: false; error: string };
 export type BroadcastSendReply = ({ ok: true } & BroadcastResult) | { ok: false; error: string };
+
+/** The second try is shorter: a phone gives the call up after 10 s, and must get the reason before that. */
+const PROCESS_LIST_LIMITS_MS = [TIMEOUT_MS, 3_000];
 
 /** One BroadcastService per profile, kept for the app's life: it holds the request ids already used. */
 export function createBroadcastServices(deps: {
@@ -22,7 +25,7 @@ export function createBroadcastServices(deps: {
   probe?: Pick<ParentProbe, 'read'>;
 }): (profileId: string) => BroadcastService {
   const services = new Map<string, BroadcastService>();
-  const probe = deps.probe ?? new ParentProbe();
+  const probe = deps.probe ?? new ParentProbe(undefined, undefined, PROCESS_LIST_LIMITS_MS);
   return profileId => {
     let service = services.get(profileId);
     if (!service) {
@@ -46,7 +49,7 @@ export function createBroadcastServices(deps: {
             cliEntry: cliType => deps.runtimeFor(profileId).configLoader.getCliTypeEntry(cliType),
             isRunning: id => deps.ptyManager.has(id),
             hasCliExited: id => deps.ptyManager.hasCliLeftShell(id),
-            isCliLive: id => !unreadable.has(id) && deps.ptyManager.isCliLive(id, parents),
+            isCliLive: id => unreadable.has(id) ? false : deps.ptyManager.isCliLive(id, parents),
             isAtPrompt: id => atPrompt.has(id),
           };
         },

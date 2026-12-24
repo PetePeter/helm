@@ -16,6 +16,8 @@ import {
 
 /** The phone gives a call up after 10 s of silence: answer well before, the rest carries on. */
 export const BROADCAST_ANSWER_WITHIN_MS = 6_000;
+/** Shown to the user as it is, on the desktop and the phone. */
+export const SESSIONS_UNCHECKED = 'Helm could not check the sessions, the PC is busy. Try again.';
 const REQUEST_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_REQUESTS = 200;
 
@@ -89,8 +91,10 @@ export class BroadcastService {
     this.now = deps.now ?? Date.now;
   }
 
+  /** Rejects when a session could not be checked: a shorter list would read as if it were complete. */
   async preview(): Promise<BroadcastPreview> {
-    const { recipients, skipped } = await this.choose();
+    const { recipients, skipped, unknown } = await this.choose();
+    if (unknown.length) throw new Error(SESSIONS_UNCHECKED);
     const counts: BroadcastSkipCounts = {};
     for (const { reason } of skipped) counts[reason] = (counts[reason] ?? 0) + 1;
     return { recipients, skipped: counts, skippedTotal: skipped.length };
@@ -161,8 +165,9 @@ export class BroadcastService {
   }
 
   private async assertStillRecipient(sessionId: string): Promise<void> {
-    const { recipients, skipped } = await this.choose();
+    const { recipients, skipped, unknown } = await this.choose();
     if (recipients.some(recipient => recipient.sessionId === sessionId)) return;
+    if (unknown.some(entry => entry.sessionId === sessionId)) throw new Error(SESSIONS_UNCHECKED);
     const reason = skipped.find(entry => entry.sessionId === sessionId)?.reason;
     throw new Error(reason ? noLongerRecipient(reason) : 'The session has closed');
   }

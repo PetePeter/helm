@@ -5,7 +5,7 @@
 import { execFile } from 'node:child_process';
 import { logger } from '../utils/logger.js';
 
-const TIMEOUT_MS = 5_000;
+export const TIMEOUT_MS = 5_000;
 /** Long enough for sends started together to share one snapshot (about 1.5 s of PowerShell). */
 const BURST_MS = 25;
 
@@ -23,24 +23,38 @@ export function listProcessParents(timeoutMs = TIMEOUT_MS): Promise<Set<number>>
   });
 }
 
-/** Shares snapshots, but only ones started after the caller asked: an older one proves nothing about now. */
+/**
+ * Shares snapshots, but only ones started after the caller asked: an older one proves nothing about now.
+ * A list that fails, most likely on a busy machine, is tried again: one try per entry of `limitsMs`.
+ */
 export class ParentProbe {
-  private next: Promise<Set<number>> | null = null;
+  private next: Promise<ReadonlySet<number> | null> | null = null;
 
   constructor(
-    private readonly list: () => Promise<Set<number>> = listProcessParents,
+    private readonly list: (timeoutMs: number) => Promise<ReadonlySet<number>> = listProcessParents,
     private readonly burstMs = BURST_MS,
+    private readonly limitsMs: readonly number[] = [TIMEOUT_MS, TIMEOUT_MS],
   ) {}
 
-  /** Empty when the snapshot fails: unknown counts as not running. */
-  read(): Promise<Set<number>> {
+  /** Null when every try failed: what runs is unknown, which is not the same as nothing. */
+  read(): Promise<ReadonlySet<number> | null> {
     this.next ??= new Promise<void>(resolve => setTimeout(resolve, this.burstMs)).then(() => {
       this.next = null;
-      return this.list();
-    }).catch((error: unknown) => {
-      logger.warn(`[ParentProbe] Could not list processes: ${error}`);
-      return new Set<number>();
+      return this.snapshot();
     });
     return this.next;
+  }
+
+  private async snapshot(): Promise<ReadonlySet<number> | null> {
+    for (const limitMs of this.limitsMs) {
+      try {
+        const parents = await this.list(limitMs);
+        if (parents.size > 0) return parents;
+        logger.warn('[ParentProbe] The process list came back empty');
+      } catch (error) {
+        logger.warn(`[ParentProbe] Could not list processes: ${error}`);
+      }
+    }
+    return null;
   }
 }

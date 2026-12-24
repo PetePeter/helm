@@ -42,7 +42,7 @@ fits, in this order:
 | `notRunning` | No live PTY |
 | `notAiChat` | Input is not known to be an AI chat |
 | `cliExited` | The CLI quit and left its shell behind |
-| `notReady` | No proof that the CLI is live: still starting, failed to launch, killed, or Helm could not check |
+| `notReady` | No proof that the CLI is live: still starting, failed to launch, killed, or its screen could not be read |
 | `atPrompt` | It is asking the user something: a startup prompt, or an approval or choice in the middle of work |
 
 - **Child sessions.** A session another one creates carries `createdBySessionId`. It becomes a root
@@ -58,6 +58,11 @@ fits, in this order:
   The snapshot is taken again before each write, so what remains is a CLI that dies within it. API
   tools have no shell and need no proof, but the session and its CLI type must both say it is one: the
   type can be edited while a session runs, and a mismatch is `notAiChat`. Normal messages are not affected.
+- **A failed snapshot is "unknown", never "no sessions".** On a busy PC the process list can time out. It is
+  tried once more (5 s, then 3 s), and then the preview or the send fails with `Helm could not check the sessions,
+  the PC is busy. Try again.`, unless every session is skipped for a reason that needs no process list. Nothing
+  has been sent then, and the same request id may be used again. When only the check right before the text
+  fails, that session ends in `failed` with the same words.
 - **`atPrompt` protects the user's answer.** In a prompt the Enter would choose the marked answer, often
   "Yes". It covers the startup prompts Helm knows (`blockedOn`) and whatever the shared screen check
   recognises on the rendered screen: a list of options with one marked, at the live bottom. The CLIs report no
@@ -113,7 +118,7 @@ Result = {
 - The text is written once. If the CLI stays silent only the Enter is repeated, and it ends as `unconfirmed`.
 - `failed`: the text never reached the session. One failure never stops the others.
 
-The call answers within about 6 seconds. Deliveries still `sending` carry on. Before every write (the text,
+The call answers within about 6 seconds, or 8 when the process list failed the first time. Deliveries still `sending` carry on. Before every write (the text,
 the submit, and any retry of the submit) each checks again that the session is still a recipient. One frozen in the meantime ends up
 in `failed` with `No longer a recipient: frozen`, one that opened a prompt with `No longer a recipient: atPrompt`.
 If the prompt opens between the text and its Enter, the Enter is not sent and the session is `unconfirmed`. The

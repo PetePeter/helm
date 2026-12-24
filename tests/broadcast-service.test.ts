@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { BroadcastService, type BroadcastDeps } from '../src/session/broadcast-service.js';
+import { BroadcastService, SESSIONS_UNCHECKED, type BroadcastDeps } from '../src/session/broadcast-service.js';
 import type { SessionInfo } from '../src/types/session.js';
 
 vi.mock('../src/utils/logger.js', () => ({
@@ -48,6 +48,23 @@ describe('BroadcastService', () => {
     expect(ids(result.sent)).toEqual(['a', 'c']);
     expect(result.skipped).toEqual({ frozen: 1 });
     expect(delivered.map(([id]) => id)).toEqual(['a', 'c']);
+  });
+
+  it('still writes to an API tool when the CLIs cannot be checked right before the write', async () => {
+    const { service, deps, sessions, delivered } = build();
+    sessions[0].apiTool = true;
+    let live: boolean | null = true;
+    deps.facts = async () => ({
+      cliEntry: type => type === 'api' ? { api: {} } : { provider: 'claude' },
+      isRunning: () => true, hasCliExited: () => false, isCliLive: () => live, isAtPrompt: () => false,
+    });
+    sessions[0].cliType = 'api';
+    const { deliver } = deps;
+    deps.deliver = (...args) => { live = null; return deliver(...args); };
+    const { sent, failed } = await service.send({ requestId: ID, text: 'hello' });
+    expect(ids(sent)).toEqual(['a']);
+    expect(failed.map(({ sessionId, error }) => [sessionId, error])).toEqual([['b', SESSIONS_UNCHECKED], ['c', SESSIONS_UNCHECKED]]);
+    expect(ids(delivered.map(([sessionId]) => ({ sessionId })))).toEqual(['a']);
   });
 
   it('never lets one failing or waiting recipient stop the others', async () => {
