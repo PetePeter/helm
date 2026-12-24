@@ -144,6 +144,8 @@ export async function deliverPromptSequenceToSession(input: {
   explicitKeys?: boolean;
   /** True once the delivery was called off: nothing more is written, re-sends included. */
   isCancelled?: () => boolean;
+  /** Called once the whole text, last submit included, is in the terminal; never after a cancelled or refused write. */
+  onSubmitted?: () => void;
   deliveryContext?: DeliveryContext;
   writeIntent?: WriteIntent;
   /** Covers the verification's re-sends too. */
@@ -184,9 +186,13 @@ export async function deliverPromptSequenceToSession(input: {
   const answersPrompt = input.explicitKeys === true && isShowingStartupPrompt(session)
     && parseSequence(processedText).every(action => action.type !== 'text');
   const lock = input.deliveryLock ?? (input.directTerminal || answersPrompt ? terminalLock : sharedDeliveryLock);
-  const textDeliveryOptions: TextDeliveryOptions | undefined = input.directTerminal || deliveryContext || input.writeIntent || input.guard || input.isCancelled || input.origin === 'user'
+  // Without a guard the terminal drops a refused write silently, which onSubmitted would report as sent.
+  const guard: DeliveryGuard | undefined = input.guard
+    ?? (input.onSubmitted ? { check: async () => {}, onTextWritten: () => {} } : undefined);
+  let keyRefused = false;
+  const textDeliveryOptions: TextDeliveryOptions | undefined = input.directTerminal || deliveryContext || input.writeIntent || guard || input.isCancelled || input.origin === 'user'
     ? {
-      ...(input.guard ? { guard: input.guard } : {}),
+      ...(guard ? { guard } : {}),
       ...(input.isCancelled ? { isCancelled: input.isCancelled } : {}),
       ...(input.directTerminal ? { directTerminal: true } : {}),
       ...(deliveryContext ? { deliveryContext } : {}),
@@ -217,7 +223,7 @@ export async function deliverPromptSequenceToSession(input: {
   const runSequence = () => executeSequenceString({
     sessionId,
     input: processedText,
-    write: async (sid, data) => { await writeKeys(sid, data, input.explicitKeys); },
+    write: async (sid, data) => { if (!await writeKeys(sid, data, input.explicitKeys)) keyRefused = true; },
     isCancelled: input.isCancelled,
     deliverText: (sid, chunk) => deliverText(sid, chunk, textDeliveryOptions),
     submit: async (sid) => {
@@ -266,6 +272,7 @@ export async function deliverPromptSequenceToSession(input: {
   });
 
   await runTransaction();
+  if (!keyRefused && !input.isCancelled?.()) input.onSubmitted?.();
   deliveryObserver?.(sessionId, input.origin ?? 'system');
 
   // Verification infers "the CLI took it" from terminal activity, which fits a

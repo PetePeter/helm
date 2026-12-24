@@ -65,6 +65,8 @@ export interface ConfiguredSessionSpawnParams {
   contextTextLiteral?: boolean;
   /** Delivery context for contextText; background keeps a scheduled run out of the foreground. */
   contextDeliveryContext?: DeliveryContext;
+  /** contextText is in the terminal, submitted (see SessionReloadPromptParams). */
+  onContextSubmitted?: () => void;
   onPromptComplete?: () => void;
   onPromptCancel?: (cancel: () => void) => void;
   fallbackCompleteDelayMs?: number;

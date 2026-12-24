@@ -40,6 +40,11 @@ export interface ScheduledTask {
   enabled?: boolean;
   status: ScheduledTaskStatus;
   sessionId?: string;
+  /**
+   * The latest run that started a session. Counts only while its sessionId is the task's own, so a mark
+   * left by an earlier run is never taken for this one. No deliveredAt: the prompt had not gone out yet.
+   */
+  run?: { sessionId: string; deliveredAt?: number };
   createdAt: number;
   completedAt?: number;
   lastRunAt?: number;
@@ -70,7 +75,8 @@ export interface ScheduledTaskHistoryEntry {
   endDate?: Date;
   planIds: string[];
   ranAt: number;
-  outcome: 'done' | 'failed' | 'cancelled' | 'skipped';
+  /** `unknown`: an older Helm started the run and never recorded whether its prompt went out. */
+  outcome: 'done' | 'failed' | 'cancelled' | 'skipped' | 'unknown';
   error?: string;
   sessionId?: string;
 }

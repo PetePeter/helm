@@ -85,7 +85,7 @@ export class ScheduledTaskManager extends EventEmitter {
    * Builds an explicit object (not a live task reference) because recurring
    * tasks are reset to pending by completeOrReschedule before history records.
    */
-  private recordHistory(task: ScheduledTask, outcome: ScheduledTaskHistoryEntry['outcome'], error?: string): void {
+  private recordHistory(task: ScheduledTask, outcome: ScheduledTaskHistoryEntry['outcome'], error?: string, ranAt = Date.now()): void {
     if (!this.historyManager) return;
     this.historyManager.append({
       taskId: task.id,
@@ -102,7 +102,7 @@ export class ScheduledTaskManager extends EventEmitter {
       ...(task.cronExpression !== undefined ? { cronExpression: task.cronExpression } : {}),
       ...(task.endDate !== undefined ? { endDate: task.endDate } : {}),
       planIds: [...task.planIds],
-      ranAt: Date.now(),
+      ranAt,
       outcome,
       ...(error !== undefined ? { error } : {}),
       ...(task.sessionId !== undefined ? { sessionId: task.sessionId } : {}),
@@ -452,13 +452,10 @@ export class ScheduledTaskManager extends EventEmitter {
   }
 
   private activateLoadedTasks(): void {
-    // Reset any crashed executing tasks back to pending for retry
-    for (const task of this.tasks.values()) {
-      if (task.status === 'executing') {
-        task.status = 'pending';
-        logger.info(`[ScheduledTaskManager] Reset crashed task "${task.title}" (${task.id}) from executing to pending`);
-      }
-    }
+    const open = [...this.tasks.values()].filter(task => task.status === 'executing');
+    for (const task of open) this.settleOpenRun(task);
+    if (open.length > 0) this.saveTasks();
+    for (const task of open) this.emit('task:changed', task);
 
     // Schedule all pending tasks
     const now = Date.now();
@@ -472,6 +469,47 @@ export class ScheduledTaskManager extends EventEmitter {
         }
       }
     }
+  }
+
+  /**
+   * Helm went down while this run was open. A prompt that went out must not go out again, so that run is
+   * over; an interrupted one is retried. The restored session lives on as an ordinary session.
+   */
+  private settleOpenRun(task: ScheduledTask): void {
+    const run = task.run?.sessionId === task.sessionId ? task.run : undefined;
+    // A direct task leaves 'executing' in the same step as its delivery, so here it was interrupted.
+    if (task.mode === 'direct' || (run && run.deliveredAt === undefined)) {
+      task.status = 'pending';
+      logger.info(`[ScheduledTaskManager] Task "${task.title}" (${task.id}) was interrupted before its prompt was delivered; it runs again`);
+      return;
+    }
+
+    if (run) {
+      this.recordHistory(task, 'done', undefined, run.deliveredAt);
+      logger.info(`[ScheduledTaskManager] Task "${task.title}" (${task.id}) was delivered before the restart; it does not run again`);
+    } else {
+      // Saved by a Helm that kept no mark. The prompt follows the spawn within seconds while the session
+      // can stay open for days, so a retry would almost always repeat work.
+      const reason = 'Delivery unknown: Helm was updated while this run was open';
+      this.recordHistory(task, 'unknown', reason, task.lastRunAt);
+      logger.warn(`[ScheduledTaskManager] Task "${task.title}" (${task.id}) does not run again. ${reason}`);
+    }
+
+    const recurring = task.scheduleKind === 'interval' || task.scheduleKind === 'cron';
+    if (recurring && this.getNextRunTime(task).getTime() > Date.now()) {
+      // A manual run leaves the schedule alone.
+      task.status = 'pending';
+    } else {
+      this.completeOrReschedule(task);
+    }
+    task.sessionId = undefined;
+  }
+
+  /** Saved at once: from here on a restart must not send this prompt again. */
+  private markRunDelivered(task: ScheduledTask, sessionId: string): void {
+    if (task.status !== 'executing' || task.run?.sessionId !== sessionId) return;
+    task.run.deliveredAt = Date.now();
+    this.saveTasks();
   }
 
   /** Stop the manager: cancel all timers and save state. */
@@ -677,6 +715,7 @@ export class ScheduledTaskManager extends EventEmitter {
         ...(prompt.length > 0 ? { contextText: prompt } : {}),
         // Scheduled runs are background work, exactly as direct mode is.
         contextDeliveryContext: 'background' as const,
+        onContextSubmitted: () => this.markRunDelivered(task, sessionId),
         onPromptCancel: (cancel) => this.promptCancellers.set(sessionId, cancel),
         fallbackCompleteDelayMs: cli.config.initialPromptDelay ?? 2000,
       });
@@ -686,6 +725,8 @@ export class ScheduledTaskManager extends EventEmitter {
       }
       task.status = 'executing';
       task.sessionId = sessionId;
+      // Without a prompt, starting the session was the whole job.
+      task.run = { sessionId, ...(prompt.length === 0 ? { deliveredAt: Date.now() } : {}) };
       this.saveTasks();
       this.emit('task:changed', task);
 

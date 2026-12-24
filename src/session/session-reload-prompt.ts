@@ -31,6 +31,8 @@ export interface SessionReloadPromptParams {
   /** A factory role (unattended): gets only the mechanical initial-prompt items. */
   factoryRole?: boolean;
   contextDeliveryContext?: DeliveryContext;
+  /** contextText is in the terminal, submitted. onPromptComplete only says its delivery started. Needs a configLoader. */
+  onContextSubmitted?: () => void;
   onPromptComplete?: () => void;
   onPromptCancel?: (cancel: () => void) => void;
   /** The CLI quit while its start-up was held: neither the context nor onPromptComplete follows. */
@@ -256,6 +258,7 @@ function buildPromptCompleteHandler(
           sessionManager: params.sessionManager,
           configLoader: params.configLoader,
           isCancelled,
+          ...(params.onContextSubmitted ? { onSubmitted: params.onContextSubmitted } : {}),
           ...(params.contextDeliveryContext ? { deliveryContext: params.contextDeliveryContext } : {}),
           verifyDelivery: {
             label: 'spawn initial prompt',

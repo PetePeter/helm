@@ -64,6 +64,7 @@ function outcomeBadge(outcome: ScheduledTaskHistoryEntry['outcome']): { label: s
     case 'cancelled': return { label: 'Cancelled', tone: 'neutral' };
     // Neutral like a cancel: the run deliberately did nothing.
     case 'skipped': return { label: 'Skipped', tone: 'neutral' };
+    case 'unknown': return { label: 'Delivery unknown', tone: 'neutral' };
     default: return { label: outcome, tone: 'neutral' };
   }
 }
@@ -209,6 +210,7 @@ defineExpose({ handleButton });
               <div class="sth-prompt" :title="entry.initialPrompt">{{ promptPreview(entry.initialPrompt) }}</div>
 
               <div v-if="entry.outcome === 'failed' && entry.error" class="sth-err">{{ entry.error }}</div>
+              <div v-else-if="entry.outcome === 'unknown' && entry.error" class="sth-note">{{ entry.error }}</div>
 
               <div v-if="isExpanded(entry.id)" class="sth-details">
                 <div class="sth-detail-row"><span class="sth-detail-label">Prompt</span><pre class="sth-detail-pre">{{ entry.initialPrompt }}</pre></div>
@@ -285,6 +287,7 @@ defineExpose({ handleButton });
 }
 .sth-err { margin-top: 8px; padding: 7px 10px; background: rgba(255,68,68,0.1); color: #ff6666; border-radius: 4px; font-size: 0.82rem; }
 
+.sth-note { margin-top: 8px; color: var(--text-secondary); font-size: 0.82rem; }
 .sth-details { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
 .sth-detail-row { display: flex; flex-direction: column; gap: 2px; }
 .sth-detail-label { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.3px; color: var(--text-secondary); }

@@ -34,6 +34,30 @@ what makes an unbounded-by-default log safe to keep on disk.
 The rolling window (7 days) follows the standard retention pattern: prune on append, and defensively re-filter on load so a
 file that skipped pruning (crash, clock jump, hand edit) cannot grow forever.
 
+## When Helm restarts during a run
+
+A task that starts a session stays `executing` until that session closes, which can take days. A restart in that
+time must not send the prompt again, and must not lose a prompt that never went out. The task's `run` field
+decides: `{ sessionId, deliveredAt? }`.
+
+- `run.sessionId` is saved together with `executing`.
+- `run.deliveredAt` is saved as soon as the whole prompt, its last submit included, is in the terminal. A prompt
+  that was cancelled, refused by the terminal, or is still held behind a start-up question leaves it empty. A task
+  without a prompt is delivered when its session starts.
+- The mark counts only while `run.sessionId` is the task's own `sessionId`; one from an earlier run is ignored.
+
+| Saved as `executing` | At the next start |
+|---|---|
+| Delivered, one-shot | `completed`, history `done` with the delivery time as `ranAt`. It never runs again |
+| Delivered, interval or cron | History `done`, then `pending`. A next run still in the future (the run was a manual *run now*) is kept; otherwise cron takes its next slot, and an interval starts again from now |
+| Not delivered | `pending`, and it runs again at once if due, in a new session. The first session may be restored too, without its prompt |
+| No mark for this run (saved by a Helm from before `run` existed) | As delivered, but history says `unknown`. The prompt normally follows the spawn within seconds, so a retry would almost always repeat work |
+| Direct mode (existing session) | It leaves `executing` in the same step as its delivery, so it was interrupted: it runs again |
+
+The restored session of a closed run is an ordinary session: the scheduler no longer waits for it or removes it.
+If Helm dies in the instant between the last submit and the save, the prompt goes out twice; marking earlier could
+lose a task instead. A Helm from before `run` existed keeps the field but ignores it, and repeats open runs.
+
 ## Architecture
 
 ```mermaid
@@ -74,9 +98,9 @@ Defined in `src/types/scheduled-task.ts`:
 | `mode?`, `targetSessionId?` | New-session vs. existing-session run mode |
 | `scheduleKind?`, `intervalMs?`, `cronExpression?`, `endDate?` | The schedule as configured at fire time |
 | `planIds` | Copied array (`[...task.planIds]`) — not shared with the live task |
-| `ranAt` | Epoch ms, the retention key |
-| `outcome` | `'done'` \| `'failed'` \| `'cancelled'` \| `'skipped'` (target frozen, see [session-freeze.md](session-freeze.md)) |
-| `error?` | Present on `failed` |
+| `ranAt` | Epoch ms, the retention key. When the run ended; for a run closed by a restart, when its prompt was delivered |
+| `outcome` | `'done'` \| `'failed'` \| `'cancelled'` \| `'skipped'` (target frozen, see [session-freeze.md](session-freeze.md)) \| `'unknown'` (see [When Helm restarts during a run](#when-helm-restarts-during-a-run)) |
+| `error?` | Present on `failed`, and the reason on `skipped` and `unknown` |
 | `sessionId?` | The session the run produced, when there was one |
 
 Optional fields are spread conditionally (`...(x !== undefined ? { x } : {})`), so
@@ -103,7 +127,8 @@ the YAML stays free of `undefined` noise.
 | `src/session/scheduled-task-history-persistence.ts` | YAML load/save + `HISTORY_WINDOW_MS` |
 | `src/session/scheduled-task-history-manager.test.ts` | Retention + ordering tests |
 | `src/session/scheduled-task-history-persistence.test.ts` | Serialisation + defensive-load tests |
-| `src/session/scheduled-task-manager.ts` | `recordHistory()` — the fire-time snapshot |
+| `src/session/scheduled-task-manager.ts` | `recordHistory()` — the fire-time snapshot; `settleOpenRun()` — runs left open by a restart |
+| `tests/scheduled-task-restart.test.ts` | Restart behaviour on real files |
 | `src/electron/ipc/scheduled-task-handlers.ts` | `scheduled_task:listHistory` / `clearHistory`, forwards `scheduled-task-history:changed` |
 | `renderer/components/sidebar/ScheduledTaskHistoryModal.vue` | Past Schedules UI |
 | `renderer/components/settings/pages/ScheduledTasksTab.vue` | Create popup (target of Recreate) |
@@ -131,9 +156,9 @@ run something like it again.
 
 - Runs grouped by day, with **Today** / **Yesterday** / an explicit date as the group
   heading.
-- Each row: an **outcome badge** (done / failed / cancelled), the ran-at time, setup
+- Each row: an **outcome badge** (done / failed / cancelled / skipped / delivery unknown), the ran-at time, setup
   chips (CLI type, directory, schedule kind, mode…), a prompt preview, and the error
-  text when `outcome === 'failed'`.
+  text when `outcome` is `failed` or `unknown`.
 - **Clear history** button, disabled when the log is empty.
 
 **↻ Recreate as new.** Prefills the `ScheduledTasksTab` create popup from the
