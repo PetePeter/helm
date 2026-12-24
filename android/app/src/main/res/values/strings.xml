@@ -330,6 +330,8 @@
     <string name="settings_ptt_binding_right_control">Right Ctrl</string>
     <string name="settings_ptt_binding_backtick">Backtick (`)</string>
     <string name="settings_ptt_binding_cancel">Cancel</string>
+    <string name="settings_talk_key_overlay">Open Helm with the talk key</string>
+    <string name="settings_talk_key_overlay_detail">Allow \"Display over other apps\"</string>
     <string name="wireless_adb_label">Wireless debugging</string>
     <string name="wireless_adb_ip">IP: %1$s</string>
     <string name="wireless_adb_copied">Copied %1$s</string>
@@ -674,6 +676,11 @@
     <string name="call_route_wired_headset">Wired headset</string>
     <string name="call_send_failed">That did not send.</string>
     <string name="ptt_unlock_first">Please unlock the phone before continuing.</string>
+    <string name="ptt_open_helm">Open Helm to talk.</string>
+    <string name="ptt_prompt_title">Tap to talk to Helm</string>
+    <string name="ptt_prompt_text">Android kept Helm in the background.</string>
+    <string name="ptt_channel_name">Talk key</string>
+    <string name="ptt_channel_description">Shown when Android does not let the talk key open Helm.</string>
     <string name="call_refused_busy">Another call is in progress.</string>
     <string name="call_refused_unavailable">The phone could not start the call.</string>
     <string name="call_permission">The microphone is needed for a call.</string>

@@ -25,6 +25,7 @@ import com.potatomotato.helm.R
 import com.potatomotato.helm.link.HelmPairing
 import com.potatomotato.helm.telecom.HelmTelecom
 import com.potatomotato.helm.log.HelmLog
+import com.potatomotato.helm.notify.PttPrompt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -293,6 +294,9 @@ class VoiceCallService : Service() {
     private fun begin(target: String, opening: String?, pushToTalk: Boolean) {
         targetId = target
         HelmLog.i(HelmLog.UI, "voice call starting")
+        // Whatever started this call, a press still waiting for one is answered.
+        PttKey.parked.clear()
+        PttPrompt.dismiss(this)
 
         val client = HelmPairing.client
         val call = CallController(

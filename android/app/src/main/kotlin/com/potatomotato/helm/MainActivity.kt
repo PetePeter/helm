@@ -92,7 +92,9 @@ class MainActivity : ComponentActivity() {
         // rotation: that tap was honoured, and "the newest chat" has moved since.
         if (savedInstanceState == null) takeNotificationTap(intent)
         takeOperatorKey()
-        takePttKey()
+        // Recents and a rotation replay the old intent; its ticket is spent, not a new press.
+        val replayed = savedInstanceState != null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (!replayed) takePttTicket(intent)
         setContent { HelmTheme { HelmRoot() } }
     }
 
@@ -102,12 +104,25 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         takeNotificationTap(intent)
         takeOperatorKey()
-        takePttKey()
+        takePttTicket(intent)
+    }
+
+    /** Opened some other way (icon, recents): a press made just now still counts, an older one is dropped. */
+    override fun onResume() {
+        super.onResume()
+        takePttKey(ticket = null)
+    }
+
+    /** The talk key's own start, or a tap on its notification. A blocked start arrives here late, its ticket dead. */
+    private fun takePttTicket(intent: Intent) {
+        intent.getStringExtra(PttKey.EXTRA_TICKET)?.let(::takePttKey)
     }
 
     /** The AI Key's walkie-talkie call, started now that Helm is on screen, on its chat. */
-    private fun takePttKey() {
-        PttKey.takePendingStart(this)?.let { PendingOpen.request(it) }
+    private fun takePttKey(ticket: String?) {
+        val press = PttKey.takeParked(this, ticket) ?: return
+        if (press.overLockScreen) showOverLockScreen(true)
+        PendingOpen.request(press.targetId)
     }
 
     /**

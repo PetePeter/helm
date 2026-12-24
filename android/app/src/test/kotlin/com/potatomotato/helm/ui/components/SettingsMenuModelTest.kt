@@ -32,6 +32,7 @@ class SettingsMenuModelTest {
             listOf(
                 SettingsMenuAction.Notifications,
                 SettingsMenuAction.PttBinding,
+                SettingsMenuAction.TalkKeyOverlay,
                 SettingsMenuAction.WirelessAdb,
                 SettingsMenuAction.ExportLog,
                 SettingsMenuAction.Desktops,
@@ -40,9 +41,9 @@ class SettingsMenuModelTest {
         )
         assertEquals(false, rows[0].switchChecked)
         assertEquals(PttKeyBinding.AltSpace, rows[1].pttBinding)
-        assertEquals(true, rows[2].switchChecked)
-        assertEquals("192.0.2.7:5037", rows[2].supportingText)
-        assertEquals("192.0.2.7:5037", rows[2].copyText)
+        assertEquals(true, rows[3].switchChecked)
+        assertEquals("192.0.2.7:5037", rows[3].supportingText)
+        assertEquals("192.0.2.7:5037", rows[3].copyText)
     }
 
     @Test
@@ -53,7 +54,13 @@ class SettingsMenuModelTest {
         ).rows
 
         assertEquals(
-            listOf(SettingsMenuAction.Notifications, SettingsMenuAction.PttBinding, SettingsMenuAction.ExportLog, SettingsMenuAction.Desktops),
+            listOf(
+                SettingsMenuAction.Notifications,
+                SettingsMenuAction.PttBinding,
+                SettingsMenuAction.TalkKeyOverlay,
+                SettingsMenuAction.ExportLog,
+                SettingsMenuAction.Desktops,
+            ),
             rows.map { it.action },
         )
     }

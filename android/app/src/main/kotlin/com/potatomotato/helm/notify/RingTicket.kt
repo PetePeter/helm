@@ -18,8 +18,7 @@ class RingTicket(private val random: SecureRandom = SecureRandom()) {
     /** Mint the ticket for a new ring; replaces any earlier one. */
     @Synchronized
     fun issue(sessionId: String): String {
-        val bytes = ByteArray(TICKET_BYTES).also(random::nextBytes)
-        val ticket = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+        val ticket = mintTicket(random)
         issued = sessionId to ticket
         return ticket
     }
@@ -31,8 +30,10 @@ class RingTicket(private val random: SecureRandom = SecureRandom()) {
         if (ok) issued = null
         return ok
     }
-
-    private companion object {
-        const val TICKET_BYTES = 16
-    }
 }
+
+private const val TICKET_BYTES = 16
+
+/** An unguessable value for an intent to an exported activity, to know it as our own. */
+internal fun mintTicket(random: SecureRandom): String =
+    Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(TICKET_BYTES).also(random::nextBytes))

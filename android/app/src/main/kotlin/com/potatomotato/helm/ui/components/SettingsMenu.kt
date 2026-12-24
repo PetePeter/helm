@@ -3,6 +3,7 @@ package com.potatomotato.helm.ui.components
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.clickable
@@ -54,6 +55,7 @@ data class SettingsMenuActions(
 internal enum class SettingsMenuAction {
     Notifications,
     PttBinding,
+    TalkKeyOverlay,
     WirelessAdb,
     ExportLog,
     Desktops,
@@ -79,10 +81,12 @@ internal fun settingsMenuModel(
     wirelessAdb: WirelessAdbState,
     wirelessAdbPortStatus: WirelessAdbPortStatus = WirelessAdbPortStatus.Unavailable,
     pttBinding: PttKeyBinding = PttKeyBinding.AltSpace,
+    canOpenOverApps: Boolean = false,
 ): SettingsMenuModel {
     val rows = buildList {
         add(SettingsMenuRow(SettingsMenuAction.Notifications, switchChecked = notificationsEnabled))
         add(SettingsMenuRow(SettingsMenuAction.PttBinding, pttBinding = pttBinding))
+        add(SettingsMenuRow(SettingsMenuAction.TalkKeyOverlay, switchChecked = canOpenOverApps))
         if (wirelessAdb.supported) {
             add(
                 SettingsMenuRow(
@@ -115,12 +119,14 @@ internal fun SettingsMenu(actions: SettingsMenuActions) {
         mutableStateOf<WirelessAdbPortStatus>(WirelessAdbPortStatus.Unavailable)
     }
     var pttBinding by remember { mutableStateOf(pttBindingStore.read()) }
+    var canOpenOverApps by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var choosingPttBinding by remember { mutableStateOf(false) }
     val model = settingsMenuModel(
         actions.notificationsEnabled,
         wirelessAdbState,
         wirelessAdbPortStatus,
         pttBinding,
+        canOpenOverApps,
     )
     val muted = model.mutedBadgeVisible
     val anchorDescription = stringResource(
@@ -132,6 +138,7 @@ internal fun SettingsMenu(actions: SettingsMenuActions) {
             val label = when (row.action) {
                 SettingsMenuAction.Notifications -> stringResource(R.string.settings_notifications)
                 SettingsMenuAction.PttBinding -> stringResource(R.string.settings_ptt_binding)
+                SettingsMenuAction.TalkKeyOverlay -> stringResource(R.string.settings_talk_key_overlay)
                 SettingsMenuAction.WirelessAdb -> stringResource(R.string.wireless_adb_label)
                 SettingsMenuAction.ExportLog -> stringResource(R.string.logs_export_description)
                 SettingsMenuAction.Desktops -> stringResource(R.string.transport_menu_desktops)
@@ -140,6 +147,7 @@ internal fun SettingsMenu(actions: SettingsMenuActions) {
                 label = label,
                 switchChecked = row.switchChecked,
                 supportingText = when {
+                    row.action == SettingsMenuAction.TalkKeyOverlay -> stringResource(R.string.settings_talk_key_overlay_detail)
                     row.pttBinding != null -> stringResource(pttBindingLabelRes(row.pttBinding))
                     row.supportingText != null -> stringResource(R.string.wireless_adb_ip, row.supportingText)
                     else -> null
@@ -157,6 +165,10 @@ internal fun SettingsMenu(actions: SettingsMenuActions) {
             when (model.rows[index].action) {
                 SettingsMenuAction.Notifications -> actions.onToggleNotifications()
                 SettingsMenuAction.PttBinding -> choosingPttBinding = true
+                // Android's own page is the only place this can be granted or taken back.
+                SettingsMenuAction.TalkKeyOverlay -> context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.fromParts("package", context.packageName, null)),
+                )
                 SettingsMenuAction.WirelessAdb -> when (wirelessAdb.toggle()) {
                     is WirelessAdbToggleResult.Updated -> {
                         val updatedState = wirelessAdb.readState()
@@ -178,10 +190,11 @@ internal fun SettingsMenu(actions: SettingsMenuActions) {
             }
         },
     ) { expanded, open ->
-        // Re-read after returning from Developer options so the row reflects Android's state.
+        // Re-read after returning from Android's own pages so the rows reflect its state.
         val openWithFreshState = {
             val freshState = wirelessAdb.readState()
             wirelessAdbState = freshState
+            canOpenOverApps = Settings.canDrawOverlays(context)
             wirelessAdbPortStatus = freshState.portStatusForDiscovery()
             open()
         }

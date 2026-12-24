@@ -550,16 +550,38 @@ flowchart LR
   the next words carry the interruption.
 - A release always goes through, even before the call connects: a press that
   ends while the call is still being placed leaves the mic muted.
+- On Android 17 MyKey sends down+up a few ms apart on press, and again on
+  release. `MyKeyPairDecoder` rebuilds the one hold from their arrival times,
+  which `PttKeyArrivals` takes on the receiver's own thread: opening Helm keeps
+  the main thread busy for longer than the 200 ms that tells a pair.
 - The broadcasts carry no sender permission, so any app could fake one. A fake
   can only call the session the user has open (else the operator), and the
   call opens with an audible cue.
 - Locked, the operator key's rule applies (`KeyPress.gate`): a phone used in
   the last 10 minutes calls over the lock screen; otherwise Helm says
   "Please unlock the phone before continuing" and the press does nothing.
-- Only an app on screen may start the microphone, so a press parks the call
-  (`PttKey.pendingStart`) and brings Helm forward on the target's chat;
-  `MainActivity` starts it. If Android still refuses the microphone, the call
-  is refused, never a crash.
+- Only an app on screen may start the microphone, so a press is parked
+  (`voice/ParkedPress.kt`) and brings Helm forward on the target's chat;
+  `MainActivity` starts the call. If Android still refuses the microphone, the
+  call is refused, never a crash.
+- Android blocks that start once Helm has been in the background for some
+  seconds (logcat: `Background activity launch blocked!`, `BAL_BLOCK`), and does
+  not tell the app. A press still parked after 0.6 s therefore posts one
+  heads-up row, "Tap to talk to Helm" (`notify/PttPrompt.kt`); more presses
+  reuse it. With the screen off or locked, its full-screen intent opens Helm
+  without a tap where Android grants that. With notifications off, Helm says
+  "Open Helm to talk" instead.
+- Optional: the settings menu row "Open Helm with the talk key" leads to
+  Android's "Display over other apps" page. With it allowed, Android lets the
+  press bring Helm up itself (`BAL_ALLOW_SAW_PERMISSION`). Helm never asks for it.
+- A parked press does not wait: opening Helm any other way starts its call only
+  within 3 s, a tap on the row within 15 s, and the row leaves with it (also when
+  Helm opens or a call starts). Later, Helm just opens.
+- A blocked start still hands its intent to a living `MainActivity`, which gets it
+  at the next opening (`BAL_BLOCK` with `result code=3`). So the row gets a new
+  ticket and the start's ticket is dead from then on.
+- `MainActivity` is exported, so the press's own intents carry a one-shot random
+  ticket and no target. Without the right ticket an intent only opens Helm.
 - The target is what HelmHome last showed; with Helm never opened since the
   process started, there is no target and a press does nothing.
 

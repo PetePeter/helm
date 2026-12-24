@@ -97,10 +97,64 @@ class MyKeyPairDecoderTest {
     }
 
     @Test
+    fun `a fresh process that first hears a release still takes the next press`() {
+        assertEquals(false, decoder.onBroadcast(down = false, now = 50_000, liveCall = false))
+        assertEquals(true, decoder.onBroadcast(down = true, now = 51_000, liveCall = false))
+    }
+
+    @Test
     fun `a lost release pair resets once the call is over`() {
         decoder.onBroadcast(down = true, now = 0, liveCall = false)
         decoder.onBroadcast(down = false, now = 3, liveCall = false)
         // The call ended and the release pair never came: the next press starts a call, not a release.
         assertEquals(true, decoder.onBroadcast(down = true, now = 60_000, liveCall = false))
+    }
+}
+
+/** Broadcasts that arrive while the main thread is busy opening Helm. */
+class PttKeyArrivalsTest {
+    private var clock = 0L
+    private val waiting = ArrayDeque<() -> Unit>()
+    private val presses = mutableListOf<Boolean>()
+    private val arrivals = PttKeyArrivals(
+        now = { clock },
+        onMain = { waiting.add(it) },
+        liveCall = { false },
+        press = { presses.add(it) },
+    )
+
+    private fun arrive(down: Boolean, at: Long) {
+        clock = at
+        arrivals.onBroadcast(down)
+    }
+
+    private fun mainThreadRunsOne(at: Long) {
+        clock = at
+        waiting.removeFirst()()
+    }
+
+    @Test
+    fun `a press pair the main thread handles late is still one hold and one release`() {
+        arrive(down = true, at = 0)
+        arrive(down = false, at = 3)
+        mainThreadRunsOne(at = 5)
+        mainThreadRunsOne(at = 226)
+        assertEquals("held: no release yet", listOf(true), presses)
+
+        arrive(down = true, at = 2_000)
+        arrive(down = false, at = 2_003)
+        mainThreadRunsOne(at = 2_005)
+        mainThreadRunsOne(at = 2_230)
+        assertEquals("let go once, and no second press", listOf(true, false), presses)
+    }
+
+    @Test
+    fun `a classic hold whose release is handled right after its press is not taken for a pair`() {
+        // Both waited for the main thread; the key was really down for 900 ms.
+        arrive(down = true, at = 0)
+        arrive(down = false, at = 900)
+        mainThreadRunsOne(at = 950)
+        mainThreadRunsOne(at = 951)
+        assertEquals(listOf(true, false), presses)
     }
 }

@@ -5,6 +5,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -12,6 +15,7 @@ import androidx.core.content.ContextCompat
 import com.potatomotato.helm.MainActivity
 import com.potatomotato.helm.R
 import com.potatomotato.helm.log.HelmLog
+import com.potatomotato.helm.notify.PttPrompt
 import com.potatomotato.helm.ui.operator.KeyPress
 import com.potatomotato.helm.ui.operator.OperatorKey
 
@@ -47,26 +51,27 @@ sealed interface PttKey {
         @Volatile
         var openSession: String? = null
 
-        /**
-         * A call the key asked for, parked for [MainActivity]: only an app on
-         * screen may start the microphone, so the press brings Helm forward
-         * first. In process, not an extra — the activity is exported.
-         */
-        @Volatile
-        var pendingStart: String? = null
+        /** The press's own opening of [MainActivity]; the target stays in process, the activity is exported. */
+        const val EXTRA_TICKET = "com.potatomotato.helm.PTT_TICKET"
 
-        /** The key is down now; read when the parked call finally starts. */
+        /** The press that waits for Helm to come on screen. */
+        val parked = ParkedPress()
+
+        /** The key is down now. */
         @Volatile
         var held = false
 
-        /** For [MainActivity]: start the parked call, if any. Returns its target. */
-        fun takePendingStart(context: Context): String? {
-            val target = pendingStart ?: return null
-            pendingStart = null
+        private val main by lazy { Handler(Looper.getMainLooper()) }
+
+        /** For [MainActivity], on screen now: start the parked press's call, if it still counts. */
+        fun takeParked(context: Context, ticket: String?): ParkedPress.Taken? {
+            val taken = parked.take(ticket, SystemClock.elapsedRealtime())
+            PttPrompt.dismiss(context)
+            val target = taken?.targetId ?: return taken
             VoiceCallService.start(context, target, pushToTalk = true)
             // Let go while Helm was coming forward: the call opens muted.
-            if (!held) VoiceCallService.setPttKeyHeld(context, false)
-            return target
+            if (!taken.held) VoiceCallService.setPttKeyHeld(context, false)
+            return taken
         }
 
         fun decide(down: Boolean, liveCallTarget: String?, target: String?, openSession: String? = target): PttKey = when {
@@ -89,23 +94,20 @@ sealed interface PttKey {
             )
             HelmLog.i(HelmLog.UI, "PTT key ${if (down) "down" else "up"}: $action")
             held = down
+            if (!down) parked.release()
             when (action) {
-                is Start -> {
-                    if (!unlocked(context)) return
-                    pendingStart = action.targetId
-                    bringForward(context)
-                }
+                is Start -> bringForward(context, action.targetId)
                 is Retarget -> {
                     VoiceCallService.retarget(context, action.targetId)
                     VoiceCallService.setPttKeyHeld(context, true)
                 }
-                Open -> if (unlocked(context)) bringForward(context)
+                Open -> bringForward(context, targetId = null)
                 is Hold -> VoiceCallService.setPttKeyHeld(context, action.held)
             }
         }
 
         /** The operator key's lock rule: a phone just used may call over the lock screen. */
-        private fun unlocked(context: Context): Boolean {
+        private fun lockGate(context: Context): KeyPress.Open? {
             val press = KeyPress.gate(
                 locked = context.getSystemService(KeyguardManager::class.java).isKeyguardLocked,
                 inCall = false,
@@ -116,16 +118,36 @@ sealed interface PttKey {
             if (press !is KeyPress.Open) {
                 HelmLog.i(HelmLog.UI, "PTT key ignored: locked too long, unlock first")
                 PttKey.say(context, context.getString(R.string.ptt_unlock_first))
-                return false
+                return null
             }
-            OperatorKey.overLockScreen = press.overLockScreen
-            return true
+            return press
         }
 
-        private fun bringForward(context: Context) = context.startActivity(
+        /**
+         * Android drops an activity start from the background without telling the
+         * caller, so a press still parked a moment later was blocked: ask for a tap,
+         * and take the start's ticket out of use ([ParkedPress]).
+         */
+        private fun bringForward(context: Context, targetId: String?) {
+            val gate = lockGate(context) ?: return
+            val app = context.applicationContext
+            val ticket = parked.park(targetId, gate.overLockScreen, SystemClock.elapsedRealtime())
+            app.startActivity(openIntent(app, ticket))
+            main.postDelayed({
+                val rowTicket = parked.renew(ticket) ?: return@postDelayed
+                HelmLog.i(HelmLog.UI, "PTT key: Android kept Helm in the background, asking for a tap")
+                if (!PttPrompt.show(app, rowTicket)) say(app, app.getString(R.string.ptt_open_helm))
+            }, BLOCKED_AFTER_MS)
+        }
+
+        /** Opens Helm for the press that got [ticket]. */
+        fun openIntent(context: Context, ticket: String): Intent =
             Intent(context, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-        )
+                .putExtra(EXTRA_TICKET, ticket)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+
+        /** An allowed start has Helm on screen by then, most of the time. */
+        private const val BLOCKED_AFTER_MS = 600L
 
         /** One spoken line with no call to speak it in: on the media stream, then released. */
         fun say(context: Context, text: String) {
@@ -152,7 +174,7 @@ sealed interface PttKey {
  * A classic hold (one down, one late up) still passes straight through.
  */
 class MyKeyPairDecoder {
-    private var downAt = Long.MIN_VALUE
+    private var downAt: Long? = null
     private var heldByPairs = false
     private var heldSince = 0L
     private var swallowUp = false
@@ -173,7 +195,8 @@ class MyKeyPairDecoder {
             swallowUp = false
             return null
         }
-        if (now - downAt < PAIR_MS) {
+        val sinceDown = downAt?.let { now - it }
+        if (sinceDown != null && sinceDown < PAIR_MS) {
             heldByPairs = true
             heldSince = now
             return null
@@ -189,31 +212,61 @@ class MyKeyPairDecoder {
     }
 }
 
-/** The key's broadcasts, heard for as long as the process lives. */
-class PttKeyReceiver : BroadcastReceiver() {
-    companion object {
-        private val decoder = MyKeyPairDecoder()
+/**
+ * From a broadcast's arrival to the key press. [MyKeyPairDecoder] tells a pair by
+ * the few ms between its broadcasts, so [now] is read on arrival, before [onMain]:
+ * the main thread is busy opening Helm just then. Timed there, a pair's up came
+ * 220 ms after its down and counted as the release; the real release then counted
+ * as a new press, which opened the mic after the key was let go.
+ */
+class PttKeyArrivals(
+    private val now: () -> Long,
+    private val onMain: (() -> Unit) -> Unit,
+    private val liveCall: () -> Boolean,
+    private val press: (down: Boolean) -> Unit,
+) {
+    private val decoder = MyKeyPairDecoder()
 
+    fun onBroadcast(down: Boolean) {
+        val arrivedAt = now()
+        onMain { decoder.onBroadcast(down, arrivedAt, liveCall())?.let(press) }
+    }
+}
+
+/**
+ * The key's broadcasts, heard for as long as the process lives, on a thread of
+ * their own so that a busy main thread cannot delay their arrival time.
+ */
+class PttKeyReceiver private constructor(private val arrivals: PttKeyArrivals) : BroadcastReceiver() {
+    companion object {
         fun listen(context: Context) {
             val filter = IntentFilter().apply {
                 addAction(PttKey.ACTION_DOWN)
                 addAction(PttKey.ACTION_UP)
             }
-            ContextCompat.registerReceiver(context, PttKeyReceiver(), filter, ContextCompat.RECEIVER_EXPORTED)
+            val main = Handler(Looper.getMainLooper())
+            val arrivals = PttKeyArrivals(
+                now = SystemClock::elapsedRealtime,
+                onMain = { main.post(it) },
+                liveCall = { VoiceCallService.call.value != null },
+                press = { PttKey.press(context, it) },
+            )
+            val thread = HandlerThread("ptt-key").apply { start() }
+            ContextCompat.registerReceiver(
+                context,
+                PttKeyReceiver(arrivals),
+                filter,
+                null,
+                Handler(thread.looper),
+                ContextCompat.RECEIVER_EXPORTED,
+            )
         }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        val down = when (intent.action) {
-            PttKey.ACTION_DOWN -> true
-            PttKey.ACTION_UP -> false
-            else -> return
+        when (intent.action) {
+            PttKey.ACTION_DOWN -> arrivals.onBroadcast(down = true)
+            PttKey.ACTION_UP -> arrivals.onBroadcast(down = false)
         }
-        val physical = decoder.onBroadcast(
-            down = down,
-            now = SystemClock.elapsedRealtime(),
-            liveCall = VoiceCallService.call.value != null,
-        ) ?: return
-        PttKey.press(context, physical)
     }
 }
