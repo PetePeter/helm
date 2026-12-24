@@ -173,6 +173,22 @@ on the plan, the chat, and the notebook.
 - **Terminal**, beside Chat, shows the picked session's own terminal, moved there while you look at it
   ([terminal-architecture.md](terminal-architecture.md#a-terminal-shown-in-the-plan-editor)).
 
+### A huddle in the session list
+
+While two or more live workers are in a plan's huddle, the list shows **one item** for them, where the lead's card was:
+the plan's title and "Huddle, 3 workers". Main says who is in it (`HuddleRecord`, [software-factory.md](software-factory.md#huddles-several-workers-on-one-plan));
+sessions that only share a plan keep their own cards. With one worker left it is a normal card again, and what is open stays open.
+
+- **Opening it** (click, Enter, gamepad A, its Ctrl+N) shows the Conversation tab, without changing the remembered one. Esc or B
+  goes back to the item. The D-pad and the wheel stop on it without opening it; Ctrl+Tab skips it.
+- **It says what the cards would say**: a green dot if any worker works, the sum of unread messages, notifications, todos, subagents and artifacts, and
+  by name who waits, is frozen or is out of quota. Its tooltip has one line per worker.
+- **Unread**: an answer in the plan counts once, with the worker that wrote it. Looking at the conversation reads the plan's answers only; a
+  worker's other messages stay unread until its own chat is opened.
+- **It is no session**, so nothing picks a worker for the user: while it is selected in the list, close, chip actions, bindings
+  and the context menu do nothing. A picked worker has buttons in the conversation: Terminal, Own chat, Actions
+  (the session menu) and Close. Each worker also shows there what its card would. A planner in its own window has no buttons.
+
 ## Storage
 
 One file per plan, `plan-chats/<planId>.json` in the profile's folder: the entries, who was told what, and the
@@ -193,4 +209,7 @@ recycle bin. Fields and entry kinds an older Helm does not know stay in the file
 | `renderer/composables/usePlanChat.ts` | Reading, following and sending for the desktop view |
 | `renderer/stores/plan-chat.ts` | Badge and unsent text per plan, last tab |
 | `renderer/components/plan-chat/` | The desktop view |
+| `renderer/factory/huddle-list.ts` | Which cards become one huddle item |
+| `renderer/plans/huddle-item.ts`, `renderer/plans/worker-signals.ts` | Opening the item; what its workers have to tell |
+| `renderer/components/sidebar/HuddleCard.vue` | The item |
 | `src/mobile/mobile-gate.ts` | The phone's door ([mobile-gate.md](mobile-gate.md#a-plans-conversation)) |

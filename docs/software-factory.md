@@ -340,6 +340,11 @@ graph LR
 
 - **Who is on the plan, who leads**: the plan's claims, in order; the first live one leads. `planHuddle` in
   `src/session/plan-huddle.ts` is the one place that answers it.
+- **In the session list** a huddle is one item that opens the shared conversation ([plan-chat.md](plan-chat.md#a-huddle-in-the-session-list)).
+- **For session lists**: `HuddleRecord` (`src/types/factory.ts`), `{ planId, plan, title, sessionIds }` with the lead
+  first, built by `huddleRecords` in the same file. The desktop has it in `factory_status` (`huddles`), the phone as `huddle` on the
+  `session_list` row of every worker in it. A worker that joins or leaves, a new lead or a new title moves
+  all those rows in the [change feed](chat-fan-out.md). It is absent with fewer than two workers and from an older Helm.
 - **Branches**: a joined worker has its own worktree and branch, cut from the lead's branch, which is recorded
   on its session as `factoryLeadBranch`. It is named after the lead's branch, also when the plan was renamed since. That field is what marks a worker as joined. `factory_sync` brings
   the lead's branch into it, not the trunk.

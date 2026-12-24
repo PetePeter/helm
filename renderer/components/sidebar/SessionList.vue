@@ -11,6 +11,9 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useScheduledTaskIndicatorsStore } from '../../stores/scheduled-task-indicators.js';
 import SessionGroup from './SessionGroup.vue';
 import SessionCard from './SessionCard.vue';
+import HuddleCard from './HuddleCard.vue';
+import { listEntries } from '../../factory/huddle-list.js';
+import { openHuddle } from '../../plans/huddle-item.js';
 import EmptyState from '../common/EmptyState.vue';
 import { isNavItemFocused } from '../../session-groups.js';
 import { DEFAULT_SESSION_PREVIEW_LINES, DEFAULT_SESSION_PREVIEW_MIN_WIDTH } from '../../session-preview-lines.js';
@@ -345,10 +348,16 @@ function onWheel(event: WheelEvent): void {
       // Every rendered session row, hidden-but-shown included; never the
       // pinned operator or a group header (the gamepad still reaches those).
       // A session in a grid is not shown in the main window, so the wheel skips it.
-      if (item.type === 'session-card' && !props.gridSessions.has(item.id)) break;
+      if (item.type === 'huddle' || (item.type === 'session-card' && !props.gridSessions.has(item.id))) break;
       nextIndex += direction;
     }
     if (nextIndex < 0 || nextIndex >= navList.length) break;
+    if (navList[nextIndex]!.type === 'huddle') {
+      // The wheel only stops on it: opening the conversation would end the scrolling.
+      sessionsState.sessionsFocusIndex = nextIndex;
+      updateSessionsFocus();
+      continue;
+    }
     const sessionId = navList[nextIndex]!.id;
     navStore.activateSession(sessionId);
     navStore.syncSidebarToSession(sessionId);
@@ -368,6 +377,10 @@ function resolveAnchor(sessionId: string): HTMLElement | null {
   const row = Array.from(root.querySelectorAll<HTMLElement>('[data-session-id]'))
     .find(el => el.dataset.sessionId === sessionId);
   if (row) return row;
+  const huddle = sessionsState.navList.find(item => item.type === 'huddle' && item.sessionIds?.includes(sessionId));
+  const huddleRow = huddle && Array.from(root.querySelectorAll<HTMLElement>('[data-huddle-id]'))
+    .find(el => el.dataset.huddleId === huddle.id);
+  if (huddleRow) return huddleRow;
   const group = props.groups.find(g => g.collapsed && g.sessions.some(s => s.id === sessionId));
   if (!group) return null;
   return Array.from(root.querySelectorAll<HTMLElement>('[data-dir-path]'))
@@ -491,56 +504,69 @@ function onNewGroupDrop(e: DragEvent): void {
               >✕</button>
             </div>
 
-            <SessionCard
-              v-for="session in group.sessions"
-              :key="session.id"
-              :session="session"
-              :nav-index="navIndexMap.get(session.id) ?? -1"
-              :session-state="source === 'peer' ? (session.state || 'idle') : (sessionStates.get(session.id) || 'idle')"
-              :activity-level="session.activityLevel || sessionActivityLevels.get(session.id) || 'idle'"
-              :display-name="session.name !== session.cliType ? session.name : getCliDisplayName(session.cliType)"
-              :artifact-count="artifactCounts.get(session.id) ?? 0"
-              :unread-chat-count="source === 'peer' ? 0 : unreadChatCountFor?.(session.id) ?? 0"
-              :todos="source === 'peer' ? NO_TODOS : todosStore.todosFor(session.id)"
-              :pending-subagents="session.pendingSubagents ?? 0"
-              :hide-timers="source === 'peer'"
-              :working-plan-label="workingPlanLabels.get(session.id) || ''"
-              :working-plan-tooltip="workingPlanTooltips.get(session.id) || ''"
-              :working-plan-claims="state.workingPlanClaims.get(session.id)"
-              :is-active="activeSessionId === session.id"
-              :is-focused="isNavItemFocused(activeFocus, focusedNavItem, 'session-card', session.id)"
-              :focus-column="isNavItemFocused(activeFocus, focusedNavItem, 'session-card', session.id) ? focusColumn : 0"
-              :is-editing="editingSessionId === session.id"
-              :scheduled-at="pendingSchedules.get(session.id) ?? null"
-              :scheduled-task-indicator-enabled="usesScheduledTaskIndicators"
-              :is-in-grid="gridSessions.has(session.id)"
-              :grid-number="state.gridNumbers.get(session.id) ?? null"
-              :selected="source !== 'peer' && selection.isSelected(session.id)"
-              :selecting="source !== 'peer' && selection.selecting"
-              :llm-notifications="llmNotifications.get(session.id) ?? NO_NOTIFICATIONS"
-              :flash-entry="flashEntries?.get(session.id) ?? null"
-              :shortcut-key="sessionShortcutMap.get(session.id) ?? null"
-              :depth="factoryRowOf(group, session.id)?.depth ?? session.depth ?? 0"
-              :factory-row="factoryRowOf(group, session.id)"
-              :preview-source="hasLocalTerminal(session) ? previewSource : null"
-              :preview-placeholder="previewSource && !hasLocalTerminal(session) ? 'Attach to preview' : undefined"
-              :message-landed="landedSessionIds.has(session.id)"
-              :read-only="source === 'peer' && !session.peerAttached"
-              :state-read-only="source === 'peer'"
-              :interaction-disabled="source === 'peer' && peerOffline && !session.peerAttached"
-              :stale="peerStale"
-              @click="onSessionClick($event)"
-              @toggle-member="toggleMemberCollapse"
-              @select="onSelectRow"
-              @commit-rename="onCommitRename"
-              @cancel-rename="emit('cancelRename')"
-              @close="onRequestClose"
-              @state-change="onSessionStateChange"
-              @show-artifacts="emit('showArtifacts', $event)"
-              @cancel-schedule="emit('cancelSchedule', $event)"
-              @dismiss-notification="emit('dismissNotification', $event)"
-              @dismiss-session-notifications="emit('dismissSessionNotifications', $event)"
-            />
+            <template v-for="entry in listEntries(group.sessions, group.factory?.huddles)" :key="entry.kind === 'huddle' ? entry.huddle.planId : entry.session.id">
+              <HuddleCard
+                v-if="entry.kind === 'huddle'"
+                :huddle="entry.huddle"
+                :nav-index="navIndexMap.get(entry.huddle.planId) ?? -1"
+                :depth="factoryRowOf(group, entry.huddle.sessionIds[0]!)?.depth ?? 0"
+                :is-active="!!activeSessionId && entry.huddle.sessionIds.includes(activeSessionId)"
+                :is-focused="isNavItemFocused(activeFocus, focusedNavItem, 'huddle', entry.huddle.planId)"
+                :shortcut-key="sessionShortcutMap.get(entry.huddle.planId) ?? null"
+                :show-preview="!!previewSource"
+                :message-landed="entry.huddle.sessionIds.some(id => landedSessionIds.has(id))"
+                @open="openHuddle"
+              />
+              <SessionCard
+                v-else
+                :session="entry.session"
+                :nav-index="navIndexMap.get(entry.session.id) ?? -1"
+                :session-state="source === 'peer' ? (entry.session.state || 'idle') : (sessionStates.get(entry.session.id) || 'idle')"
+                :activity-level="entry.session.activityLevel || sessionActivityLevels.get(entry.session.id) || 'idle'"
+                :display-name="entry.session.name !== entry.session.cliType ? entry.session.name : getCliDisplayName(entry.session.cliType)"
+                :artifact-count="artifactCounts.get(entry.session.id) ?? 0"
+                :unread-chat-count="source === 'peer' ? 0 : unreadChatCountFor?.(entry.session.id) ?? 0"
+                :todos="source === 'peer' ? NO_TODOS : todosStore.todosFor(entry.session.id)"
+                :pending-subagents="entry.session.pendingSubagents ?? 0"
+                :hide-timers="source === 'peer'"
+                :working-plan-label="workingPlanLabels.get(entry.session.id) || ''"
+                :working-plan-tooltip="workingPlanTooltips.get(entry.session.id) || ''"
+                :working-plan-claims="state.workingPlanClaims.get(entry.session.id)"
+                :is-active="activeSessionId === entry.session.id"
+                :is-focused="isNavItemFocused(activeFocus, focusedNavItem, 'session-card', entry.session.id)"
+                :focus-column="isNavItemFocused(activeFocus, focusedNavItem, 'session-card', entry.session.id) ? focusColumn : 0"
+                :is-editing="editingSessionId === entry.session.id"
+                :scheduled-at="pendingSchedules.get(entry.session.id) ?? null"
+                :scheduled-task-indicator-enabled="usesScheduledTaskIndicators"
+                :is-in-grid="gridSessions.has(entry.session.id)"
+                :grid-number="state.gridNumbers.get(entry.session.id) ?? null"
+                :selected="source !== 'peer' && selection.isSelected(entry.session.id)"
+                :selecting="source !== 'peer' && selection.selecting"
+                :llm-notifications="llmNotifications.get(entry.session.id) ?? NO_NOTIFICATIONS"
+                :flash-entry="flashEntries?.get(entry.session.id) ?? null"
+                :shortcut-key="sessionShortcutMap.get(entry.session.id) ?? null"
+                :depth="factoryRowOf(group, entry.session.id)?.depth ?? entry.session.depth ?? 0"
+                :factory-row="factoryRowOf(group, entry.session.id)"
+                :preview-source="hasLocalTerminal(entry.session) ? previewSource : null"
+                :preview-placeholder="previewSource && !hasLocalTerminal(entry.session) ? 'Attach to preview' : undefined"
+                :message-landed="landedSessionIds.has(entry.session.id)"
+                :read-only="source === 'peer' && !entry.session.peerAttached"
+                :state-read-only="source === 'peer'"
+                :interaction-disabled="source === 'peer' && peerOffline && !entry.session.peerAttached"
+                :stale="peerStale"
+                @click="onSessionClick($event)"
+                @toggle-member="toggleMemberCollapse"
+                @select="onSelectRow"
+                @commit-rename="onCommitRename"
+                @cancel-rename="emit('cancelRename')"
+                @close="onRequestClose"
+                @state-change="onSessionStateChange"
+                @show-artifacts="emit('showArtifacts', $event)"
+                @cancel-schedule="emit('cancelSchedule', $event)"
+                @dismiss-notification="emit('dismissNotification', $event)"
+                @dismiss-session-notifications="emit('dismissSessionNotifications', $event)"
+              />
+            </template>
           </template>
           </SessionGroup>
         </template>

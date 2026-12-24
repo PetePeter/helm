@@ -29,9 +29,19 @@ export function planMembers(plan: PlanClaims, sessions: readonly Session[]): Pla
 }
 
 /** Same rule as the session row: a session still named after its CLI shows the CLI's display name. */
-function shownName(session: Session | undefined): string | undefined {
+export function shownName(session: Session | undefined): string | undefined {
   const name = session?.name?.trim();
   return name && name === session!.cliType ? getCliDisplayName(name) : name || undefined;
+}
+
+/**
+ * A worker named by Helm is "P-7 <plan title> (huddle 2)". Next to that title it repeats it, and an ellipsis then
+ * cuts off the one part that tells the workers apart; so there it is "P-7 (huddle 2)". Other names stay.
+ */
+export function nameBesideTitle(name: string, title: string): string {
+  const id = /^P-\d+(?= )/.exec(name)?.[0];
+  const full = `${id} ${title}`;
+  return id && title && name.startsWith(full) ? id + name.slice(full.length) : name;
 }
 
 /** How many factory workers are in the plan's huddle; 0 when it has none. */

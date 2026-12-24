@@ -39,6 +39,8 @@ export function setupFactoryHandlers(deps: {
   factoryManager: FactoryManager;
   roleManager: RoleManager;
   sessionManager: SessionManager;
+  /** Its plans: who is on one, and its title, are part of the status (huddles). */
+  planManager?: { on(event: 'plan:changed', listener: () => void): unknown };
   getService: () => FactoryHandlerService;
   windowManager?: WindowManager;
   /**
@@ -68,6 +70,7 @@ export function setupFactoryHandlers(deps: {
   deps.sessionManager.on('session:added', (event: SessionAddedEvent) => onSession(event));
   deps.sessionManager.on('session:updated', (event: SessionUpdatedEvent) => onSession(event));
   deps.sessionManager.on('session:removed', (event: SessionRemovedEvent) => onSession(event.session));
+  deps.planManager?.on('plan:changed', () => { if (deps.factoryManager.list().length) schedule(); });
   deps.onActiveProfileChanged?.(schedule);
 
   ipcMain.handle('factory:status', (): FactoryStatus => deps.getService().factoryStatus());

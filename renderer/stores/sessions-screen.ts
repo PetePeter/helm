@@ -166,6 +166,7 @@ export const useSessionsScreenStore = defineStore('sessionsScreen', () => {
     if (item.type === 'group-header') {
       return sessionsState.groups.find(g => g.dirPath === item.id) ?? null;
     }
+    if (item.type === 'huddle') return sessionsState.groups[item.groupIndex] ?? null;
     if (item.type === 'session-card') {
       return sessionsState.groups.find(g => g.sessions.some(s => s.id === item.id)) ?? null;
     }

@@ -199,12 +199,12 @@ describe('how a request ends', () => {
     const huddles = () => h.service.factoryStatus({ factoryId: factory.id }).factories[0]!.huddles;
     const join = async () => (await h.service.factorySpawn(sm.sessionId, { planId: plan.humanId!, roleId: 'worker', cliTypeId: 'claude-code', joinHuddle: true })).sessionId;
     const lead = h.sessions.get(worker.sessionId)!.name;
-    const running = { planId: plan.id, plan: plan.humanId, lead };
+    const running = { planId: plan.id, plan: plan.humanId, title: plan.title, lead };
     expect(huddles()).toBeUndefined();
 
     await call(worker.sessionId, 'factory_huddle_request', { ...ASK, workers: 1 });
     const helper = await join();
-    expect(huddles()).toEqual([{ ...running, workers: 2, askedBy: lead, why: ASK.why }]);
+    expect(huddles()).toEqual([{ ...running, sessionIds: [worker.sessionId, helper], workers: 2, askedBy: lead, why: ASK.why }]);
     // Read back from disk, as after a restart.
     expect(new PlanManager(h.projectStore, h.paths).getItem(plan.id)?.huddle).toMatchObject({ askedBy: worker.sessionId, name: lead, why: ASK.why });
 
@@ -212,7 +212,47 @@ describe('how a request ends', () => {
     expect(huddles()).toBeUndefined();
     // The manager starts the next one unasked: the old reason is not its reason.
     h.sessionManager.removeSession(helper, { force: true });
-    await join();
-    expect(huddles()).toEqual([{ ...running, workers: 2 }]);
+    const next = await join();
+    expect(huddles()).toEqual([{ ...running, sessionIds: [worker.sessionId, next], workers: 2 }]);
+  });
+
+  it('puts the huddle on every worker\'s session row, and moves them all when it changes', { timeout: 120_000 }, async () => {
+    const { h, factory, plan, sm, worker } = await trunkTeam();
+    h.factories.update(factory.id, { maxWorkers: 3 });
+    const feed = h.service.sessionChangeFeed;
+    feed.attach(h.sessionManager);
+    const join = async () => (await h.service.factorySpawn(sm.sessionId, { planId: plan.humanId!, roleId: 'worker', cliTypeId: 'claude-code', joinHuddle: true })).sessionId;
+    const huddleOn = (id: string) => h.service.listSessions().find(row => row.id === id)?.huddle;
+    /** What a phone that was up to date until now gets, and who left. */
+    const movedBy = async (act: () => unknown) => {
+      const cursor = { epoch: feed.epoch, seq: feed.seq };
+      await act();
+      const { sessions, removed } = h.service.listSessionChanges(cursor);
+      return { removed, rows: Object.fromEntries(sessions.map(row => [row.id, row.huddle?.sessionIds])) };
+    };
+    expect(huddleOn(worker.sessionId)).toBeUndefined();
+
+    const second = await join();
+    const record = { planId: plan.id, plan: plan.humanId, title: plan.title, sessionIds: [worker.sessionId, second] };
+    expect(huddleOn(worker.sessionId)).toEqual(record);
+    expect(huddleOn(second)).toEqual(record);
+    expect(huddleOn(sm.sessionId)).toBeUndefined();
+
+    let third = '';
+    const joined = await movedBy(async () => { third = await join(); });
+    const all = [worker.sessionId, second, third];
+    expect(joined.rows).toMatchObject(Object.fromEntries(all.map(id => [id, all])));
+
+    const renamed = await movedBy(() => h.planManager.update(plan.id, { title: 'Another title' }));
+    expect(Object.keys(renamed.rows).sort()).toEqual([...all].sort());
+    expect(huddleOn(third)?.title).toBe('Another title');
+
+    const closed = await movedBy(() => h.sessionManager.removeSession(third, { force: true }));
+    expect(closed.removed).toEqual([third]);
+    expect(closed.rows).toEqual({ [worker.sessionId]: all.slice(0, 2), [second]: all.slice(0, 2) });
+
+    // One worker is no huddle: its row loses the record, so the phone shows a normal card again.
+    const over = await movedBy(() => h.sessionManager.removeSession(second, { force: true }));
+    expect(over.rows).toEqual({ [worker.sessionId]: undefined });
   });
 });

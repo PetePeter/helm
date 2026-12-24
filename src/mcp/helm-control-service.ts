@@ -42,10 +42,11 @@ import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID, SEQUENCE_MANAGER_ROLE_ID, type 
 import { sessionCreateRoleBlock } from '../session/role-enforcement.js';
 import { canDeliver, type MessagingParty } from '../session/factory-messaging.js';
 import { inferCliProvider, isShellCliType } from '../session/hooks/hook-providers.js';
+import { huddleRecords } from '../session/plan-huddle.js';
 import type { FactoryManager, CreateFactoryParams, UpdateFactoryParams, FactoryKeepWarmChange } from '../session/factory-manager.js';
 import { applyKeepWarmChange } from '../session/factory-keep-warm.js';
 import { FACTORY_POOL_ROLES, type FactoryContextLimits, type FactoryPoolRole, type FactoryToolPools } from '../types/factory.js';
-import type { Factory, FactoryStatus, FactorySummary, QuotaAccountView, RoleDefinition, RoleUsage } from '../types/factory.js';
+import type { Factory, FactoryStatus, FactorySummary, HuddleRecord, QuotaAccountView, RoleDefinition, RoleUsage } from '../types/factory.js';
 import { quotaCapVerdict } from '../session/quota-cap.js';
 import { HelmFactoryService, type FactoryMergeResult, type FactorySyncResult, type FactorySpawnParams, type FactorySpawnResult } from './services/helm-factory-service.js';
 import type { HuddleDeclineGround, HuddleRequestInput } from '../session/huddle-requests.js';
@@ -255,6 +256,8 @@ export interface SessionSummary {
   roleEnforcement?: 'partial' | 'none';
   /** A manager with a question to the user open. */
   surfaced?: boolean;
+  /** The huddle this worker is in, the same record on every worker of it. Absent without one, and from an older Helm. */
+  huddle?: HuddleRecord;
 }
 
 /** What a session reference resolves to, for callers that need no more than its identity. */
@@ -586,6 +589,9 @@ export class HelmControlService extends EventEmitter {
     this.planSequenceService = new HelmPlanSequenceService(planManager, configLoader, projectStore);
     this.planAttachmentService = new HelmPlanAttachmentService(planManager, attachmentManager);
     this.chatService = new HelmChatService(configLoader, sessionManager);
+    const huddles = () => huddleRecords(sessionManager.getAllSessions(), id => planManager.claimedPlanFor(id));
+    this.sessionService.setHuddlesLookup(huddles);
+    this.sessionChangeFeed.attachHuddles([planManager, sessionManager], huddles);
     if (schedulerManager) {
       this.sessionService.setScheduledSessionLookup(
         sessionId => scheduledSessionIds(schedulerManager.listTasks()).has(sessionId));

@@ -8,7 +8,7 @@
 import { state } from '../state.js';
 import { sessionsState } from '../screens/sessions-state.js';
 import { sessionsClient } from '../ipc/clients.js';
-import { logEvent } from '../utils.js';
+import { logEvent, showFormModal } from '../utils.js';
 import type { SessionSortField, SortDirection } from '../sort-logic.js';
 import {
   loadSessionsData, getTerminalManager,
@@ -19,6 +19,12 @@ export let sessionsSortDirection: SortDirection = 'asc';
 
 export function startRename(sessionId: string): void {
   const session = state.sessions.find(item => item.id === sessionId);
+  // A huddle's worker has no card to type the name into.
+  if (session && sessionsState.navList.some(item => item.type === 'huddle' && item.sessionIds?.includes(sessionId))) {
+    void showFormModal('Rename session', [{ key: 'name', label: 'Name', required: true, defaultValue: session.name }])
+      .then(values => { if (values) void commitRename(sessionId, values.name ?? ''); });
+    return;
+  }
   sessionsState.renameDraft = session?.name ?? '';
   sessionsState.renameSelectionStart = 0;
   sessionsState.renameSelectionEnd = sessionsState.renameDraft.length;

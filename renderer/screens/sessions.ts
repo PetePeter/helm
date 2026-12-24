@@ -12,6 +12,7 @@ import { buildPlannerDirectories, buildPlannerDirectorySource } from './planner-
 import { sessionsState } from './sessions-state.js';
 import { useFactories } from '../stores/factories.js';
 import { primaryViewFor } from '../stores/sessions-screen.js';
+import { openHuddle } from '../plans/huddle-item.js';
 import { getFactoryNavigator } from '../factory/factory-navigator.js';
 import { logEvent, getCliDisplayName, toDirection } from '../utils.js';
 import type { Session } from '../state.js';
@@ -310,6 +311,7 @@ function getFocusedGroupDirPath(): string | null {
   if (navItem?.type === 'session-card') {
     return getDirPathForSession(navItem.id) ?? sessionsState.groups[navItem.groupIndex]?.dirPath ?? null;
   }
+  if (navItem?.type === 'huddle') return getDirPathForSession(navItem.sessionIds![0]!);
   if (sessionsState.activeFocus === 'plans') {
     return buildPlannerDirectories(
       buildPlannerDirectorySource(sessionsState.directories, state.projects ?? []),
@@ -551,6 +553,12 @@ function handleStateDropdownButton(button: string): void {
 function handleSessionsZoneButton(button: string, closeSession?: CloseSession): boolean {
   const navItem = sessionsState.navList[sessionsState.sessionsFocusIndex];
   if (!navItem) return false;
+
+  if (navItem.type === 'huddle') {
+    // Every other button would act on the session shown elsewhere, which is not what is selected here.
+    if (button === 'A') void openHuddle(navItem.id);
+    return true;
+  }
 
   if (button === 'A') {
     if (navItem.type === 'group-header') {

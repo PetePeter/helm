@@ -20,7 +20,7 @@ import { setActiveSessionId } from './app.js';
 import { sessionsState } from '../screens/sessions-state.js';
 import { hideItemEditor } from './item-editor-registry.js';
 import { hidePlanScreen, showPlanScreen } from '../plans/plan-screen.js';
-import { findNavIndexBySessionId } from '../session-groups.js';
+import { findNavIndexBySessionId, navItemIdentity, type FocusedNavItem } from '../session-groups.js';
 import { getTerminalManager } from '../runtime/terminal-provider.js';
 import { useChipBarStore } from './chip-bar.js';
 import { whenReturned } from '../grid/grid-return.js';
@@ -34,11 +34,11 @@ export type ActivationResult =
 export const useNavigationStore = defineStore('navigation', () => {
   // ── Overlay restore context ──────────────────────────────────────────
   // Saved on plan open, consumed on plan close.
-  const _savedFocusItem = ref<{ id: string; type: string } | null>(null);
+  const _savedFocusItem = ref<FocusedNavItem | null>(null);
 
   // ── Identity-based sidebar focus ─────────────────────────────────────
   // Store { id, type } not index — survives navList rebuilds.
-  const focusedNavItem = ref<{ id: string; type: string } | null>(null);
+  const focusedNavItem = ref<FocusedNavItem | null>(null);
   const focusColumn = ref<0 | 1 | 2 | 3 | 4 | 5>(0);
 
   // ── Initialization ───────────────────────────────────────────────────
@@ -52,7 +52,7 @@ export const useNavigationStore = defineStore('navigation', () => {
     // Seed identity from current sidebar focus
     const navItem = sessionsState.navList[sessionsState.sessionsFocusIndex];
     if (navItem) {
-      focusedNavItem.value = { id: navItem.id, type: navItem.type };
+      focusedNavItem.value = navItemIdentity(navItem);
       focusColumn.value = sessionsState.cardColumn;
     }
   }
@@ -78,7 +78,7 @@ export const useNavigationStore = defineStore('navigation', () => {
   function captureCurrentFocus(): void {
     const navItem = sessionsState.navList[sessionsState.sessionsFocusIndex];
     if (navItem) {
-      focusedNavItem.value = { id: navItem.id, type: navItem.type };
+      focusedNavItem.value = navItemIdentity(navItem);
       focusColumn.value = sessionsState.cardColumn;
     }
   }
@@ -86,7 +86,7 @@ export const useNavigationStore = defineStore('navigation', () => {
   /** Set sidebar focus to a specific session card by ID. */
   function syncSidebarToSession(sessionId: string): void {
     const navItem = sessionsState.navList[findNavIndexBySessionId(sessionsState.navList, sessionId)];
-    focusedNavItem.value = { id: sessionId, type: navItem?.type ?? 'session-card' };
+    focusedNavItem.value = navItem ? navItemIdentity(navItem) : { id: sessionId, type: 'session-card' };
     focusColumn.value = 0;
     syncFocusIndex();
   }
@@ -273,6 +273,17 @@ export const useNavigationStore = defineStore('navigation', () => {
 
     if (idx >= 0) {
       sessionsState.sessionsFocusIndex = idx;
+      // A huddle's workers may have changed under the same id.
+      focusedNavItem.value = navItemIdentity(sessionsState.navList[idx]!);
+      return;
+    }
+
+    // A card that became part of a huddle, or a huddle that is one card again: stay with its session.
+    const { id, sessionIds = [id] } = focusedNavItem.value;
+    const moved = sessionIds.map(sessionId => findNavIndexBySessionId(sessionsState.navList, sessionId)).find(index => index >= 0);
+    if (moved !== undefined) {
+      sessionsState.sessionsFocusIndex = moved;
+      focusedNavItem.value = navItemIdentity(sessionsState.navList[moved]!);
       return;
     }
 
@@ -282,7 +293,7 @@ export const useNavigationStore = defineStore('navigation', () => {
       if (activeIdx >= 0) {
         sessionsState.sessionsFocusIndex = activeIdx;
         const nav = sessionsState.navList[activeIdx];
-        focusedNavItem.value = { id: nav.id, type: nav.type };
+        focusedNavItem.value = navItemIdentity(nav);
         return;
       }
     }
@@ -294,7 +305,7 @@ export const useNavigationStore = defineStore('navigation', () => {
     );
     const clamped = sessionsState.navList[sessionsState.sessionsFocusIndex];
     if (clamped) {
-      focusedNavItem.value = { id: clamped.id, type: clamped.type };
+      focusedNavItem.value = navItemIdentity(clamped);
     }
   }
 

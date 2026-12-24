@@ -224,6 +224,28 @@ describe('terminal in the plan editor', () => {
     expect(wrapper.text()).toContain('Pick a session to see its terminal');
   });
 
+  it('keeps showing the terminal of a session that leaves the plan but still runs', async () => {
+    await pick('Beta');
+    await show('Terminal');
+    members = [member('a', 'Alpha', 1)];
+    changed({ planId: 'p1' });
+    await settle();
+    expect(places('b')).toEqual(['plan']);
+    press('x');
+    expect(written).toEqual([['b', 'x']]);
+
+    // The next message is for everyone, and another look at the tab starts without a pick.
+    await show('Chat');
+    expect(places('b')).toEqual(['pane']);
+    const box = wrapper.get('.plan-conversation textarea');
+    await box.setValue('hello');
+    await box.trigger('keydown', { key: 'Enter', ctrlKey: true });
+    await settle();
+    expect(sent.mock.calls[0]![0]).toMatchObject({ target: { kind: 'everyone' }, text: 'hello' });
+    await show('Terminal');
+    expect(wrapper.text()).toContain('Pick a session to see its terminal');
+  });
+
   it('keeps the terminal\'s keys away from the plan, and Esc and paste reach the session', async () => {
     await pick('Beta');
     await show('Terminal');

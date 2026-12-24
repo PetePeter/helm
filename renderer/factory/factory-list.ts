@@ -9,6 +9,7 @@
 
 import type { FactoryNode } from '../../src/types/factory.js';
 import type { Session } from '../state.js';
+import { liveHuddles, type ListHuddle } from './huddle-list.js';
 import { allMembers, flattenFactoryTree, indexSessions, selectPendingBanner, type PendingBanner } from './factory-tree.js';
 import { memberPrimaryView, type FactoryRoleInfo } from './factory-roles.js';
 import type { FactorySessionView } from './factory-navigator.js';
@@ -34,6 +35,8 @@ export interface FactoryGroupInfo {
   rows: ReadonlyMap<string, FactoryRowMeta>;
   /** Set only while the factory is collapsed: the expanded tree shows the asker itself. */
   pending: PendingBanner | null;
+  /** Plans with several workers: each is one item of the list (listEntries). */
+  huddles: ListHuddle[];
 }
 
 export interface FactoryListGroup {
@@ -94,6 +97,7 @@ export function buildFactoryGroups(
         factoryId: factory.id,
         rows,
         pending: collapsed ? selectPendingBanner(factory, index) : null,
+        huddles: liveHuddles(factory.huddles ?? [], byId),
       },
     };
   });

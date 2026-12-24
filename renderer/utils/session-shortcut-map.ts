@@ -26,16 +26,17 @@ export function getOrderedSessionIds(
 }
 
 /**
- * Maps visible session IDs in navList display order to their Ctrl+N slot.
+ * Maps the rows in navList display order to their Ctrl+N slot: a session's id, or a huddle's plan id.
  * Slots 1–9 → Ctrl+1..9; slot 0 → Ctrl+0 (position 10).
- * Skips non-session-card sessions and those in a grid window.
- * Delegates filtering to getOrderedSessionIds for a single ordering source.
+ * Skips non-session-card sessions and those in a grid window. Ctrl+Tab goes by getOrderedSessionIds,
+ * which has no huddles: it moves between terminals, and a huddle has none of its own.
  */
 export function buildSessionShortcutMap(
   navList: NavItem[],
   gridSessionIds: Set<string>,
 ): Map<string, number> {
-  const ordered = getOrderedSessionIds(navList, gridSessionIds);
+  const sessionIds = new Set(getOrderedSessionIds(navList, gridSessionIds));
+  const ordered = navList.filter(item => item.type === 'huddle' || sessionIds.has(item.id)).map(item => item.id);
   const map = new Map<string, number>();
 
   for (let pos = 0; pos < Math.min(ordered.length, SLOT_COUNT); pos++) {

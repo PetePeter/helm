@@ -147,9 +147,10 @@ export function watchNavListRebuild(
 ): () => void {
   // Keyed on the nav item sequence, not the array: the derivation produces a
   // fresh array on every session field change, and focus only moves when the
-  // order or membership of the list actually changes.
+  // order or membership of the list actually changes. A huddle's workers are
+  // part of it: the focus must know who is left when the huddle ends.
   return watch(
-    () => sessionsState.navList.map(item => `${item.type}:${item.id}`).join('|'),
+    () => sessionsState.navList.map(item => `${item.type}:${item.id}:${item.sessionIds?.join(',') ?? ''}`).join('|'),
     () => {
       try { onRebuilt(); } catch { /* store may not be initialized yet */ }
     },

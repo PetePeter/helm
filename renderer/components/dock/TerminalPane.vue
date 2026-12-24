@@ -80,7 +80,7 @@ if (borrowed) {
     getEscProtectionEnabled: () => configClient.configGetEscProtectionEnabled(),
   });
 }
-defineExpose({ focus: () => guest?.focus() });
+defineExpose({ focus: () => guest?.focus(), missing });
 
 function setContainer(el: unknown): void {
   const container = (el as HTMLElement | null) ?? null;

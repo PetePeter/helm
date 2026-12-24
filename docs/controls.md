@@ -60,7 +60,7 @@ The same flag the `session_set_locked` MCP tool writes.
 
 | Input | Action |
 |-------|--------|
-| Mouse wheel over the local Session List | Move one visible row per notch using the same navigation as D-pad Up/Down; small touchpad deltas accumulate. The focused row stays in view and session rows are auto-selected |
+| Mouse wheel over the local Session List | Move one visible row per notch using the same navigation as D-pad Up/Down; small touchpad deltas accumulate. The focused row stays in view and session rows are auto-selected. A [huddle](plan-chat.md#a-huddle-in-the-session-list) is one stop and is not opened by passing it: A, Enter or a click does that |
 
 ## Keyboard
 
@@ -80,7 +80,7 @@ The same flag the `session_set_locked` MCP tool writes.
 | Ctrl+Home / Ctrl+End | Chat pane: jump to the oldest / newest message, also while typing; plain Home/End do the same when focus is outside the composer |
 | Ctrl+Shift+<pane letter> twice (within 500 ms) | Collapse that pane's tab group, like double-clicking its tab |
 | Ctrl+Shift+N | Open the machine-first Quick Spawn picker |
-| Ctrl+Shift+W | Close the active session; works while typing and with Terminal hidden |
+| Ctrl+Shift+W | Close the active session; works while typing and with Terminal hidden. Does nothing while the Session List has a huddle selected |
 | Ctrl+Shift+R | Rename the active session; works while typing |
 | Ctrl+Shift+B | Clear notifications for the active session; works while typing |
 | Ctrl+Tab / Ctrl+Shift+Tab | Cycle the selected session forward/back (also from inside a text field). Moves the session spine only — the focused pane stays put and re-points at the new session |

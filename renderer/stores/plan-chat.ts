@@ -3,7 +3,7 @@
  * tab a plan opens on. It outlives the view, so closing a plan loses nothing.
  */
 import { defineStore } from 'pinia';
-import { reactive, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import type { PlanChatTargetInput } from '../../src/types/plan-chat.js';
 
 export type PlanEditorTab = 'details' | 'conversation';
@@ -40,7 +40,10 @@ export const usePlanChatStore = defineStore('plan-chat', () => {
   const drafts = reactive(new Map<string, string>());
   /** The message a failed send was about, so that sending it again is a retry and not a second message. */
   const unsent = new Map<string, { requestId: string; target: PlanChatTargetInput; text: string }>();
-  const tab = ref<PlanEditorTab>(readTab());
+  const rememberedTab = ref<PlanEditorTab>(readTab());
+  /** Set while an editor is open that was asked for one tab; it leaves the user's own choice alone. */
+  const openTab = ref<PlanEditorTab | null>(null);
+  const tab = computed(() => openTab.value ?? rememberedTab.value);
 
   function targetFor(planId: string): PlanChatTargetInput {
     return targets.get(planId) ?? EVERYONE;
@@ -75,9 +78,14 @@ export const usePlanChatStore = defineStore('plan-chat', () => {
   }
 
   function setTab(next: PlanEditorTab): void {
-    tab.value = next;
+    openTab.value = null;
+    rememberedTab.value = next;
     save(TAB_KEY, next);
   }
 
-  return { tab, setTab, targetFor, setTarget, draftFor, setDraft, requestIdFor, markSent };
+  /** The next plan opens on its conversation, whatever tab is remembered. */
+  function openOnConversation(): void { openTab.value = 'conversation'; }
+  function endOpenTab(): void { openTab.value = null; }
+
+  return { tab, setTab, openOnConversation, endOpenTab, targetFor, setTarget, draftFor, setDraft, requestIdFor, markSent };
 });

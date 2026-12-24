@@ -8,9 +8,8 @@ import type { SessionInfo } from '../types/session.js';
 import type { PlanItem } from '../types/plan.js';
 import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID, SEQUENCE_MANAGER_ROLE_ID } from './role-manager.js';
 import { samePath, worktreeRoot } from './factory-git.js';
-import { huddleWorkers } from './huddle-members.js';
 import { huddleRequestNodes } from './huddle-requests.js';
-import { planHuddle } from './plan-huddle.js';
+import { huddleRecords } from './plan-huddle.js';
 import { factoryEvents } from './factory-event-log.js';
 import { worstFactoryCap, type FactoryCap } from './quota-cap.js';
 
@@ -86,19 +85,19 @@ function nodeFor(factory: Factory, source: FactoryStatusSource): FactoryNode {
   };
 }
 
-/** Every huddle has a joined worker, so those lead to the plans. */
+/** The huddles this factory's members are in, with who asked for them. */
 function huddlesOf(members: readonly SessionInfo[], source: FactoryStatusSource): { huddles?: FactoryHuddle[] } {
-  const plans = new Set(members.filter(s => s.factoryLeadBranch).map(s => source.planOf(s.id)).filter((plan): plan is PlanItem => !!plan));
+  const ids = new Set(members.map(s => s.id));
   const nameOf = (id: string) => source.sessions.find(s => s.id === id)?.name;
-  const huddles = [...plans].flatMap((plan): FactoryHuddle[] => {
-    const workers = huddleWorkers(planHuddle(plan, id => source.sessions.find(s => s.id === id)).members);
-    if (!workers.length) return [];
-    const reason = plan.huddle;
-    return [{
-      planId: plan.id, plan: plan.humanId ?? plan.id, lead: workers[0]!.name, workers: workers.length,
-      ...(reason ? { askedBy: nameOf(reason.askedBy) ?? reason.name, why: reason.why } : {}),
-    }];
-  });
+  const huddles = huddleRecords(source.sessions, source.planOf)
+    .filter(huddle => huddle.sessionIds.some(id => ids.has(id)))
+    .map((huddle): FactoryHuddle => {
+      const reason = source.planOf(huddle.sessionIds[0]!)?.huddle;
+      return {
+        ...huddle, lead: nameOf(huddle.sessionIds[0]!) ?? '', workers: huddle.sessionIds.length,
+        ...(reason ? { askedBy: nameOf(reason.askedBy) ?? reason.name, why: reason.why } : {}),
+      };
+    });
   return huddles.length ? { huddles } : {};
 }
 

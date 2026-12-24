@@ -36,6 +36,8 @@ function errorMessage(error: unknown): string {
 export const useChatStore = defineStore('chat', () => {
   const entriesBySession = reactive(new Map<string, ChatJournalEntry[]>());
   const readThroughBySession = reactive(new Map<string, number>());
+  /** "planId sessionId" -> the last of the session's answers in that plan's conversation the user has seen there. */
+  const readInPlan = reactive(new Map<string, number>());
   const localTurnsBySession = reactive(new Map<string, ChatThreadMessage[]>());
   const sendTailsBySession = new Map<string, Promise<void>>();
   const draftsBySession = reactive(new Map<string, string>());
@@ -49,6 +51,7 @@ export const useChatStore = defineStore('chat', () => {
   let generation = 0;
   let startCount = 0;
   let viewedSessionId: string | null = null;
+  let viewedPlanId: string | null = null;
 
   function journalEntriesFor(sessionId: string): ChatJournalEntry[] {
     return entriesBySession.get(sessionId) ?? [];
@@ -73,11 +76,26 @@ export const useChatStore = defineStore('chat', () => {
     if (sessionId) markRead(sessionId);
   }
 
+  function markReadInPlan({ seq, record }: ChatJournalEntry): void {
+    const key = `${record.planId} ${record.sessionId}`;
+    if (seq > (readInPlan.get(key) ?? 0)) readInPlan.set(key, seq);
+  }
+
+  /** The user looks at a plan's conversation: the answers in it are read, the sessions' other messages are not. */
+  function setViewedPlan(planId: string | null): void {
+    viewedPlanId = planId;
+    if (!planId) return;
+    for (const entries of entriesBySession.values()) {
+      for (const entry of entries) if (entry.record.planId === planId) markReadInPlan(entry);
+    }
+  }
+
   function unreadCountFor(sessionId: string): number {
     const readThrough = readThroughBySession.get(sessionId);
     if (readThrough === undefined) return 0;
     return journalEntriesFor(sessionId).filter(({ seq, record }) =>
-      seq > readThrough && !record.originId && !record.kind,
+      seq > readThrough && !record.originId && !record.kind
+        && !(record.planId && seq <= (readInPlan.get(`${record.planId} ${sessionId}`) ?? 0)),
     ).length;
   }
 
@@ -95,6 +113,7 @@ export const useChatStore = defineStore('chat', () => {
     entriesBySession.set(sessionId, next);
 
     if (viewedSessionId === sessionId) advanceReadThrough(sessionId, entry.seq);
+    if (viewedPlanId && entry.record.planId === viewedPlanId) markReadInPlan(entry);
 
     if (originId) {
       const localTurns = localTurnsBySession.get(sessionId) ?? [];
@@ -309,6 +328,7 @@ export const useChatStore = defineStore('chat', () => {
     messagesFor,
     unreadCountFor,
     setViewedSession,
+    setViewedPlan,
     draftFor,
     setDraft,
     attachmentFor,

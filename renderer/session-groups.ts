@@ -11,6 +11,7 @@ import { isHidden } from './hidden-sessions.js';
 import type { LegacySessionPreviewMode, SessionPreviewLines } from './session-preview-lines.js';
 import type { FactoryNode } from '../src/types/factory.js';
 import { buildFactoryGroups, claimedFactorySessionIds, type FactoryGroupInfo } from './factory/factory-list.js';
+import { listEntries } from './factory/huddle-list.js';
 import { compareNames } from './utils/sort-by-name.js';
 
 // ============================================================================
@@ -42,13 +43,18 @@ export interface SessionGroup {
   color?: string;
 }
 
-/** 'operator' is the pinned Helm section — first in the list, outside every group. */
-export type NavItemType = 'operator' | 'group-header' | 'session-card';
+/**
+ * 'operator' is the pinned Helm section — first in the list, outside every group.
+ * 'huddle' stands for several sessions, so nothing may treat it as one: check for 'session-card' first.
+ */
+export type NavItemType = 'operator' | 'group-header' | 'session-card' | 'huddle';
 
 export interface NavItem {
   type: NavItemType;
-  /** For group-header: dirPath. For session-card / operator: session id. */
+  /** For group-header: dirPath. For session-card / operator: session id. For huddle: plan id. */
   id: string;
+  /** Huddle only: its workers, the lead first. */
+  sessionIds?: string[];
   /** Index of the group this item belongs to; -1 for operator and peer-owned rows. */
   groupIndex: number;
 }
@@ -287,8 +293,10 @@ export function buildFlatNavList(
     if (group.sessions.length === 0 && group.kind !== 'runtime' && group.kind !== 'factory' && !group.totalSessionCount) continue;
     items.push({ type: 'group-header', id: group.dirPath, groupIndex: gi });
     if (!group.collapsed) {
-      for (const session of group.sessions) {
-        items.push({ type: 'session-card', id: session.id, groupIndex: gi });
+      for (const entry of listEntries(group.sessions, group.factory?.huddles)) {
+        items.push(entry.kind === 'huddle'
+          ? { type: 'huddle', id: entry.huddle.planId, sessionIds: entry.huddle.sessions.map(session => session.id), groupIndex: gi }
+          : { type: 'session-card', id: entry.session.id, groupIndex: gi });
       }
     }
   }
@@ -299,11 +307,11 @@ export function buildFlatNavList(
 }
 
 /**
- * Find the nav list index for a given session id.
+ * Find the nav list index for a given session id; a huddle's worker is found at the huddle.
  * Returns -1 if not found (e.g. in a collapsed group).
  */
 export function findNavIndexBySessionId(navList: NavItem[], sessionId: string): number {
-  return navList.findIndex(item => isSessionNavItem(item) && item.id === sessionId);
+  return navList.findIndex(item => isSessionNavItem(item) ? item.id === sessionId : !!item.sessionIds?.includes(sessionId));
 }
 
 /** A nav item that stands for one session: a card, or the pinned operator. */
@@ -315,6 +323,12 @@ export function isSessionNavItem(item: NavItem): boolean {
 export interface FocusedNavItem {
   id: string;
   type: string;
+  /** Huddle only: its workers, so the focus finds the one that is left when the huddle ends. */
+  sessionIds?: string[];
+}
+
+export function navItemIdentity(item: NavItem): FocusedNavItem {
+  return { id: item.id, type: item.type, ...(item.sessionIds ? { sessionIds: item.sessionIds } : {}) };
 }
 
 /**

@@ -20,6 +20,7 @@
 
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
+import type { HuddleRecord } from '../types/factory.js';
 import type { ScheduledTask } from '../types/scheduled-task.js';
 import { scheduledSessionIds } from './scheduled-task-indicator.js';
 
@@ -55,6 +56,14 @@ export interface SessionSchedulerFeedSource {
   listTasks(): readonly ScheduledTask[];
 }
 
+/** What can start, end or change a huddle: the plans, and the sessions on them. */
+export interface SessionHuddleFeedSource {
+  on?(event: string, handler: () => void): unknown;
+  off?(event: string, handler: () => void): unknown;
+}
+
+const HUDDLE_EVENTS = ['plan:changed', 'session:added', 'session:updated', 'session:removed'] as const;
+
 export interface SessionChangeFeedOptions {
   /** Identifies this process's sequence. Injected so tests can name it. */
   epoch?: string;
@@ -83,6 +92,8 @@ export class SessionChangeFeed extends EventEmitter {
   }>();
   private readonly todoSources = new Map<SessionTodoFeedSource, (event: { sessionId: string }) => void>();
   private readonly schedulerSources = new Map<SessionSchedulerFeedSource, () => void>();
+
+  private detachHuddles: (() => void) | null = null;
 
   constructor(options: SessionChangeFeedOptions = {}) {
     super();
@@ -158,11 +169,40 @@ export class SessionChangeFeed extends EventEmitter {
     this.schedulerSources.delete(source);
   }
 
+  /**
+   * Follow the huddles. Every worker's row carries the whole record, so one that joins, leaves or
+   * takes over the lead moves the rows of all the others too.
+   */
+  attachHuddles(sources: readonly SessionHuddleFeedSource[], list: () => readonly HuddleRecord[]): void {
+    this.detachHuddles?.();
+    const byPlan = () => new Map(list().map(huddle => [huddle.planId, { ids: huddle.sessionIds, key: JSON.stringify(huddle) }]));
+    // Empty at first: the profile's sessions may not be loaded yet, and moving a row too often costs nothing.
+    let held: ReturnType<typeof byPlan> = new Map();
+    const handler = () => {
+      const next = byPlan();
+      const before = held;
+      held = next;
+      for (const planId of new Set([...before.keys(), ...next.keys()])) {
+        const was = before.get(planId);
+        const is = next.get(planId);
+        if (was?.key === is?.key) continue;
+        // A worker that closed is a removal; touching it would bring its row back.
+        for (const id of new Set([...was?.ids ?? [], ...is?.ids ?? []])) if (!this.removedAt.has(id)) this.touch(id);
+      }
+    };
+    for (const source of sources) for (const event of HUDDLE_EVENTS) source.on?.(event, handler);
+    this.detachHuddles = () => {
+      for (const source of sources) for (const event of HUDDLE_EVENTS) source.off?.(event, handler);
+      this.detachHuddles = null;
+    };
+  }
+
   /** Release every source and listener when the owning runtime is disposed. */
   dispose(): void {
     for (const source of this.sources.keys()) this.detach(source);
     for (const source of this.todoSources.keys()) this.detachTodos(source);
     for (const source of this.schedulerSources.keys()) this.detachScheduler(source);
+    this.detachHuddles?.();
     this.removeAllListeners();
     this.changedAt.clear();
     this.removedAt.clear();

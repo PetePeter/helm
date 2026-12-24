@@ -577,6 +577,7 @@ export function registerIPCHandlers(
     factoryManager: activeRuntime.factoryManager,
     roleManager: activeRuntime.roleManager,
     sessionManager,
+    planManager: activeRuntime.planManager,
     getService: () => activeHelmControlService,
     windowManager,
     onActiveProfileChanged: listener => { activeRuntimeView.onSelect(listener); },

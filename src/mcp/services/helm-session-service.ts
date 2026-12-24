@@ -24,7 +24,7 @@ import { peerIdFromProxySessionId } from '../peer/proxy-identity.js';
 import { deviceIdFromMobileSessionId } from '../../mobile/mobile-identity.js';
 import { keepWarmFor } from '../../session/keep-warmer.js';
 import { applyKeepWarmOnSpawn } from '../../session/factory-keep-warm.js';
-import type { Factory } from '../../types/factory.js';
+import type { Factory, HuddleRecord } from '../../types/factory.js';
 import { resolveSessionContextSize, type ApiSessionContextSize, type SessionContextSize } from '../../session/context-size.js';
 import { contextLevel, factoryContextLimitsFor, resolveContextLimits } from '../../session/context-limits.js';
 import { describeQuotaUsage, type SessionQuotaUsageSnapshot } from '../../session/quota-usage.js';
@@ -183,6 +183,12 @@ export class HelmSessionService {
     this.factoryNameLookup = lookup;
   }
   private factoryNameLookup: ((factoryId: string) => string | undefined) | null = null;
+
+  /** Late-bound: the huddles at work, for the `huddle` field on each of their workers' rows. */
+  setHuddlesLookup(lookup: () => HuddleRecord[]): void {
+    this.huddlesLookup = lookup;
+  }
+  private huddlesLookup: (() => HuddleRecord[]) | null = null;
   /** The factory a new member joins, for its keep-warm toggles. */
   setFactoryLookup(lookup: (factoryId: string) => Factory | null): void {
     this.factoryLookup = lookup;
@@ -740,6 +746,8 @@ export class HelmSessionService {
     if (!session.factoryId) return {};
     const parent = session.createdBySessionId ? this.sessionManager.getSession(session.createdBySessionId) : null;
     const factoryName = this.factoryNameLookup?.(session.factoryId);
+    // Only a worker with a branch can be in one, so the other rows never look.
+    const huddle = session.factoryBranch ? this.huddlesLookup?.().find(item => item.sessionIds.includes(session.id)) : undefined;
     return {
       factoryId: session.factoryId,
       ...(factoryName ? { factoryName } : {}),
@@ -747,6 +755,7 @@ export class HelmSessionService {
       ...(parent?.factoryId === session.factoryId ? { parentSessionId: parent.id } : {}),
       ...(session.roleEnforcement ? { roleEnforcement: session.roleEnforcement } : {}),
       ...(session.surfaced ? { surfaced: true } : {}),
+      ...(huddle ? { huddle } : {}),
     };
   }
 

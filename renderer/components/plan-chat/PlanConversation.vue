@@ -1,18 +1,25 @@
 <script setup lang="ts">
 /** Talk to a plan: who is on it, the conversation, and its notebook (docs/plan-chat.md). */
-import { computed, nextTick, ref, toRef } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, ref, toRef, watch } from 'vue';
 import AppButton from '../common/AppButton.vue';
 import EmptyState from '../common/EmptyState.vue';
 import HuddleReason from '../common/HuddleReason.vue';
 import TerminalPane from '../dock/TerminalPane.vue';
 import PillTabs from '../settings/primitives/PillTabs.vue';
 import PlanChatComposer from './PlanChatComposer.vue';
-import PlanChatMembers from './PlanChatMembers.vue';
+import PlanChatMembers, { type MemberAction } from './PlanChatMembers.vue';
 import PlanChatThread from './PlanChatThread.vue';
 import PlanNotebook from './PlanNotebook.vue';
 import { usePlanChat } from '../../composables/usePlanChat.js';
-import { huddleText, type PlanClaims } from '../../plans/plan-team.js';
+import { huddleText, nameBesideTitle, type PlanClaims } from '../../plans/plan-team.js';
 import { state } from '../../state.js';
+import { HELM_PANE_CONTEXT } from '../../dock-pane-context.js';
+import { getFactoryNavigator } from '../../factory/factory-navigator.js';
+import { useFlashAttention } from '../../composables/useFlashAttention.js';
+import { useChatStore } from '../../stores/chat.js';
+import { hideItemEditor } from '../../stores/item-editor-registry.js';
+import { useLlmNotificationsStore } from '../../stores/llmNotifications.js';
+import { closeConfirm, contextMenu, formModal, showSessionMenu } from '../../stores/modal-bridge.js';
 import { getTerminalManager } from '../../runtime/terminal-provider.js';
 
 /** `claims`: who is on the plan and who asked for its huddle, kept current by the plan editor. */
@@ -31,22 +38,70 @@ const tab = ref<string>('chat');
 const hasTerminals = getTerminalManager() !== null;
 
 const pickedSession = computed(() => target.value.kind === 'session' ? target.value.sessionId : null);
+/** Apart from the recipient: a session that leaves the plan but still runs keeps its terminal here until the user looks away. */
+const shownTerminal = ref<string | null>(null);
+watch([pickedSession, tab, () => props.planId, () => terminal.value?.missing === true], ([picked, view, planId, missing], [, , previousPlan]) => {
+  if (picked || view !== 'terminal' || planId !== previousPlan || missing) shownTerminal.value = picked;
+}, { immediate: true });
+const shownMembers = computed(() => members.value.map((member) => ({ ...member, name: nameBesideTitle(member.name, plan.value?.title ?? '') })));
 const teamText = computed(() => {
   const count = members.value.length;
   if (count === 0) return 'Nobody on it';
   return huddleText(props.claims, state.sessions) ?? (count === 1 ? '1 session' : `${count} sessions`);
 });
 
+const paneContext = inject(HELM_PANE_CONTEXT, null);
+const chatStore = useChatStore();
+const notifications = useLlmNotificationsStore();
+const flashAttention = useFlashAttention();
+
+// What is on screen here is read, in every worker's count; their other messages are not.
+watch(() => tab.value === 'chat' ? props.planId : null, (planId) => chatStore.setViewedPlan(planId), { immediate: true });
+onBeforeUnmount(() => chatStore.setViewedPlan(null));
+
+function actOnMember(action: MemberAction, sessionId: string): void {
+  switch (action) {
+    case 'terminal':
+      tab.value = 'terminal';
+      return;
+    case 'chat':
+      hideItemEditor();
+      void getFactoryNavigator()?.openSession(sessionId, 'chat');
+      return;
+    case 'artifacts':
+      hideItemEditor();
+      paneContext?.showArtifactsForSession(sessionId);
+      return;
+    case 'cancelSchedule':
+      void paneContext?.sidebar?.onCancelSchedule(sessionId);
+      return;
+    case 'close':
+      paneContext?.sidebar?.onRequestClose(sessionId, members.value.find((member) => member.sessionId === sessionId)?.name ?? sessionId);
+  }
+}
+
 function pickMember(sessionId: string): void {
+  flashAttention.clear(sessionId);
   chat.setTarget({ kind: 'session', sessionId });
   if (tab.value === 'terminal') terminal.value?.focus();
   else composer.value?.focus();
 }
 
+function focusTab(): void {
+  main.value?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+}
+
+// A worker's menu and dialogs give the focus to nobody when they go, and then Esc would not close the plan editor.
+watch(() => contextMenu.visible || closeConfirm.visible || formModal.visible, async (open) => {
+  if (open) return;
+  await nextTick();
+  if (document.activeElement === document.body) focusTab();
+}, { flush: 'post' });
+
 /** Gamepad B inside the terminal steps out of it. False when the focus is elsewhere. */
 function leaveTerminal(): boolean {
   if (tab.value !== 'terminal' || !main.value?.querySelector('.terminal-container')?.contains(document.activeElement)) return false;
-  main.value.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+  focusTab();
   return true;
 }
 defineExpose({ leaveTerminal });
@@ -75,16 +130,26 @@ async function send(): Promise<void> {
       <div class="plan-conversation__columns">
         <div class="plan-conversation__column plan-conversation__column--members">
           <h3 class="plan-conversation__bar">On this plan</h3>
-          <PlanChatMembers :members="members" :open="plan.open" :selected-id="pickedSession" @pick="pickMember" />
+          <PlanChatMembers
+            :members="shownMembers"
+            :open="plan.open"
+            :selected-id="pickedSession"
+            :local="hasTerminals"
+            @pick="pickMember"
+            @act="actOnMember"
+            @menu="showSessionMenu"
+            @dismiss="notifications.dismiss"
+            @dismiss-all="notifications.dismissSession"
+          />
         </div>
         <div ref="main" class="plan-conversation__column plan-conversation__column--main">
           <div class="plan-conversation__bar plan-conversation__bar--tabs"><PillTabs v-model="tab" :tabs="TABS" /></div>
           <p v-if="readError" class="plan-conversation__error" role="alert">Not up to date: {{ readError }}</p>
           <template v-if="tab === 'terminal'">
             <EmptyState v-if="!hasTerminals" class="plan-conversation__empty" title="No terminals in this window" hint="Open this plan in the main window to see the terminal." />
-            <EmptyState v-else-if="!pickedSession" class="plan-conversation__empty" title="Nobody picked" hint="Pick a session to see its terminal." />
+            <EmptyState v-else-if="!shownTerminal" class="plan-conversation__empty" title="Nobody picked" hint="Pick a session to see its terminal." />
             <!-- Its keys are the session's: none may reach the plan editor around it. -->
-            <TerminalPane v-else ref="terminal" :session-id="pickedSession" @keydown.stop />
+            <TerminalPane v-else ref="terminal" :session-id="shownTerminal" @keydown.stop />
           </template>
           <template v-else>
             <EmptyState v-if="!entries.length" class="plan-conversation__empty" title="No messages yet" :hint="plan.open ? 'Write to everyone, ask a question, or pick one session.' : undefined" />
@@ -93,7 +158,7 @@ async function send(): Promise<void> {
               v-if="plan.open"
               ref="composer"
               v-model:draft="draft"
-              :members="members"
+              :members="shownMembers"
               :target="target"
               :sending="sending"
               :error="sendError"
@@ -134,6 +199,6 @@ async function send(): Promise<void> {
   .plan-conversation__columns { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) minmax(0, 30%); }
   .plan-conversation__column { border-right: 0; border-bottom: 1px solid var(--border); }
   .plan-conversation__column--members :deep(.plan-chat-members) { flex-direction: row; }
-  .plan-conversation__column--members :deep(.plan-chat-member) { width: 170px; }
+  .plan-conversation__column--members :deep(.plan-chat-member-box) { width: 170px; }
 }
 </style>

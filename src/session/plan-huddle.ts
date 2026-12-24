@@ -3,9 +3,11 @@
  * list of claiming sessions, and the first of them leads; nothing else records it, so the plan card, the
  * factory and the plan's chat cannot disagree.
  */
+import type { HuddleRecord } from '../types/factory.js';
 import type { PlanItem } from '../types/plan.js';
 import type { SessionInfo } from '../types/session.js';
 import { branchExists, branchTip, describePaths, git, isAncestor, isLanded, localBranches } from './factory-git.js';
+import { huddleWorkers } from './huddle-members.js';
 import { normalizePlanClaims } from './plan-persistence.js';
 
 /** The lead included. */
@@ -24,6 +26,18 @@ export function planHuddle(plan: PlanItem, getSession: (sessionId: string) => Se
     .map(claim => getSession(claim.sessionId))
     .filter((session): session is SessionInfo => !!session);
   return { lead: members[0] ?? null, members };
+}
+
+/**
+ * Every huddle at work among `sessions`. Each has a joined worker, so those lead to the plans, and without
+ * one this costs a single pass over the sessions.
+ */
+export function huddleRecords(sessions: readonly SessionInfo[], planOf: (sessionId: string) => PlanItem | null): HuddleRecord[] {
+  const plans = new Set(sessions.filter(s => s.factoryLeadBranch).map(s => planOf(s.id)).filter((plan): plan is PlanItem => !!plan));
+  return [...plans].flatMap((plan): HuddleRecord[] => {
+    const workers = huddleWorkers(planHuddle(plan, id => sessions.find(s => s.id === id)).members);
+    return workers.length ? [{ planId: plan.id, plan: plan.humanId ?? plan.id, title: plan.title, sessionIds: workers.map(w => w.id) }] : [];
+  });
 }
 
 /**

@@ -4,7 +4,7 @@ import AppButton from '../common/AppButton.vue';
  * ItemEditor.vue — The one large overlay editor for plan items
  * (session plan chip, planner list, canvas, + Add): fields left, body right.
  */
-import { ref, computed, watch, nextTick, toRef } from 'vue';
+import { ref, computed, watch, nextTick, onBeforeUnmount, toRef } from 'vue';
 import type { PlanStatus } from '../../../src/types/plan.js';
 import type { PlanAttachment } from '../../../src/types/plan-attachment.js';
 import { formatDateTime } from '../../utils/date-format.js';
@@ -226,6 +226,8 @@ watch([label, text, status, stateInfo, type, size], () => {
   if (saveStatus.value === 'clean' || saveStatus.value === 'saved') saveStatus.value = 'unsaved';
   scheduleAutoSave();
 }, { flush: 'post' });
+
+onBeforeUnmount(() => planChat.endOpenTab());
 
 function selectTab(next: PlanEditorTab): void {
   planChat.setTab(next);

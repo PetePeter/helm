@@ -182,11 +182,22 @@ export interface FactoryHuddleRequest {
   at: number;
 }
 
-/** A plan several workers are on. `askedBy` and `why` are absent when the manager started it unasked. */
-export interface FactoryHuddle {
+/**
+ * A huddle as a session list shows it: one item for all its workers. The desktop has it in the factory
+ * status, the phone on each worker's session row. It exists only while two or more workers are on the plan.
+ */
+export interface HuddleRecord {
   planId: string;
   /** The plan's P-id. */
   plan: string;
+  /** The plan's title. */
+  title: string;
+  /** Its workers, the lead first. */
+  sessionIds: string[];
+}
+
+/** A plan several workers are on. `askedBy` and `why` are absent when the manager started it unasked. */
+export interface FactoryHuddle extends HuddleRecord {
   /** Name of the worker that leads. */
   lead: string;
   /** The lead included. */

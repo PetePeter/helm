@@ -86,6 +86,7 @@ import {
   PANE_TERMINAL,
 } from './dock-types.js';
 import { confirmCloseSessionById, setSessionLocked, setSessionHidden, setSessionFrozen, setSessionKeepWarm, NAVIGATION_KEY_BUTTONS } from './screens/sessions.js';
+import { huddleHasKeys, openHuddle } from './plans/huddle-item.js';
 import { startRename } from './sidebar/session-services.js';
 
 // Sidebar components
@@ -570,6 +571,13 @@ const keyHandlerCleanups: Array<() => void> = [];
 let uninstallKeyRouter: (() => void) | null = null;
 
 
+/** Keys for "the session" do nothing while the list has a huddle selected; the toast says where to go instead. */
+function blockedByHuddle(): boolean {
+  if (!huddleHasKeys(dockWorkspace.focusedPaneId.value)) return false;
+  addToast({ message: 'A huddle is several sessions. Open it and pick a worker first.', type: 'info' });
+  return true;
+}
+
 /**
  * Workspace keys, owned by the router.
  *
@@ -591,11 +599,15 @@ const workspaceKeyHandlers = createWorkspaceKeyHandlers({
   cycleSession: (direction) => { cycleActiveSession(direction); },
   jumpToSession: (slot) => {
     for (const [sessionId, assignedSlot] of sessionsScreenStore.sessionShortcutMap) {
-      if (assignedSlot === slot) { void dockAwareNavigation.navigateToSession(sessionId); return true; }
+      if (assignedSlot !== slot) continue;
+      if (sessionsState.navList.some(item => item.type === 'huddle' && item.id === sessionId)) void openHuddle(sessionId);
+      else void dockAwareNavigation.navigateToSession(sessionId);
+      return true;
     }
     return false;
   },
   fireChipAction: (slot) => {
+    if (blockedByHuddle()) return true;
     const action = chipBarStore.actions[slotToIndex(slot)];
     if (!action) return false;
     void chipBarStore.triggerAction(action.sequence);
@@ -606,6 +618,7 @@ const workspaceKeyHandlers = createWorkspaceKeyHandlers({
     openQuickSpawn((cliType, machineId) => { void onSpawn(cliType, machineId); }, undefined, true);
   },
   closeActiveSession: () => {
+    if (blockedByHuddle()) return;
     if (state.activeSessionId) confirmCloseSessionById(state.activeSessionId, doCloseSession);
   },
 });
