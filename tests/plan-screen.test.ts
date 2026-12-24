@@ -161,6 +161,7 @@ describe('plan screen bridge', () => {
 
     (window as any).gamepadCli = {
       planList: mockPlanList,
+      planGetItem: async (id: string) => (await mockPlanList()).find((item: { id: string }) => item.id === id) ?? null,
       planDeps: mockPlanDeps,
       planUpdate: mockPlanUpdate,
       planDelete: mockPlanDelete,
@@ -332,7 +333,6 @@ describe('plan screen bridge', () => {
     expect(mockPlanUpdate).toHaveBeenCalledWith('a', {
       title: 'Plan A updated',
       description: 'Still editing A',
-      status: 'planning',
     });
     expect(mockPlanSetState).toHaveBeenCalledWith('a', 'planning', undefined);
   });

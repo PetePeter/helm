@@ -55,13 +55,15 @@ describe('ItemEditor', () => {
       const w = mountPlan(onSave);
       await w.find('textarea').setValue('Edited details');
       await w.find('textarea').trigger('keydown', { key: 'Escape' });
-      expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ description: 'Edited details' }));
+      await flushPromises();
+      expect(onSave).toHaveBeenCalledWith({ description: 'Edited details' });
       expect(w.emitted('close')).toHaveLength(1);
       w.unmount();
     });
   });
 
-  it('emits undefined type when clearing a plan type', async () => {
+  it('saves only the cleared type, as an explicit undefined', async () => {
+    const onSave = vi.fn();
     const w = mount(ItemEditor, {
       props: {
         visible: true,
@@ -71,17 +73,19 @@ describe('ItemEditor', () => {
         initialText: 'Need details',
         planStatus: 'ready',
         planType: 'bug',
-        planCallbacks: { onSave: vi.fn(), onDelete: vi.fn() },
+        planCallbacks: { onSave, onDelete: vi.fn() },
       },
     });
 
     await w.find('.item-editor-type-select').setValue('');
     await w.find('.item-editor-save').trigger('click');
 
-    expect(w.emitted('plan-save')?.[0][0]).toMatchObject({ type: undefined });
+    expect(onSave).toHaveBeenCalledExactlyOnceWith({ type: undefined });
+    expect(Object.keys(onSave.mock.calls[0][0])).toEqual(['type']);
   });
 
   it('keeps blocked plan saves in the editor until a blocker reason is entered', async () => {
+    const onSave = vi.fn();
     const w = mount(ItemEditor, {
       attachTo: document.body,
       props: {
@@ -91,14 +95,14 @@ describe('ItemEditor', () => {
         initialLabel: 'Plan task',
         initialText: 'Need details',
         planStatus: 'coding',
-        planCallbacks: { onSave: vi.fn(), onDelete: vi.fn() },
+        planCallbacks: { onSave, onDelete: vi.fn() },
       },
     });
 
     await w.find('.item-editor-status-select').setValue('blocked');
     await w.find('.item-editor-save').trigger('click');
 
-    expect(w.emitted('plan-save')).toBeUndefined();
+    expect(onSave).not.toHaveBeenCalled();
     expect(w.emitted('close')).toBeUndefined();
     expect(document.activeElement).toBe(w.find('.item-editor-plan-info').element);
 
@@ -106,6 +110,7 @@ describe('ItemEditor', () => {
   });
 
   it('keeps done plan saves in the editor until completion notes are entered', async () => {
+    const onSave = vi.fn();
     const w = mount(ItemEditor, {
       attachTo: document.body,
       props: {
@@ -115,21 +120,21 @@ describe('ItemEditor', () => {
         initialLabel: 'Plan task',
         initialText: 'Need details',
         planStatus: 'review',
-        planCallbacks: { onSave: vi.fn(), onDelete: vi.fn() },
+        planCallbacks: { onSave, onDelete: vi.fn() },
       },
     });
 
     await w.find('.item-editor-status-select').setValue('done');
     await w.find('.item-editor-save').trigger('click');
 
-    expect(w.emitted('plan-save')).toBeUndefined();
+    expect(onSave).not.toHaveBeenCalled();
     expect(w.emitted('close')).toBeUndefined();
     expect(document.activeElement).toBe(w.find('.item-editor-plan-info').element);
 
     await w.find('.item-editor-plan-info').setValue('Reviewed and completed');
     await w.find('.item-editor-save').trigger('click');
 
-    expect(w.emitted('plan-save')?.[0][0]).toMatchObject({
+    expect(onSave).toHaveBeenCalledWith({
       status: 'done',
       stateInfo: 'Reviewed and completed',
     });

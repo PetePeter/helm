@@ -1,11 +1,12 @@
 import { reactive, watch } from 'vue';
-import { isSettablePlanStatus, type PlanDependency, type PlanItem, type PlanSequence, type PlanStatus, type PlanType, type PlanSize } from '../../src/types/plan.js';
+import type { PlanDependency, PlanItem, PlanSequence } from '../../src/types/plan.js';
 import type { LayoutNode, LayoutResult } from './plan-layout.js';
 import { computeLayout } from './plan-layout.js';
 import { deliverPromptSequence } from '../sequence-delivery.js';
 import { navigatePlanList, planListState, type PlanListSource } from './plan-list-state.js';
 import { moveArchiveSelection, toggleArchiveRow } from './plan-archive-state.js';
 import { visibleIdsOf } from './plan-list-model.js';
+import { savePlanEdits, type PlanEdits, type PlanSaveError } from './plan-save.js';
 import { hidePlanDeleteConfirm, showPlanDeleteConfirm } from '../stores/modal-bridge.js';
 import { bulkCleanup, setBulkCleanupCallback } from '../stores/modal-bridge.js';
 import { state } from '../state.js';
@@ -63,7 +64,10 @@ const persistedPlanFilters = registerFilterPreference(
 );
 
 export interface PlanEditorCallbacks {
-  onSave: (updates: { title: string; description: string; status: PlanStatus; stateInfo?: string; type?: PlanType; size?: PlanSize }) => void | Promise<void>;
+  /** Resolves to why the save was refused, or undefined when it was saved. */
+  onSave: (edits: PlanEdits) => Promise<PlanSaveError>;
+  /** Open with Done preselected, as the user's own change. */
+  markDone?: boolean;
   onDelete: () => void | Promise<void>;
   onDone?: () => void | Promise<void>;
   onApply?: () => void | Promise<void>;
@@ -170,10 +174,6 @@ function getSelectedItem(): PlanItem | null {
   return planScreenState.selectedId
     ? planScreenState.items.find((item) => item.id === planScreenState.selectedId) ?? null
     : null;
-}
-
-function getPlanItemById(planId: string): PlanItem | null {
-  return planScreenState.items.find((item) => item.id === planId) ?? null;
 }
 
 function matchesFilters(item: PlanItem): boolean {
@@ -398,7 +398,7 @@ function openNodeEditor(item: PlanItem): void {
   const targetSessionId = resolvePlanTargetSessionId(item) ?? '';
 
   getWindowCallbacks().planEditorOpener?.(targetSessionId, item, {
-    onSave: (updates) => handleSave(item.id, updates),
+    onSave: (edits) => handleSave(item.id, edits),
     onDelete: () => requestDelete(item.id),
     onDone: item.status === 'coding' || item.status === 'review'
       ? () => openNodeCompletionEditor(item)
@@ -420,8 +420,9 @@ function openNodeCompletionEditor(item: PlanItem): void {
   planScreenState.selectedId = item.id;
   planScreenState.editingId = item.id;
   const targetSessionId = resolvePlanTargetSessionId(item) ?? '';
-  getWindowCallbacks().planEditorOpener?.(targetSessionId, { ...item, status: 'done', stateInfo: '' }, {
-    onSave: (updates) => handleSave(item.id, updates),
+  getWindowCallbacks().planEditorOpener?.(targetSessionId, item, {
+    markDone: true,
+    onSave: (edits) => handleSave(item.id, edits),
     onDelete: () => requestDelete(item.id),
     onApply: targetSessionId ? () => handleApplyFromCanvas(item) : undefined,
     onClose: () => { planScreenState.editingId = null; },
@@ -722,29 +723,14 @@ export function handlePlanScreenAction(button: string): boolean {
   return false;
 }
 
-async function handleSave(planId: string, updates: { title: string; description: string; status: PlanItem['status']; stateInfo?: string; type?: PlanType; size?: PlanSize }): Promise<void> {
-  const current = getPlanItemById(planId);
-  if (!current) return;
-  try {
-    await plansClient.planUpdate(planId, updates);
-    if (current && updates.status === 'done' && current.status !== 'done') {
-      if (current.status !== 'coding' && current.status !== 'review') {
-        showBriefNotice('Only coding or review plans can be marked done');
-        return;
-      }
-      await plansClient.planComplete(planId, updates.stateInfo);
-    } else if (current && updates.status !== 'done' && !(current.status === 'suggested' && updates.status === 'suggested')) {
-      const targetSessionId = resolvePlanTargetSessionId(current);
-      if (updates.status === 'coding' && !targetSessionId) {
-        showBriefNotice('Select or open a session in this directory before marking a plan as coding');
-        return;
-      }
-      if (isSettablePlanStatus(updates.status)) await plansClient.planSetState(planId, updates.status, updates.stateInfo);
-    }
-    await refreshCanvas();
-  } catch (err) {
-    console.error('[PlanScreen] Save failed:', err);
-  }
+async function handleSave(planId: string, edits: PlanEdits): Promise<PlanSaveError> {
+  const error = await savePlanEdits(planId, edits, (item, next) => (
+    next === 'coding' && !resolvePlanTargetSessionId(item)
+      ? 'Select or open a session in this directory before marking a plan as coding'
+      : undefined
+  ));
+  await refreshCanvas();
+  return error;
 }
 
 async function handleAcceptSuggestion(id: string): Promise<void> {

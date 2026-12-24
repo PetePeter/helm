@@ -51,10 +51,6 @@ export function useItemEditor() {
     closeItemEditor();
   }
 
-  async function onPlanSave(updates: { title: string; description: string; status: PlanStatus; stateInfo?: string; type?: PlanType; size?: PlanSize }): Promise<void> {
-    await itemEditorPlanCallbacks.value?.onSave?.(updates);
-  }
-
   function onPlanApply(): void {
     itemEditorPlanCallbacks.value?.onApply?.();
     closeItemEditor();
@@ -97,7 +93,6 @@ export function useItemEditor() {
     openPlanEditor,
     closeItemEditor,
     onItemEditorClose,
-    onPlanSave,
     onPlanApply,
     onPlanDone,
     onPlanDelete,

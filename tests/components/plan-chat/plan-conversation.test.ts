@@ -223,18 +223,18 @@ describe('plan editor tabs', () => {
 
   it('keeps unsaved details across the tabs, and sending never saves or closes the plan', async () => {
     const onSave = vi.fn();
+    (window as any).gamepadCli.planGetItem = async () => ({ id: 'p1', dirPath: 'd', title: 'Title', description: 'Body', status: 'coding' });
     wrapper = mount(ItemEditor, {
       attachTo: document.body,
-      // Blocked without a reason cannot be saved, so the edit has to survive as it is.
-      props: { visible: true, sessionId: '', planId: 'p1', initialLabel: 'Title', initialText: 'Body', planStatus: 'blocked', planCallbacks: { onSave, onDelete: () => {} } },
+      props: { visible: true, sessionId: '', planId: 'p1', initialLabel: 'Title', initialText: 'Body', planStatus: 'coding', planCallbacks: { onSave, onDelete: () => {} } },
     });
     await flushPromises();
     const tab = (name: string) => wrapper.findAll('[role="tab"]').find((el) => el.text() === name)!;
+    // Blocked without a reason cannot be saved, so the edit has to survive as it is.
+    await wrapper.get('.item-editor-status-select').setValue('blocked');
     expect(tab('Details').attributes('aria-selected')).toBe('true');
     await tab('Conversation').trigger('click');
     await flushPromises();
-    expect(wrapper.text()).not.toContain('Unsaved');
-
     await wrapper.get('.item-editor-label').setValue('Half-typed title');
     await type('Hi');
     await pressSend();
@@ -252,7 +252,7 @@ describe('plan editor tabs', () => {
     let planChanged = () => {};
     let huddle: object | undefined = { askedBy: 'a', name: 'Alpha', why: 'Two causes to check', at: 1 };
     Object.assign((window as any).gamepadCli, {
-      planGetItem: async () => ({ id: 'p1', dirPath: 'd', sessionClaims: members.map((m) => ({ sessionId: m.sessionId, claimedAt: 1 })), huddle }),
+      planGetItem: async () => ({ id: 'p1', dirPath: 'd', title: 'Title', description: 'Body', status: 'coding', sessionClaims: members.map((m) => ({ sessionId: m.sessionId, claimedAt: 1 })), huddle }),
       onPlanChanged: (callback: () => void) => { planChanged = callback; return () => {}; },
     });
     try {

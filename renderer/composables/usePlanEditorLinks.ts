@@ -5,10 +5,10 @@
  * canvas, + Add) that do not share loaded planner data, so it loads the
  * plan's own folder itself. Edits apply immediately through the same IPC the
  * canvas uses; the main process broadcasts plan changes, so every planner
- * view refreshes on its own. Who is on the plan follows those broadcasts here
- * too; the editable fields do not, so unsaved text is never overwritten.
+ * view refreshes on its own. The plan itself follows those broadcasts too, as
+ * `live`; the editor decides which of its fields may take the new value.
  */
-import { computed, onScopeDispose, ref, watch, type Ref } from 'vue';
+import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue';
 import type { PlanDependency, PlanItem, PlanSequence } from '../../src/types/plan.js';
 import { eventsClient, plansClient } from '../ipc/clients.js';
 import type { PlanClaims } from '../plans/plan-team.js';
@@ -19,9 +19,13 @@ export function usePlanEditorLinks(planId: Ref<string | null>, active: Ref<boole
   const sequences = ref<PlanSequence[]>([]);
   const sequenceId = ref<string | null>(null);
   const error = ref('');
-  const claims = ref<PlanClaims>({});
+  /** The plan as the main process has it, following changes made elsewhere. */
+  const live = shallowRef<PlanItem | null>(null);
+  /** Archived or deleted while open: nothing can be saved any more. */
+  const gone = ref(false);
+  const claims = computed<PlanClaims>(() => ({ sessionId: live.value?.sessionId, sessionClaims: live.value?.sessionClaims, huddle: live.value?.huddle }));
   let loadToken = 0;
-  let claimsToken = 0;
+  let planToken = 0;
 
   async function load(): Promise<void> {
     const id = planId.value;
@@ -46,14 +50,17 @@ export function usePlanEditorLinks(planId: Ref<string | null>, active: Ref<boole
     }
   }
 
-  async function loadClaims(): Promise<void> {
+  /** Read the plan as it is now. Resolves once `live` holds it, or a newer read has taken over. */
+  async function refreshPlan(): Promise<void> {
     const id = planId.value;
-    const token = ++claimsToken;
-    if (!id || !active.value) { claims.value = {}; return; }
+    const token = ++planToken;
+    if (!id || !active.value) return;
     try {
-      const item = await plansClient.planGetItem?.(id) as PlanItem | null;
-      if (token === claimsToken) claims.value = { sessionId: item?.sessionId, sessionClaims: item?.sessionClaims, huddle: item?.huddle };
-    } catch { /* keep the last known members */ }
+      const item = await plansClient.planGetItem?.(id) as PlanItem | null | undefined;
+      if (token !== planToken || item === undefined) return;
+      gone.value = !item || !!item.archivedAt;
+      if (item) live.value = item;
+    } catch { /* keep the last known plan */ }
   }
 
   const blockerIds = computed(() => new Set(deps.value.filter(d => d.toId === planId.value).map(d => d.fromId)));
@@ -96,9 +103,9 @@ export function usePlanEditorLinks(planId: Ref<string | null>, active: Ref<boole
     return run(() => plansClient.planRemoveDep?.(fromId, id), 'Could not remove blocker');
   }
 
-  watch([planId, active], () => { claims.value = {}; void load(); void loadClaims(); }, { immediate: true });
-  const offPlanChanged = eventsClient.onPlanChanged?.(() => { void loadClaims(); });
+  watch([planId, active], () => { live.value = null; gone.value = false; void load(); void refreshPlan(); }, { immediate: true });
+  const offPlanChanged = eventsClient.onPlanChanged?.(() => { void refreshPlan(); });
   onScopeDispose(() => offPlanChanged?.());
 
-  return { claims, sequences, sequenceId, blockers, blockerCandidates, error, setSequence, addBlocker, removeBlocker };
+  return { live, gone, refreshPlan, claims, sequences, sequenceId, blockers, blockerCandidates, error, setSequence, addBlocker, removeBlocker };
 }

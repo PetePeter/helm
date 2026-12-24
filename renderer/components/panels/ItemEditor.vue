@@ -12,6 +12,7 @@ import { getDisplayTitle } from '../../types.js';
 import { state } from '../../state.js';
 import { planMembers } from '../../plans/plan-team.js';
 import { PLAN_SIZES, PLAN_SIZE_EFFORT, type PlanSize } from '../../../src/types/plan.js';
+import { PLAN_GONE, type PlanEdits, type PlanSaveError } from '../../plans/plan-save.js';
 import PromptTextarea from '../common/PromptTextarea.vue';
 import PlanChip from '../chips/PlanChip.vue';
 import { attachmentsClient, dialogClient } from '../../ipc/clients.js';
@@ -21,7 +22,10 @@ import PlanConversation from '../plan-chat/PlanConversation.vue';
 import { usePlanChatStore, type PlanEditorTab } from '../../stores/plan-chat.js';
 
 export interface PlanCallbacks {
-  onSave: (updates: { title: string; description: string; status: PlanStatus; stateInfo?: string; type?: 'bug' | 'feature' | 'research'; size?: PlanSize }) => void;
+  /** Resolves to why the save was refused, or undefined when it was saved. */
+  onSave: (edits: PlanEdits) => Promise<PlanSaveError>;
+  /** Open with Done preselected, as the user's own change. */
+  markDone?: boolean;
   onDelete: () => void;
   onDone?: () => void;
   onApply?: () => void;
@@ -65,7 +69,6 @@ const props = withDefaults(defineProps<ItemEditorProps>(), {
 const emit = defineEmits<{
   'update:visible': [visible: boolean];
   close: [];
-  'plan-save': [updates: { title: string; description: string; status: PlanStatus; stateInfo?: string; type?: 'bug' | 'feature' | 'research'; size?: PlanSize }];
   'plan-apply': [];
   'plan-done': [];
   'plan-delete': [];
@@ -82,12 +85,12 @@ const autoSaveTimer = ref<ReturnType<typeof setTimeout> | null>(null);
 const focusIndex = ref(0);
 const hydratingFromProps = ref(false);
 
-const origLabel = ref(props.initialLabel);
-const origText = ref(props.initialText);
-const origStatus = ref<PlanStatus>(props.planStatus);
-const origStateInfo = ref(props.planStateInfo);
-const origType = ref<'bug' | 'feature' | 'research' | undefined>(props.planType);
-const origSize = ref<PlanSize | undefined>(props.planSize);
+/** What the plan holds, as last heard: a field that differs from it is the user's own change. */
+const orig = ref(propFields());
+
+function propFields() {
+  return { title: props.initialLabel, description: props.initialText, status: props.planStatus, stateInfo: props.planStateInfo, type: props.planType, size: props.planSize };
+}
 
 const labelInputRef = ref<HTMLInputElement | null>(null);
 const stateSelectRef = ref<HTMLSelectElement | null>(null);
@@ -103,16 +106,19 @@ const attachments = ref<PlanAttachment[]>([]);
 const attachmentsLoading = ref(false);
 const attachmentBusyId = ref<string | null>(null);
 const attachmentError = ref('');
+const saveError = ref('');
 
 const links = usePlanEditorLinks(toRef(props, 'planId'), computed(() => props.visible));
 const members = computed(() => planMembers(links.claims.value, state.sessions));
+const shownCompletionNotes = computed(() => links.live.value?.completionNotes ?? props.completionNotes);
+const alertText = computed(() => links.gone.value ? PLAN_GONE : saveError.value);
 const blockerPick = ref('');
 const planChat = usePlanChatStore();
 const TABS: ReadonlyArray<{ id: PlanEditorTab; label: string }> = [{ id: 'details', label: 'Details' }, { id: 'conversation', label: 'Conversation' }];
 /** A plan not saved yet has nobody to talk to. */
 const tab = computed<PlanEditorTab>(() => props.planId ? planChat.tab : 'details');
 const activePlanStatus = computed<PlanStatus>(() => (
-  stateSelectRef.value?.disabled ? props.planStatus : status.value
+  stateSelectRef.value?.disabled ? orig.value.status : status.value
 ));
 
 const titleText = computed(() => {
@@ -124,13 +130,14 @@ const titleText = computed(() => {
 
 const requiresStateInfo = computed(() => status.value === 'blocked' || status.value === 'done');
 const canSavePlan = computed(() => {
-  if (!requiresStateInfo.value) return true;
+  // A state set by someone else asks nothing of the user.
+  if (!requiresStateInfo.value || edits.value.stateInfo === undefined) return true;
   const trimmed = stateInfo.value.trim();
   return status.value === 'done' ? trimmed.length >= 10 : trimmed.length > 0;
 });
 
 const showDoneButton = computed(() => !!props.planCallbacks?.onDone && (activePlanStatus.value === 'coding' || activePlanStatus.value === 'review'));
-const showSuggestionActions = computed(() => props.planStatus === 'suggested');
+const showSuggestionActions = computed(() => orig.value.status === 'suggested');
 const showApplyButton = computed(() => (!!props.planCallbacks?.onApply && (activePlanStatus.value === 'ready' || activePlanStatus.value === 'coding' || activePlanStatus.value === 'review')));
 const applyButtonText = computed(() => (activePlanStatus.value === 'coding' || activePlanStatus.value === 'review') ? '↻ Apply Again' : '▶ Apply');
 
@@ -144,9 +151,20 @@ const STATUS_ICONS: Record<PlanStatus, string> = {
   suggested: '💡',
 };
 
-const hasUnsavedChanges = computed(() => {
-  return label.value !== origLabel.value || text.value !== origText.value || status.value !== origStatus.value || stateInfo.value !== origStateInfo.value || type.value !== origType.value || size.value !== origSize.value;
+/** Only what the user changed. Untouched fields are never sent: the plan may have moved on since they were read. */
+const edits = computed<PlanEdits>(() => {
+  const was = orig.value;
+  const changed: PlanEdits = {};
+  if (label.value !== was.title) changed.title = label.value;
+  if (text.value !== was.description) changed.description = text.value;
+  if (type.value !== was.type) changed.type = type.value;
+  if (size.value !== was.size) changed.size = size.value;
+  const statusChanged = status.value !== was.status;
+  if (statusChanged) changed.status = status.value;
+  if (statusChanged || stateInfo.value.trim() !== was.stateInfo.trim()) changed.stateInfo = stateInfo.value.trim();
+  return changed;
 });
+const hasUnsavedChanges = computed(() => Object.keys(edits.value).length > 0);
 
 const SAVE_STATUS_TEXT: Record<typeof saveStatus.value, string> = { clean: '', unsaved: '● Unsaved', saving: '◑ Saving…', saved: '✓ Saved' };
 const saveStatusText = computed(() => SAVE_STATUS_TEXT[saveStatus.value]);
@@ -155,7 +173,8 @@ const planMetaText = computed(() => {
   const parts: string[] = [];
   if (props.planHumanId) parts.push(props.planHumanId);
   if (props.planCreatedAt) parts.push(`Created ${formatDateTime(props.planCreatedAt)}`);
-  if (props.planStateUpdatedAt) parts.push(`State ${formatDateTime(props.planStateUpdatedAt)}`);
+  const stateAt = links.live.value?.stateUpdatedAt ?? props.planStateUpdatedAt;
+  if (stateAt) parts.push(`State ${formatDateTime(stateAt)}`);
   return parts.join('  ·  ');
 });
 
@@ -170,60 +189,61 @@ const focusableElements = computed<FocusableTarget[]>(() => {
   return focusables;
 });
 
-watch(() => props.visible, (visible) => {
-  if (visible) {
-    hydratingFromProps.value = true;
-    label.value = props.initialLabel;
-    text.value = props.initialText;
-    status.value = props.planStatus;
-    stateInfo.value = props.planStateInfo;
-    type.value = props.planType;
-    size.value = props.planSize;
-    origLabel.value = props.initialLabel;
-    origText.value = props.initialText;
-    origStatus.value = props.planStatus;
-    origStateInfo.value = props.planStateInfo;
-    origType.value = props.planType;
-    origSize.value = props.planSize;
-    saveStatus.value = 'clean';
-    focusIndex.value = 0;
-    nextTick(() => {
-      hydratingFromProps.value = false;
-      applyFocus();
-    });
-  } else {
-    hydratingFromProps.value = false;
-    if (autoSaveTimer.value) {
-      clearTimeout(autoSaveTimer.value);
-      autoSaveTimer.value = null;
-    }
-  }
-}, { immediate: true });
-
-watch(() => props.initialLabel, (val) => { if (props.visible) label.value = val; });
-watch(() => props.initialText, (val) => { if (props.visible) text.value = val; });
-watch(() => props.planId, () => {
-  if (!props.visible) return;
+function hydrate(): void {
   hydratingFromProps.value = true;
+  orig.value = propFields();
   label.value = props.initialLabel;
   text.value = props.initialText;
   status.value = props.planStatus;
   stateInfo.value = props.planStateInfo;
   type.value = props.planType;
   size.value = props.planSize;
-  origLabel.value = props.initialLabel;
-  origText.value = props.initialText;
-  origStatus.value = props.planStatus;
-  origStateInfo.value = props.planStateInfo;
-  origType.value = props.planType;
-  origSize.value = props.planSize;
+  if (props.planCallbacks?.markDone) { status.value = 'done'; stateInfo.value = ''; }
   saveStatus.value = 'clean';
-  nextTick(() => { hydratingFromProps.value = false; });
-});
+  saveError.value = '';
+  void nextTick(() => { hydratingFromProps.value = false; });
+}
+
+function cancelAutoSave(): void {
+  if (autoSaveTimer.value) clearTimeout(autoSaveTimer.value);
+  autoSaveTimer.value = null;
+}
+
+watch(() => props.visible, (visible) => {
+  if (visible) {
+    hydrate();
+    focusIndex.value = 0;
+    void nextTick(applyFocus);
+  } else {
+    hydratingFromProps.value = false;
+    cancelAutoSave();
+  }
+}, { immediate: true });
+
+watch(() => props.planId, () => { if (props.visible) hydrate(); });
+
+/** Take over what changed elsewhere, except in fields the user has changed. */
+watch(links.live, (plan) => {
+  if (!plan) return;
+  const mine = edits.value;
+  orig.value = { title: plan.title, description: plan.description, status: plan.status, stateInfo: plan.stateInfo ?? '', type: plan.type, size: plan.size };
+  if (!('title' in mine)) label.value = plan.title;
+  if (!('description' in mine)) text.value = plan.description;
+  if (!('type' in mine)) type.value = plan.type;
+  if (!('size' in mine)) size.value = plan.size;
+  if (!('status' in mine)) status.value = plan.status;
+  if (!('stateInfo' in mine) && stateInfo.value.trim() !== orig.value.stateInfo.trim()) stateInfo.value = orig.value.stateInfo;
+}, { flush: 'sync' });
 
 watch([label, text, status, stateInfo, type, size], () => {
   if (!props.visible || hydratingFromProps.value) return;
-  if (saveStatus.value === 'clean' || saveStatus.value === 'saved') saveStatus.value = 'unsaved';
+  if (!hasUnsavedChanges.value) {
+    // Followed the plan, or typed back to what it holds.
+    if (saveStatus.value === 'unsaved') saveStatus.value = 'clean';
+    saveError.value = '';
+    return;
+  }
+  if (saveStatus.value !== 'saving') saveStatus.value = 'unsaved';
   scheduleAutoSave();
 }, { flush: 'post' });
 
@@ -256,25 +276,18 @@ function handleButton(button: string): boolean {
   if (dir === 'down') { focusIndex.value = (focusIndex.value + 1) % focusableElements.value.length; applyFocus(); return true; }
   if (dir === 'up') { const len = focusableElements.value.length; focusIndex.value = (focusIndex.value - 1 + len) % len; applyFocus(); return true; }
   if (button === 'A') { const active = document.activeElement; if (active?.tagName === 'BUTTON') (active as HTMLButtonElement).click(); return true; }
-  if (button === 'B') { if (!conversation.value?.leaveTerminal()) emit('close'); return true; }
+  if (button === 'B') { if (!conversation.value?.leaveTerminal()) onBack(); return true; }
   return false;
 }
 
-function onSave(): void {
-  if (!canSavePlan.value) { stateInfoRef.value?.focus(); return; }
-  emit('plan-save', { title: label.value, description: text.value, status: status.value, stateInfo: stateInfo.value.trim(), type: type.value, size: size.value });
-  emit('close');
-}
 
 function onApply(): void {
   emit('plan-apply');
 }
 
-function onDone(): void {
+async function onDone(): Promise<void> {
   status.value = 'done';
-  if (!canSavePlan.value) { stateInfoRef.value?.focus(); return; }
-  emit('plan-save', { title: label.value, description: text.value, status: 'done', stateInfo: stateInfo.value.trim(), type: type.value, size: size.value });
-  emit('close');
+  await saveAndClose();
 }
 
 function onAcceptSuggestion(): void {
@@ -299,7 +312,7 @@ function onBlockerPick(): void {
   if (id) void links.addBlocker(id);
 }
 
-function onCancel(): void { emit('close'); }
+function onCancel(): void { cancelAutoSave(); emit('close'); }
 
 function getPlanLabel(plan: { title: string; type?: 'bug' | 'feature' | 'research'; humanId?: string }): string {
   const title = getDisplayTitle(plan.title, plan.type);
@@ -307,19 +320,62 @@ function getPlanLabel(plan: { title: string; type?: 'bug' | 'feature' | 'researc
 }
 
 function scheduleAutoSave(): void {
-  if (autoSaveTimer.value) clearTimeout(autoSaveTimer.value);
+  cancelAutoSave();
   autoSaveTimer.value = setTimeout(() => {
     autoSaveTimer.value = null;
-    if (hasUnsavedChanges.value) doAutoSave();
+    if (canSavePlan.value || edits.value.status === 'done') void persist(autoSaveEdits);
   }, 500);
 }
 
-function doAutoSave(): void {
-  if (!props.planCallbacks?.onSave || !canSavePlan.value) return;
+/** Finishing a plan cannot be taken back, so a pause in typing the notes never does it: Done waits for the user to save. */
+function autoSaveEdits(): PlanEdits {
+  const { status: nextStatus, stateInfo: nextInfo, ...fields } = edits.value;
+  return nextStatus === 'done' ? fields : edits.value;
+}
+
+let saving: Promise<boolean> | null = null;
+
+/** Save the user's changes, one save at a time. False when something could not be saved. */
+async function persist(pick: () => PlanEdits = () => edits.value): Promise<boolean> {
+  while (saving) await saving;
+  const sent = pick();
+  if (Object.keys(sent).length === 0) return true;
+  if (links.gone.value) return false;
+  saving = sendEdits(sent);
+  try { return await saving; } finally { saving = null; }
+}
+
+async function sendEdits(sent: PlanEdits): Promise<boolean> {
+  const { planId, planCallbacks } = props;
   saveStatus.value = 'saving';
-  props.planCallbacks.onSave({ title: label.value, description: text.value, status: status.value, stateInfo: stateInfo.value.trim(), type: type.value, size: size.value });
-  origLabel.value = label.value; origText.value = text.value; origStatus.value = status.value; origStateInfo.value = stateInfo.value.trim(); origType.value = type.value; origSize.value = size.value; saveStatus.value = 'saved';
+  let error: PlanSaveError;
+  try {
+    error = await planCallbacks?.onSave(sent);
+  } catch (err) {
+    console.error('[ItemEditor] Save failed:', err);
+    error = 'Could not save the plan';
+  }
+  if (props.planId !== planId) return !error;
+  saveError.value = error ?? '';
+  if (!error) orig.value = { ...orig.value, ...sent };
+  // What the plan holds now: a refused or partly refused save leaves only the rest as unsaved.
+  await links.refreshPlan();
+  if (props.planId !== planId) return !error;
+  saveStatus.value = hasUnsavedChanges.value ? 'unsaved' : 'saved';
   setTimeout(() => { if (saveStatus.value === 'saved') saveStatus.value = 'clean'; }, 2000);
+  return !error;
+}
+
+/** Closes only once everything is saved, so nothing typed is lost without a word; Cancel discards. */
+async function saveAndClose(): Promise<void> {
+  const { planId } = props;
+  // Typing goes on while a save runs. Each round sends what was typed since the last one, so it ends when the typing does.
+  do {
+    cancelAutoSave();
+    if (!canSavePlan.value) { stateInfoRef.value?.focus(); return; }
+    if (!await persist() || !props.visible || props.planId !== planId) return;
+  } while (hasUnsavedChanges.value);
+  emit('close');
 }
 
 function getHasUnsavedChanges(): boolean { return hasUnsavedChanges.value; }
@@ -327,16 +383,21 @@ function getHasUnsavedChanges(): boolean { return hasUnsavedChanges.value; }
 function onKeyDown(e: KeyboardEvent): void {
   // Save closes the editor, which nobody means while writing a message.
   if (tab.value === 'conversation' && e.key !== 'Escape') return;
-  if ((e.key === 's' || e.key === 'S') && (e.ctrlKey || e.metaKey)) { e.preventDefault(); onSave(); }
-  else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); onSave(); }
+  if ((e.key === 's' || e.key === 'S') && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void saveAndClose(); }
+  else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void saveAndClose(); }
   else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onEscape(); }
 }
 
 /** Esc persists pending edits (autosave semantics), then dismisses the editor. */
 function onEscape(): void {
-  if (autoSaveTimer.value) { clearTimeout(autoSaveTimer.value); autoSaveTimer.value = null; }
-  if (hasUnsavedChanges.value) doAutoSave();
-  emit('close');
+  if (hasUnsavedChanges.value && canSavePlan.value) void saveAndClose();
+  else emit('close');
+}
+
+/** B saves like Esc. A pad has no way to Cancel, so once the user has been told why a save failed, B closes. */
+function onBack(): void {
+  if (alertText.value) onCancel();
+  else onEscape();
 }
 
 /** Bare Enter must not submit from the single-line title; other keys bubble to the panel. */
@@ -423,6 +484,7 @@ defineExpose({ handleButton, hasUnsavedChanges: getHasUnsavedChanges });
       <button type="button" class="item-editor-close" title="Close (Esc)" aria-label="Close" @click="onEscape">✕</button>
     </div>
     <div v-if="planMetaText" class="item-editor-plan-meta">{{ planMetaText }}</div>
+    <div v-if="alertText" class="item-editor-alert" role="alert">{{ alertText }}</div>
 
     <!-- The form stays mounted behind the conversation, so half-typed details survive a look at the other tab. -->
     <div v-if="planId && tab === 'conversation'" ref="conversationRef" class="item-editor-conversation">
@@ -451,7 +513,7 @@ defineExpose({ handleButton, hasUnsavedChanges: getHasUnsavedChanges });
           </label>
           <label class="item-editor-field">
             <span class="item-editor-field__label">Status</span>
-            <select v-if="props.planStatus !== 'suggested'" ref="stateSelectRef" v-model="status" class="item-editor-plan-select item-editor-status-select" @change="onStateSelectChange">
+            <select v-if="orig.status !== 'suggested'" ref="stateSelectRef" v-model="status" class="item-editor-plan-select item-editor-status-select" @change="onStateSelectChange">
               <option value="planning">⏸ Planning</option><option value="ready">▶ Ready</option><option value="coding">🔄 Coding</option><option value="review">⏳ Review</option><option value="blocked">⛔ Blocked</option><option value="done">✓ Done</option>
             </select>
             <span v-else class="item-editor-suggested-status">💡 Suggested</span>
@@ -497,9 +559,9 @@ defineExpose({ handleButton, hasUnsavedChanges: getHasUnsavedChanges });
         </div>
         <div v-if="links.error.value" class="item-editor-attachments__error">{{ links.error.value }}</div>
 
-        <div v-if="planStatus === 'done' && completionNotes" class="item-editor__completion-notes">
+        <div v-if="orig.status === 'done' && shownCompletionNotes" class="item-editor__completion-notes">
           <label>Completion Notes</label>
-          <p class="item-editor__completion-notes-text">{{ completionNotes }}</p>
+          <p class="item-editor__completion-notes-text">{{ shownCompletionNotes }}</p>
         </div>
 
         <div v-if="planId" class="item-editor-attachments">
@@ -538,7 +600,7 @@ defineExpose({ handleButton, hasUnsavedChanges: getHasUnsavedChanges });
       <AppButton variant="success" size="sm" v-if="showDoneButton" @click="onDone">✓ Done</AppButton>
       <AppButton variant="danger" size="sm" v-if="showSuggestionActions" @click="onRejectSuggestion">✕ Reject</AppButton>
       <AppButton variant="success" size="sm" v-if="showSuggestionActions" @click="onAcceptSuggestion">✓ Accept</AppButton>
-      <AppButton variant="primary" size="sm" class="item-editor-save" @click="onSave">Save</AppButton>
+      <AppButton variant="primary" size="sm" class="item-editor-save" :disabled="links.gone.value" @click="saveAndClose">Save</AppButton>
     </div>
   </div>
   </div>
@@ -687,7 +749,8 @@ defineExpose({ handleButton, hasUnsavedChanges: getHasUnsavedChanges });
 .item-editor-attachments__header { display: flex; align-items: center; justify-content: space-between; }
 .item-editor-attachments__title { font-size: 11px; color: #888; text-transform: uppercase; letter-spacing: 0.5px; }
 .item-editor-attachments__empty, .item-editor-attachments__error { font-size: 12px; color: #666; }
-.item-editor-attachments__error { color: #ff9a9a; }
+.item-editor-attachments__error, .item-editor-alert { color: #ff9a9a; }
+.item-editor-alert { margin: 0 0 8px; padding: 8px 10px; font-size: 12px; border: 1px solid #ff9a9a; border-radius: 4px; background: rgba(255, 154, 154, 0.08); }
 .item-editor-attachments__list { display: flex; flex-direction: column; gap: 4px; }
 .item-editor-attachments__row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 6px; padding: 5px 8px; background: #151515; border: 1px solid #2a2a2a; border-radius: 4px; }
 .item-editor-attachments__name { font-size: 12px; color: #ddd; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

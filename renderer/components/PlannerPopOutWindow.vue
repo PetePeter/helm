@@ -66,7 +66,6 @@ const {
   itemEditorRef,
   openPlanEditor,
   closeItemEditor,
-  onPlanSave,
   onPlanApply,
   onPlanDone,
   onPlanDelete,
@@ -178,7 +177,6 @@ onUnmounted(() => {
       :plan-callbacks="itemEditorPlanCallbacks"
       :completion-notes="itemEditorCompletionNotes"
       @close="closeItemEditor"
-      @plan-save="onPlanSave"
       @plan-apply="onPlanApply"
       @plan-done="onPlanDone"
       @plan-delete="onPlanDelete"
