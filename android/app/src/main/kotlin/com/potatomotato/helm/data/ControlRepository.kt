@@ -197,21 +197,10 @@ class ControlRepository {
     private val _clis = MutableStateFlow<List<HelmCli>>(emptyList())
     val clis: StateFlow<List<HelmCli>> = _clis.asStateFlow()
 
-    /**
-     * The session a confirmed spawn created, waiting to be opened once the list
-     * shows it. Null when no spawn has landed or the answer named no session.
-     */
-    private val _createdSessionId = MutableStateFlow<String?>(null)
-    val createdSessionId: StateFlow<String?> = _createdSessionId.asStateFlow()
+    private val _spawn = MutableStateFlow<SpawnProgress>(SpawnProgress.Idle)
 
-    /**
-     * A spawn is crossing the wire. The spawn form and the list's New session
-     * button grey on it: two taps are two sessions, and neither tap can see the
-     * other's answer coming. Raised on the tap, settled on EVERY outcome — a
-     * refusal and a dead link end the ask just as surely as a success does.
-     */
-    private val _spawnInFlight = MutableStateFlow(false)
-    val spawnInFlight: StateFlow<Boolean> = _spawnInFlight.asStateFlow()
+    /** The one spawn there can be, from the tap until its session is open or given up. */
+    val spawn: StateFlow<SpawnProgress> = _spawn.asStateFlow()
 
     /** Another desktop is linked: nothing held here is its. */
     fun clear() {
@@ -224,18 +213,22 @@ class ControlRepository {
         _directoriesError.value = null
         _spawnMachines.value = emptyList()
         _clis.value = emptyList()
-        _createdSessionId.value = null
+        // One still crossing the wire is ended by its own outcome.
+        if (_spawn.value is SpawnProgress.Opening) _spawn.value = SpawnProgress.Idle
         _artifactLanding.value = null
     }
 
-    /** The tap just became a `session_create` call. */
-    fun spawnStarted() {
-        _spawnInFlight.value = true
+    /** Take the one spawn slot. False while an earlier spawn is not over: two taps are two sessions. */
+    fun spawnStarted(): Boolean = _spawn.compareAndSet(SpawnProgress.Idle, SpawnProgress.Creating)
+
+    /** The session exists, or may exist. Null when no answer named it. */
+    fun spawnOpening(sessionId: String?) {
+        _spawn.value = SpawnProgress.Opening(sessionId)
     }
 
-    /** The spawn's answer arrived — or the ask died trying. Either way it is over. */
+    /** The spawn is over: refused, opened, or given up. */
     fun spawnSettled() {
-        _spawnInFlight.value = false
+        _spawn.value = SpawnProgress.Idle
     }
 
     @Synchronized
@@ -426,20 +419,6 @@ class ControlRepository {
         return true
     }
 
-    /** Record the session a confirmed spawn created. A null id means the answer named none. */
-    fun spawnCreated(sessionId: String?) {
-        _createdSessionId.value = sessionId
-    }
-
-    /**
-     * The created id is consumed once — opening the thread must not fire
-     * twice. Compare-and-set: a second spawn landing while the first is
-     * still being waited on must not have its id wiped by the first clear.
-     */
-    fun clearCreatedSession(sessionId: String) {
-        if (_createdSessionId.value == sessionId) _createdSessionId.value = null
-    }
-
     /** The parked landing, and the only state an artifacts screen navigates on. */
     private val _artifactLanding = MutableStateFlow<ArtifactLanding?>(null)
     val artifactLanding: StateFlow<ArtifactLanding?> = _artifactLanding.asStateFlow()
@@ -462,6 +441,21 @@ class ControlRepository {
         /** [ActionNotice.seq] starts at the first notice and only ever climbs. */
         const val FIRST_SEQ = 1L
     }
+}
+
+/**
+ * How far the spawn has come. The spawn form and the list's New session button
+ * offer nothing until it is [Idle] again: the answer alone does not end it,
+ * because the user cannot see the new session before its row is in the list.
+ */
+sealed interface SpawnProgress {
+    data object Idle : SpawnProgress
+
+    /** `session_create` is crossing the wire. */
+    data object Creating : SpawnProgress
+
+    /** Waiting for the row of [sessionId]; null when there is no row to wait for. */
+    data class Opening(val sessionId: String?) : SpawnProgress
 }
 
 /** A fleet peer the linked desktop can spawn on (`peer_spawn`). [id] is the peer id. */

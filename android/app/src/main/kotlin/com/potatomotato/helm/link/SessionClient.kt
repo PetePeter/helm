@@ -1,6 +1,7 @@
 package com.potatomotato.helm.link
 
 import com.potatomotato.helm.data.isFrozenRefusal
+import com.potatomotato.helm.data.ActionOutcome
 import com.potatomotato.helm.data.ChatRepository
 import com.potatomotato.helm.data.ControlRepository
 import com.potatomotato.helm.data.FactoryRepository
@@ -257,6 +258,17 @@ class SessionClient internal constructor(
                 if (awaited) refreshQueuedSessions()
             }
         }
+    }
+
+    /**
+     * Ask now, also over an ask that is still unanswered: that one may be lost, or was
+     * answered before the change the caller waits for. Its late answer still counts
+     * until this one lands.
+     */
+    private fun refreshSessionsNow() {
+        sessionAskUnderWay = null
+        sessionRefreshQueued = false
+        refreshSessions()
     }
 
     /** Ask for every factory's summary (factory_summary). A failure leaves the last list standing. */
@@ -598,6 +610,11 @@ class SessionClient internal constructor(
      * so the UI can open the thread; everything else about the outcome is the
      * notice bar's to say.
      *
+     * The desktop can be silent for longer than an ordinary call may take while
+     * it starts a CLI, and giving up on a create that then succeeds invites a
+     * second one. So it gets [HelmClient.ANSWER_LIMIT_MS]; after that the
+     * session may or may not exist, which is not the same as a failure.
+     *
      * [initialPrompt] is the plan spawner's first instruction; the desktop
      * delivers it once the CLI has started, so the phone never times it.
      */
@@ -608,9 +625,6 @@ class SessionClient internal constructor(
         initialPrompt: String? = null,
         machineId: String? = null,
     ): Boolean {
-        // Two taps are two sessions: the flag rises on the first, so a repeat
-        // that beat the button's recomposition is refused here.
-        if (control.spawnInFlight.value) return false
         val params = linkedMapOf<String, Any>("dirPath" to dirPath, "cliType" to cliType)
         if (name.isNotBlank()) params["name"] = name.trim()
         if (!initialPrompt.isNullOrBlank()) params["initialPrompt"] = initialPrompt
@@ -618,15 +632,29 @@ class SessionClient internal constructor(
         // Remote row, whose LOCAL id comes back — so the thread opens the same way.
         val method = if (machineId == null) HelmClient.METHOD_SESSION_CREATE else HelmClient.METHOD_PEER_SPAWN
         if (machineId != null) params["peer"] = machineId
-        control.spawnStarted()
-        return core.act(control, SessionAction.Spawn, method, params) { outcome ->
-            // Every outcome path settles — core.act delivers the verdict whatever it
-            // was, including the no-link failure that answers before anything was
-            // sent — so the flag cannot outlive the tap that raised it.
-            control.spawnSettled()
-            if (outcome is HelmClient.Outcome.Ok) {
-                control.spawnCreated(core.idIn(outcome.result))
-                refreshSessions()
+        // Here and not only on the button: a repeat can beat its recomposition.
+        if (!control.spawnStarted()) return false
+        var givenUp = false
+        val unanswered = {
+            givenUp = true
+            control.noticed(SessionAction.Spawn, ActionOutcome.Failed(HelmClient.SPAWN_UNANSWERED))
+            control.spawnOpening(null)
+            refreshSessionsNow()
+        }
+        return core.call(method, params, requestDeadlineMs = HelmClient.ANSWER_LIMIT_MS, onOverdue = unanswered) { outcome ->
+            when {
+                // Too late to open it; the list is where it shows.
+                givenUp -> refreshSessions()
+                outcome is HelmClient.Outcome.Ok -> {
+                    control.noticed(SessionAction.Spawn, ActionOutcome.Done)
+                    control.spawnOpening(core.idIn(outcome.result))
+                    refreshSessionsNow()
+                }
+                (outcome as HelmClient.Outcome.Failed).message in HelmClient.ANSWER_LOST -> unanswered()
+                else -> {
+                    control.noticed(SessionAction.Spawn, core.outcomeFor(outcome))
+                    control.spawnSettled()
+                }
             }
         }
     }

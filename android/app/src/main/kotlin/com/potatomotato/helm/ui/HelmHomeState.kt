@@ -334,6 +334,11 @@ internal class HelmHomeState {
     /** After a close is sent: back to the shared chat it was opened from, else to the session list. */
     fun leaveClosedSession() {
         planReturn?.let { return returnToPlan(it, selectedSessionId) }
+        showSessionList()
+    }
+
+    /** The session list itself, whatever was open. */
+    fun showSessionList() {
         selectedSessionId = null
         destination = Destination.Thread
         selectHomeTab(HomeTab.Sessions)

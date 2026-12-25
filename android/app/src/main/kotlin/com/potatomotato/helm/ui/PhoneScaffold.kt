@@ -43,6 +43,7 @@ import com.potatomotato.helm.data.SessionAction
 import com.potatomotato.helm.data.ShareState
 import com.potatomotato.helm.data.TerminalRead
 import com.potatomotato.helm.data.SpawnMachine
+import com.potatomotato.helm.data.SpawnProgress
 import com.potatomotato.helm.data.StagedAttachment
 import com.potatomotato.helm.data.TimeAsk
 import com.potatomotato.helm.data.TimeState
@@ -94,7 +95,7 @@ internal data class PhoneScaffoldState(
     val directories: List<HelmDirectory>,
     val directoriesError: String?,
     val clis: List<HelmCli>,
-    val spawnInFlight: Boolean,
+    val spawn: SpawnProgress,
     val spawnMachines: List<SpawnMachine>,
     val projectsState: ProjectList,
     val project: HelmProject?,

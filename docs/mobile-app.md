@@ -224,10 +224,15 @@ removes.
   types out of `session_list`, so it can only offer a kind of session already
   running. The name is optional: a blank name is omitted from the wire and the
   desktop names the session after the CLI type. The submit button — and the
-  session list's New session button — grey while a spawn is **in flight**
-  (`ControlRepository.spawnInFlight`): two taps are two sessions, and the flag
-  settles on every outcome, refusal and dead link included, so it never greys
-  forever.
+  session list's New session button — stay grey until the spawn is **over**
+  (`ControlRepository.spawn`: Creating → Opening → Idle), because two taps are
+  two sessions. The answer does not end it: the form says "Creating…", then
+  "Opening…" until the new row is in the list and its thread opens. If the row
+  does not come within 20 s, or Helm never answers (60 s, or the link drops
+  after sending), the session exists or may exist, so the user lands on the
+  session list with a notice, never on a live form. A refusal, an error or a
+  create that was never sent gives the form back with its values. Back while
+  waiting leaves the form, and the new session then does not pull the user in.
   With fleet peers online that let the desktop in (`peer_list` →
   `mayCallThem`), a **Runs on** row picks the machine: its folders come from
   `peer_call(peer, "directory_list")`, the spawn is `peer_spawn`, and the

@@ -88,7 +88,7 @@ internal fun PhoneDestinationContent(state: PhoneScaffoldState, actions: PhoneSc
                 directoriesError = state.directoriesError,
                 sessions = state.sessions,
                 linkState = state.linkState,
-                spawnInFlight = state.spawnInFlight,
+                spawn = state.spawn,
                 machines = state.spawnMachines,
                 onMachine = action.onRefreshMachine,
                 onSpawn = action.onSpawn,

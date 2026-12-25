@@ -28,6 +28,7 @@ import com.potatomotato.helm.data.PullState
 import com.potatomotato.helm.data.PlanWriteKind
 import com.potatomotato.helm.data.SessionAction
 import com.potatomotato.helm.data.ShareState
+import com.potatomotato.helm.data.SpawnProgress
 import com.potatomotato.helm.notify.PendingOpen
 import com.potatomotato.helm.save.AndroidArtifactFiles
 import com.potatomotato.helm.ui.artifacts.ArtifactEdit
@@ -56,7 +57,7 @@ internal data class HelmHomeEffectState(
     val capabilities: Capabilities,
     val clis: List<HelmCli>,
     val directories: List<HelmDirectory>,
-    val createdSessionId: String?,
+    val spawn: SpawnProgress,
     val artifactLanding: ArtifactLanding?,
     val artifactSave: ArtifactSave,
     val planWrite: PlanWrite,
@@ -244,12 +245,6 @@ internal fun HelmHomeEffects(client: HelmClient, appContext: Context, state: Hel
         }
     }
 
-    // A spawn Helm confirmed names the session it made, and that id is how the
-    // new thread opens. The opening WAITS until the row is actually in the
-    // list: jumping straight there would trip the went-away fallback above (the
-    // refreshed list has not arrived yet) and dump the user back on the list.
-    // A session that never appears gives up quietly — the notice bar has
-    // already said the spawn succeeded, and the list is one refresh away.
     // A transferred call takes the user along: whoever was looking at the chat
     // the call left lands on the chat it moved to. Waits for the row like a
     // fresh spawn does, so the went-away fallback does not fire first.
@@ -266,20 +261,37 @@ internal fun HelmHomeEffects(client: HelmClient, appContext: Context, state: Hel
         }
         home.followCallTarget(to)
     }
-    LaunchedEffect(state.createdSessionId) {
-        val id = state.createdSessionId ?: return@LaunchedEffect
+    // A spawn Helm confirmed names the session it made, and that id is how the
+    // new thread opens. The opening WAITS until the row is actually in the
+    // list: jumping straight there would trip the went-away fallback above (the
+    // refreshed list has not arrived yet) and dump the user back on the list.
+    // The form stays busy meanwhile, and whoever left it is not pulled back in.
+    val onSpawnForm = home.destination == Destination.Spawn
+    LaunchedEffect(state.spawn, onSpawnForm) {
+        val id = (state.spawn as? SpawnProgress.Opening ?: return@LaunchedEffect).sessionId
+        val control = client.workspace.control
+        if (!onSpawnForm) {
+            control.spawnSettled()
+            return@LaunchedEffect
+        }
+        fun rowIsThere() = client.sessions.state.sessions.value.any { it.id == id }
         var waits = 0
         // No refreshSessions() here on purpose: the spawn's own answer already
-        // refreshed the list, and Helm announces the new row besides. This only
+        // asked for the list, and Helm announces the new row besides. This only
         // watches what is held.
-        while (client.sessions.state.sessions.value.none { it.id == id } && waits < CREATED_SESSION_WAITS) {
+        while (id != null && !rowIsThere() && waits < CREATED_SESSION_WAITS) {
             delay(SESSION_WAIT_STEP_MS)
             waits++
         }
-        client.workspace.control.clearCreatedSession(id)
-        // Wait for the announced row before opening it; opening sooner looks like
-        // a vanished session. Treat it like a row tap and discard old artifact state.
-        if (client.sessions.state.sessions.value.any { it.id == id }) home.openCreatedSession(id)
+        if (id != null && rowIsThere()) {
+            home.openCreatedSession(id)
+        } else {
+            // Never back to a live form: the session exists, or may. The notice about a
+            // spawn that named none was only just said; the other one is long gone.
+            home.showSessionList()
+            if (id != null) control.noticed(SessionAction.Spawn, ActionOutcome.Done)
+        }
+        control.spawnSettled()
     }
 
     // An artifact write that LANDED moves the user once. Create opens the new

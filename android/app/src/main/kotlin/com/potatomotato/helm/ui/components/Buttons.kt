@@ -48,6 +48,8 @@ fun PrimaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    /** Disabled because its work is under way: the text says so and must be easy to read. */
+    working: Boolean = false,
 ) {
     Button(
         onClick = onClick,
@@ -59,7 +61,7 @@ fun PrimaryButton(
             // Disabled is the accent held back, not a new grey: the button must
             // read as the same control, temporarily not offered.
             disabledContainerColor = HelmColors.Surface2,
-            disabledContentColor = HelmColors.Faint,
+            disabledContentColor = if (working) HelmColors.Txt else HelmColors.Faint,
         ),
     ) {
         Text(text = text)

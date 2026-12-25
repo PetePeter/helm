@@ -69,8 +69,8 @@ fun SessionListScreen(
     onOpen: (String) -> Unit,
     /** Long-press acts on a session from the list — see HelmHome for the routing. */
     onLongPress: (HelmSession) -> Unit,
-    /** A spawn is already crossing the wire; opening the form would ask for a second. */
-    spawnInFlight: Boolean,
+    /** A spawn is not over yet; opening the form would ask for a second. */
+    spawning: Boolean,
     onNewSession: () -> Unit,
     onPairDesktop: () -> Unit,
     selectedId: String? = null,
@@ -131,7 +131,7 @@ fun SessionListScreen(
             listState = listState,
         )
 
-        NewSessionButton(capabilities = capabilities, spawnInFlight = spawnInFlight, onClick = onNewSession)
+        NewSessionButton(capabilities = capabilities, spawning = spawning, onClick = onNewSession)
     }
 }
 
@@ -173,7 +173,7 @@ private fun FilterChips(filter: SessionListFilter, onSelect: (SessionListFilter)
  * once the gate has answered no.
  */
 @Composable
-private fun NewSessionButton(capabilities: Capabilities, spawnInFlight: Boolean, onClick: () -> Unit) {
+private fun NewSessionButton(capabilities: Capabilities, spawning: Boolean, onClick: () -> Unit) {
     val permitted = capabilities.permits(SessionAction.Spawn)
 
     Column {
@@ -190,7 +190,7 @@ private fun NewSessionButton(capabilities: Capabilities, spawnInFlight: Boolean,
                 PrimaryButton(
                     text = stringResource(R.string.sessions_new_session),
                     onClick = onClick,
-                    enabled = permitted && !spawnInFlight,
+                    enabled = permitted && !spawning,
                 )
             }
             if (!permitted) {

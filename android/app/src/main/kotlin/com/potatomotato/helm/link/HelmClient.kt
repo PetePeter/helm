@@ -336,8 +336,8 @@ class HelmClient(
      * something the user can read. A refusal is told apart from a dead link
      * because they mean opposite things: one is a rule that will hold, the other
      * is a radio that may come back. [onOutcome] sees the same verdict after the
-     * notice, for the few actions whose result carries state onward (the spawn's
-     * created session, the create's minted artifact).
+     * notice, for the few actions whose result carries state onward (the
+     * create's minted artifact).
      */
     internal fun act(
         control: ControlRepository,
@@ -671,6 +671,7 @@ class HelmClient(
         const val LINK_LOST = "The link dropped before Helm answered"
         const val ABANDONED = "Too many calls are waiting for an answer"
         const val REQUEST_TIMED_OUT = "Helm did not answer before the request timed out"
+        const val SPAWN_UNANSWERED = "Helm did not answer. The session may have started: check the list."
 
         /** The call left the phone and no answer came. Any other failure means it was not carried out. */
         internal val ANSWER_LOST = setOf(LINK_LOST, REQUEST_TIMED_OUT, ABANDONED)

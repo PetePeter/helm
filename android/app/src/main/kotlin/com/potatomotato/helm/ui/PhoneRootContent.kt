@@ -110,7 +110,7 @@ internal fun PhoneRootContent(state: PhoneScaffoldState, actions: PhoneScaffoldA
                     capabilities = state.capabilities,
                     unread = state.unreadCounts,
                     contextHistories = state.contextHistories,
-                    spawnInFlight = state.spawnInFlight,
+                    spawning = state.spawn != com.potatomotato.helm.data.SpawnProgress.Idle,
                     onOpen = actions.root.onOpenSession,
                     onLongPress = actions.root.onLongPressSession,
                     onNewSession = actions.root.onNewSession,

@@ -31,6 +31,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.pluralStringResource
@@ -46,6 +47,7 @@ import com.potatomotato.helm.data.HelmCli
 import com.potatomotato.helm.data.HelmDirectory
 import com.potatomotato.helm.data.HelmSession
 import com.potatomotato.helm.data.SpawnMachine
+import com.potatomotato.helm.data.SpawnProgress
 import com.potatomotato.helm.ui.plans.PlanSpawn
 import com.potatomotato.helm.ui.components.GhostButton
 import com.potatomotato.helm.ui.components.HelmAppBar
@@ -87,8 +89,8 @@ fun SpawnScreen(
     directoriesError: String?,
     sessions: List<HelmSession>,
     linkState: LinkState,
-    /** A spawn is already crossing the wire; a second cannot be asked for. */
-    spawnInFlight: Boolean,
+    /** Until this is Idle again the form is locked and says what it waits for. */
+    spawn: SpawnProgress,
     /** Fleet peers available for remote spawn; this desktop is always offered too. */
     machines: List<SpawnMachine>,
     /** The machine changed (null = this desktop): load its CLIs and folders. */
@@ -161,12 +163,14 @@ fun SpawnScreen(
     }
     val selectedProject = projectGroups.firstOrNull { it.key == selectedProjectKey }
 
+    val waiting = spawn != SpawnProgress.Idle
     val goBack = {
-        when (wizardPage) {
-            "details" -> onBack()
-            "cli" -> wizardPage = "details"
-            "projects" -> wizardPage = "cli"
-            "folders" -> wizardPage = "projects"
+        when {
+            // The earlier pages are locked too: Back leaves the form.
+            waiting -> onBack()
+            wizardPage == "cli" -> wizardPage = "details"
+            wizardPage == "projects" -> wizardPage = "cli"
+            wizardPage == "folders" -> wizardPage = "projects"
             else -> onBack()
         }
     }
@@ -211,13 +215,19 @@ fun SpawnScreen(
     }
 
     // Raised on the tap itself (see SpawnTapLatch); released by the spawn's
-    // answer plus the minimum hold. A success navigates away first.
+    // end plus the minimum hold. A success navigates away first.
     var tappedAt by remember { mutableStateOf<Long?>(null) }
-    LaunchedEffect(tappedAt, spawnInFlight) {
+    LaunchedEffect(tappedAt, waiting) {
         val at = tappedAt ?: return@LaunchedEffect
-        val wait = SpawnTapLatch.releaseInMs(at, spawnInFlight, SystemClock.uptimeMillis()) ?: return@LaunchedEffect
+        val wait = SpawnTapLatch.releaseInMs(at, waiting, SystemClock.uptimeMillis()) ?: return@LaunchedEffect
         delay(wait)
         tappedAt = null
+    }
+    val busy = waiting || tappedAt != null
+    val waitingText = when (spawn) {
+        SpawnProgress.Idle -> null
+        SpawnProgress.Creating -> stringResource(R.string.spawn_creating)
+        is SpawnProgress.Opening -> stringResource(R.string.spawn_opening)
     }
 
     val appBarTitle = if (plan != null) {
@@ -251,6 +261,7 @@ fun SpawnScreen(
                     .weight(1f)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
+                    .alpha(if (waiting) WAITING_ALPHA else 1f)
                     .padding(HelmSpacing.Gutter),
                 verticalArrangement = Arrangement.spacedBy(HelmSpacing.Md),
             ) {
@@ -259,7 +270,7 @@ fun SpawnScreen(
                 // keyboard covers the selectors below it, which are scrollable,
                 // rather than the field itself.
                 FieldLabel(stringResource(R.string.spawn_name))
-                NameField(name = name, onName = { name = it })
+                NameField(name = name, enabled = !busy, onName = { name = it })
 
                 // A plan's directory stays fixed; only the CLI can be chosen.
                 FieldLabel(stringResource(R.string.spawn_which_cli))
@@ -271,7 +282,7 @@ fun SpawnScreen(
                             label = label,
                             detail = null,
                             selected = type == cliType,
-                            onClick = { cliType = type },
+                            onClick = { cliType = type }.takeUnless { busy },
                         )
                     }
                 }
@@ -298,12 +309,13 @@ fun SpawnScreen(
                 val chosenName = name.trim()
 
                 PrimaryButton(
-                    text = stringResource(R.string.spawn_start),
+                    text = waitingText ?: stringResource(R.string.spawn_start),
                     // Disabled until the two REQUIRED choices are real, and until the
-                    // last spawn's answer came back: two taps are two sessions.
+                    // last spawn is over: two taps are two sessions.
                     // The name is optional on the wire: a blank one is omitted and
                     // the desktop names the session after the CLI type.
-                    enabled = chosenCli != null && !spawnInFlight && tappedAt == null,
+                    enabled = chosenCli != null && !busy,
+                    working = waiting,
                     onClick = {
                         if (tappedAt == null) {
                             tappedAt = SystemClock.uptimeMillis()
@@ -311,11 +323,15 @@ fun SpawnScreen(
                         }
                     },
                 )
-                GhostButton(text = stringResource(R.string.spawn_cancel), onClick = onBack)
+                GhostButton(
+                    // Leaving does not cancel a session that is being made.
+                    text = stringResource(if (waiting) R.string.spawn_back else R.string.spawn_cancel),
+                    onClick = onBack,
+                )
             }
         } else {
             val chosenCli = cliType?.takeIf { selected -> cliChoices.any { it.first == selected } }
-            val canSpawn = chosenCli != null && directoriesError == null && !spawnInFlight && tappedAt == null
+            val canSpawn = chosenCli != null && directoriesError == null && !busy
             // The last pick spawns: the folder tap and the Start button share this latch.
             val spawnFrom: (String) -> Unit = { path ->
                 // Re-read the latch live: `canSpawn` is the value from the last composition.
@@ -329,6 +345,7 @@ fun SpawnScreen(
                     .weight(1f)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
+                    .alpha(if (waiting) WAITING_ALPHA else 1f)
                     .padding(HelmSpacing.Gutter),
                 verticalArrangement = Arrangement.spacedBy(HelmSpacing.Md),
             ) {
@@ -340,7 +357,7 @@ fun SpawnScreen(
                             hint = stringResource(R.string.spawn_hint_name_machine),
                         )
                         FieldLabel(stringResource(R.string.spawn_name))
-                        NameField(name = name, onName = { name = it })
+                        NameField(name = name, enabled = !busy, onName = { name = it })
                         Hint(stringResource(R.string.spawn_name_helper))
 
                         FieldLabel(stringResource(R.string.spawn_runs_on))
@@ -361,6 +378,7 @@ fun SpawnScreen(
                                 subtitle = stringResource(R.string.spawn_local_machine),
                                 selected = machineId == null,
                                 showChevron = false,
+                                enabled = !busy,
                                 onClick = { chooseMachine(null) },
                             )
                             PickerDivider()
@@ -371,6 +389,7 @@ fun SpawnScreen(
                                     subtitle = stringResource(R.string.spawn_remote_machine),
                                     selected = machine.id == machineId,
                                     showChevron = false,
+                                    enabled = !busy,
                                     onClick = { chooseMachine(machine.id) },
                                 )
                                 PickerDivider()
@@ -400,6 +419,7 @@ fun SpawnScreen(
                                         subtitle = type,
                                         selected = type == cliType,
                                         showChevron = false,
+                                        enabled = !busy,
                                         onClick = {
                                             cliType = type
                                             wizardPage = "projects"
@@ -439,6 +459,7 @@ fun SpawnScreen(
                                             group.directories.size,
                                         ),
                                         selected = group.key == selectedProjectKey,
+                                        enabled = !busy,
                                         onClick = {
                                             if (group.key != selectedProjectKey) dirPath = null
                                             selectedProjectKey = group.key
@@ -477,6 +498,7 @@ fun SpawnScreen(
                                         } else null,
                                         selected = directory.path == dirPath,
                                         showChevron = false,
+                                        enabled = !busy,
                                         onClick = {
                                             dirPath = directory.path
                                             spawnFrom(directory.path)
@@ -501,7 +523,7 @@ fun SpawnScreen(
                 "folders" -> readyToSpawn
                 else -> false
             }
-            val primaryText = stringResource(
+            val primaryText = waitingText ?: stringResource(
                 if (wizardPage == "folders") R.string.spawn_start else R.string.spawn_next,
             )
             Row(
@@ -515,7 +537,7 @@ fun SpawnScreen(
                 TextButton(onClick = goBack) {
                     Text(
                         text = stringResource(
-                            if (wizardPage == "details") R.string.spawn_cancel else R.string.spawn_back,
+                            if (wizardPage == "details" && !waiting) R.string.spawn_cancel else R.string.spawn_back,
                         ),
                         color = HelmColors.Dim,
                     )
@@ -523,7 +545,8 @@ fun SpawnScreen(
                 PrimaryButton(
                     text = primaryText,
                     modifier = Modifier.weight(1f),
-                    enabled = canContinue,
+                    enabled = canContinue && !busy,
+                    working = waiting,
                     onClick = {
                         when (wizardPage) {
                             "details" -> wizardPage = "cli"
@@ -537,6 +560,9 @@ fun SpawnScreen(
         }
     }
 }
+
+/** The choices of a form that waits: readable, plainly not for tapping. */
+private const val WAITING_ALPHA = 0.5f
 
 @Composable
 private fun PickerStepHeading(step: String, title: String, hint: String) {
@@ -570,6 +596,7 @@ private fun DirectoryPickerRow(
     badge: String? = null,
     selected: Boolean = false,
     showChevron: Boolean = true,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     Row(
@@ -577,7 +604,7 @@ private fun DirectoryPickerRow(
             .fillMaxWidth()
             .background(if (selected) HelmColors.Accent.copy(alpha = 0.06f) else HelmColors.Bg)
             .heightIn(min = 66.dp)
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 2.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Md),
         verticalAlignment = Alignment.CenterVertically,
@@ -732,7 +759,7 @@ private fun Choice(label: String, detail: String?, selected: Boolean, onClick: (
 }
 
 @Composable
-private fun NameField(name: String, onName: (String) -> Unit) {
+private fun NameField(name: String, enabled: Boolean, onName: (String) -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -751,6 +778,7 @@ private fun NameField(name: String, onName: (String) -> Unit) {
         BasicTextField(
             value = name,
             onValueChange = onName,
+            enabled = enabled,
             singleLine = true,
             textStyle = MaterialTheme.typography.bodyMedium.copy(color = HelmColors.Txt),
             cursorBrush = SolidColor(HelmColors.Accent),

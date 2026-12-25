@@ -108,8 +108,7 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
     val directories by client.workspace.control.directories.collectAsState()
     val directoriesError by client.workspace.control.directoriesError.collectAsState()
     val clis by client.workspace.control.clis.collectAsState()
-    val createdSessionId by client.workspace.control.createdSessionId.collectAsState()
-    val spawnInFlight by client.workspace.control.spawnInFlight.collectAsState()
+    val spawn by client.workspace.control.spawn.collectAsState()
     val spawnMachines by client.workspace.control.spawnMachines.collectAsState()
     val artifactList by client.artifacts.state.list.collectAsState()
     val artifactRead by client.artifacts.state.read.collectAsState()
@@ -374,7 +373,7 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
             capabilities = capabilities,
             clis = clis,
             directories = directories,
-            createdSessionId = createdSessionId,
+            spawn = spawn,
             artifactLanding = artifactLanding,
             artifactSave = artifactSave,
             planWrite = planWriteState,
@@ -422,7 +421,7 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
             directories = directories,
             directoriesError = directoriesError,
             clis = clis,
-            spawnInFlight = spawnInFlight,
+            spawn = spawn,
             spawnMachines = spawnMachines,
             projectsState = projectsState,
             project = project,

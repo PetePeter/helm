@@ -207,7 +207,7 @@ private fun ExpandedSession(
                     contextHistories = state.contextHistories,
                     onOpen = state.homeState::openStop,
                     onLongPress = { state.homeState.openSessionSheet(it.id) },
-                    spawnInFlight = state.spawnInFlight,
+                    spawning = state.spawn != com.potatomotato.helm.data.SpawnProgress.Idle,
                     onNewSession = actions.root.onNewSession,
                     onPairDesktop = actions.root.onPairDesktop,
                     selectedId = state.homeState.selectedSessionId,

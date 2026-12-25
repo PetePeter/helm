@@ -132,21 +132,26 @@ class ControlRepositoryTest {
     }
 
     @Test
-    fun `a spawn raises the in-flight flag and nothing else does`() {
-        assertFalse(control.spawnInFlight.value)
-
-        control.spawnStarted()
-
-        assertTrue(control.spawnInFlight.value)
-    }
-
-    @Test
-    fun `a settled spawn clears the in-flight flag`() {
-        control.spawnStarted()
+    fun `there is one spawn at a time until it is settled`() {
+        assertTrue(control.spawnStarted())
+        assertFalse(control.spawnStarted())
+        control.spawnOpening("s1")
+        assertFalse(control.spawnStarted())
 
         control.spawnSettled()
 
-        assertFalse(control.spawnInFlight.value)
+        assertTrue(control.spawnStarted())
+    }
+
+    @Test
+    fun `another desktop drops the session being opened but not a create still on the wire`() {
+        control.spawnStarted()
+        control.clear()
+        assertEquals(SpawnProgress.Creating, control.spawn.value)
+
+        control.spawnOpening("s1")
+        control.clear()
+        assertEquals(SpawnProgress.Idle, control.spawn.value)
     }
 
     @Test

@@ -28,6 +28,7 @@ import com.potatomotato.helm.data.SequenceList
 import com.potatomotato.helm.data.SessionAction
 import com.potatomotato.helm.data.Snapshot
 import com.potatomotato.helm.data.SpawnMachine
+import com.potatomotato.helm.data.SpawnProgress
 import com.potatomotato.helm.crypto.Cancellable
 import com.potatomotato.helm.crypto.ChannelScheduler
 import com.potatomotato.helm.notify.AlertKind
@@ -318,7 +319,7 @@ class HelmClientTest {
         assertEquals("fix", params.getString("name"))
 
         client.onInbound(resultFor(lastCallId(), """{"id":"remote-9"}"""))
-        assertEquals("remote-9", client.workspace.control.createdSessionId.value)
+        assertEquals(SpawnProgress.Opening("remote-9"), client.workspace.control.spawn.value)
     }
 
     @Test
@@ -390,14 +391,16 @@ class HelmClientTest {
     }
 
     @Test
-    fun `a spawn is in flight from the tap until an answer comes back`() {
+    fun `a spawn is not over with its answer, only when its session was opened or given up`() {
         client.sessions.spawn(dirPath = "/work", cliType = "claudecode", name = "")
 
-        assertTrue(client.workspace.control.spawnInFlight.value)
+        assertEquals(SpawnProgress.Creating, client.workspace.control.spawn.value)
 
         client.onInbound(resultFor(lastCallId(), """{"id":"s2"}"""))
+        assertEquals(SpawnProgress.Opening("s2"), client.workspace.control.spawn.value)
 
-        assertFalse(client.workspace.control.spawnInFlight.value)
+        client.workspace.control.spawnSettled()
+        assertTrue(client.sessions.spawn(dirPath = "/work", cliType = "claudecode", name = ""))
     }
 
     @Test
@@ -412,12 +415,77 @@ class HelmClientTest {
     }
 
     @Test
+    fun `a press between the create answer and the new row makes no second session`() {
+        client.sessions.spawn(dirPath = "/work", cliType = "claudecode", name = "")
+        client.onInbound(resultFor(lastCallId(), """{"id":"s2"}"""))
+
+        assertFalse(client.sessions.spawn(dirPath = "/work", cliType = "claudecode", name = ""))
+
+        assertEquals(1, sentMethods().count { it == "session_create" })
+    }
+
+    @Test
+    fun `a create asks for the list at once, over an older ask that is still unanswered`() {
+        client.sessions.refreshSessions()
+        val older = lastCallId()
+        client.sessions.spawn(dirPath = "/work", cliType = "claudecode", name = "")
+        client.onInbound(resultFor(lastCallId(), """{"id":"s2"}"""))
+
+        assertEquals(2, sentMethods().count { it == "session_list" })
+
+        client.onInbound(resultFor(lastCallId(), """[{"id":"s1","name":"old"},{"id":"s2","name":"new"}]"""))
+        client.onInbound(resultFor(older, """[{"id":"s1","name":"old"}]"""))
+        assertEquals("the older answer is outdated", 2, client.sessions.state.sessions.value.size)
+    }
+
+    @Test
+    fun `a create that Helm answers after twelve silent seconds is not given up`() {
+        client.onInboundProgress()
+        client.sessions.spawn(dirPath = "/work", cliType = "claudecode", name = "")
+        val create = lastCallId()
+        clock += 12_000
+        scheduler.runNext()
+
+        assertFalse(client.sessions.spawn(dirPath = "/work", cliType = "claudecode", name = ""))
+        client.onInbound(resultFor(create, """{"id":"s2"}"""))
+
+        assertEquals(1, sentMethods().count { it == "session_create" })
+        assertEquals("session_list", sentMethods().last())
+    }
+
+    @Test
+    fun `a create whose answer went with the link may have worked, so the form is not offered again`() {
+        client.sessions.spawn(dirPath = "/work", cliType = "claudecode", name = "")
+
+        client.onLinkLost()
+
+        assertEquals(SpawnProgress.Opening(null), client.workspace.control.spawn.value)
+        assertNotice(SessionAction.Spawn, ActionOutcome.Failed(HelmClient.SPAWN_UNANSWERED))
+    }
+
+    @Test
+    fun `a create unanswered on a busy link ends, and its late answer opens nothing`() {
+        client.sessions.spawn(dirPath = "/work", cliType = "claudecode", name = "")
+        val create = lastCallId()
+        clock += HelmClient.ANSWER_LIMIT_MS
+        client.onInboundProgress()
+        scheduler.runNext()
+
+        assertEquals(SpawnProgress.Opening(null), client.workspace.control.spawn.value)
+        assertEquals("session_list", sentMethods().last())
+
+        client.workspace.control.spawnSettled()
+        client.onInbound(resultFor(create, """{"id":"s2"}"""))
+        assertEquals(SpawnProgress.Idle, client.workspace.control.spawn.value)
+    }
+
+    @Test
     fun `a refused spawn is still settled`() {
         client.sessions.spawn(dirPath = "/work", cliType = "claudecode", name = "")
 
         client.onInbound(errorFor(lastCallId(), "Tool not permitted"))
 
-        assertFalse(client.workspace.control.spawnInFlight.value)
+        assertEquals(SpawnProgress.Idle, client.workspace.control.spawn.value)
     }
 
     @Test
@@ -428,7 +496,7 @@ class HelmClientTest {
 
         // The call never crossed, so no answer is coming; the flag that greys the
         // button must not outlive a tap that already failed.
-        assertFalse(client.workspace.control.spawnInFlight.value)
+        assertEquals(SpawnProgress.Idle, client.workspace.control.spawn.value)
     }
 
     @Test
@@ -1241,7 +1309,7 @@ class HelmClientTest {
         // opens the new thread.
         client.onInbound(resultFor(lastCallId(), """{"id":"s9"}"""))
         assertNotice(SessionAction.Spawn, ActionOutcome.Done)
-        assertEquals("s9", client.workspace.control.createdSessionId.value)
+        assertEquals(SpawnProgress.Opening("s9"), client.workspace.control.spawn.value)
     }
 
     @Test
@@ -1263,7 +1331,7 @@ class HelmClientTest {
         // Done is still Done — the session exists — but navigation must not
         // guess at an id that never arrived.
         assertNotice(SessionAction.Spawn, ActionOutcome.Done)
-        assertNull(client.workspace.control.createdSessionId.value)
+        assertEquals(SpawnProgress.Opening(null), client.workspace.control.spawn.value)
     }
 
     @Test
@@ -2175,6 +2243,8 @@ class HelmClientTest {
             .toByteArray(Charsets.UTF_8)
 
     private fun lastCallId(): String = JSONObject(String(sent.last(), Charsets.UTF_8)).getString("id")
+
+    private fun sentMethods(): List<String> = sent.map { JSONObject(String(it, Charsets.UTF_8)).getString("method") }
 
     private fun firstCallId(): String = JSONObject(String(sent.first(), Charsets.UTF_8)).getString("id")
 
