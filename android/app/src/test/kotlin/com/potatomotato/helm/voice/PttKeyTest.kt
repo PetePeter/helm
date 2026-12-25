@@ -158,3 +158,97 @@ class PttKeyArrivalsTest {
         assertEquals(listOf(true, false), presses)
     }
 }
+
+/**
+ * Android kept Helm in the background and the user taps "Tap to talk to Helm":
+ * the key's broadcasts, the decoder and the parked press together.
+ */
+class TalkRowTest {
+    private var clock = 0L
+    private var ticket = ""
+    private val presses = mutableListOf<Boolean>()
+    private val decoder = MyKeyPairDecoder()
+    private val parked = ParkedPress(decoder)
+    private var liveCall = false
+    private val arrivals = PttKeyArrivals(
+        now = { clock },
+        onMain = { it() },
+        liveCall = { liveCall },
+        press = { down ->
+            presses += down
+            if (!down) parked.release() else if (!liveCall) ticket = parked.park("s1", false, clock)
+        },
+        decoder = decoder,
+    )
+
+    private fun down(at: Long) {
+        clock = at
+        arrivals.onBroadcast(true)
+    }
+
+    private fun up(at: Long) {
+        clock = at
+        arrivals.onBroadcast(false)
+    }
+
+    private fun pair(at: Long) {
+        down(at)
+        up(at + 3)
+    }
+
+    /** Android blocked the start; the row it left is tapped. Returns whether the mic opens. */
+    private fun tapRow(at: Long): Boolean {
+        val row = parked.renew(ticket)
+        liveCall = true
+        return parked.take(row, at)!!.held
+    }
+
+    /** What the next broadcasts tell the call. */
+    private fun heard(broadcasts: () -> Unit): List<Boolean> {
+        presses.clear()
+        broadcasts()
+        return presses.toList()
+    }
+
+    @Test
+    fun `a release so late that it reads as a press still opens the call muted`() {
+        pair(at = 0)
+        pair(at = 15_000)
+        assertEquals(false, tapRow(at = 20_000))
+
+        assertEquals("the next press opens the mic", listOf(true), heard { pair(at = 25_000) })
+        assertEquals("and its release mutes it", listOf(false), heard { pair(at = 27_000) })
+    }
+
+    @Test
+    fun `a key let go before the tap opens the call muted, and the next press opens the mic`() {
+        pair(at = 0)
+        pair(at = 3_000)
+        assertEquals(false, tapRow(at = 5_000))
+        assertEquals(listOf(true), heard { pair(at = 8_000) })
+    }
+
+    @Test
+    fun `a pair key still held at the tap opens muted, and letting go does not open the mic`() {
+        pair(at = 0)
+        assertEquals(false, tapRow(at = 5_000))
+        assertEquals(listOf(false), heard { pair(at = 7_000) })
+        assertEquals(listOf(true), heard { pair(at = 9_000) })
+    }
+
+    @Test
+    fun `a classic key still held at the tap is surely held`() {
+        down(at = 0)
+        assertEquals(true, tapRow(at = 5_000))
+        assertEquals(listOf(false), heard { up(at = 7_000) })
+    }
+
+    @Test
+    fun `a press that opens Helm itself keeps the mic on while held`() {
+        pair(at = 0)
+        assertEquals(true, parked.take(ticket, now = 400)?.held)
+        // Also after a release that never came.
+        pair(at = 60_000)
+        assertEquals(true, parked.take(ticket, now = 60_400)?.held)
+    }
+}

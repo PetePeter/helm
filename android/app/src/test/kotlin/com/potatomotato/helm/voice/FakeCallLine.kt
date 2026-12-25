@@ -8,6 +8,9 @@ package com.potatomotato.helm.voice
 class FakeCallLine : CallLine {
     /** Set to refuse the call outright, before any answer. */
     var refusal: CallRefusal? = null
+
+    /** Take the call inside [place], as a tablet's direct line does. */
+    var answersAtOnce = false
     var placeCount: Int = 0
         private set
     var activeCount: Int = 0
@@ -21,6 +24,7 @@ class FakeCallLine : CallLine {
         placeCount++
         refusal?.let { return it }
         this.answer = answer
+        if (answersAtOnce) answer(true)
         return null
     }
 
@@ -38,4 +42,13 @@ class FakeCallLine : CallLine {
 }
 
 /** The phone's microphone mute, flipped by the test the way a car screen would. */
-class FakeMicSwitch(override var muted: Boolean = false) : MicSwitch
+class FakeMicSwitch(muted: Boolean = false) : MicSwitch {
+    /** Every value written, so a mic that was open for a moment is seen. */
+    val flips = mutableListOf<Boolean>()
+
+    override var muted: Boolean = muted
+        set(value) {
+            field = value
+            flips += value
+        }
+}

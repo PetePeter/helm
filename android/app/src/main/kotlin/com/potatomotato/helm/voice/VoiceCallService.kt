@@ -101,14 +101,16 @@ class VoiceCallService : Service() {
 
         /**
          * [opening]: spoken first, for an answered ring (see [CallController.start]).
-         * [pushToTalk]: a walkie-talkie call from the talk key ([PttKey]).
+         * [talkKey]: a walkie-talkie call from the talk key ([PttKey]), and where the key is
+         * now. It goes with the start: a line that answers at once would open the mic
+         * before a "let go" sent after it arrives.
          */
-        fun start(context: Context, targetId: String, opening: String? = null, pushToTalk: Boolean = false) {
+        fun start(context: Context, targetId: String, opening: String? = null, talkKey: TalkKey? = null) {
             context.startForegroundService(
                 command(context, ACTION_START)
                     .putExtra(EXTRA_TARGET, targetId)
                     .putExtra(EXTRA_OPENING, opening)
-                    .putExtra(EXTRA_PTT, pushToTalk),
+                    .putExtra(EXTRA_PTT, talkKey?.name),
             )
         }
 
@@ -267,7 +269,11 @@ class VoiceCallService : Service() {
             }
             when {
                 target == null -> if (call == null) stopSelf()
-                call == null -> begin(target, intent.getStringExtra(EXTRA_OPENING), intent.getBooleanExtra(EXTRA_PTT, false))
+                call == null -> begin(
+                    target,
+                    intent.getStringExtra(EXTRA_OPENING),
+                    intent.getStringExtra(EXTRA_PTT)?.let(TalkKey::valueOf),
+                )
             }
             return START_NOT_STICKY
         }
@@ -301,8 +307,9 @@ class VoiceCallService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun begin(target: String, opening: String?, pushToTalk: Boolean) {
+    private fun begin(target: String, opening: String?, talkKey: TalkKey?) {
         targetId = target
+        val pushToTalk = talkKey != null
         HelmLog.i(HelmLog.UI, "voice call starting")
         // Whatever started this call, a press still waiting for one is answered.
         PttKey.parked.clear()
@@ -358,9 +365,8 @@ class VoiceCallService : Service() {
         // audio is taken here; a call the user starts takes it when the system
         // has taken the call (see [line]).
         if (opening != null) takeAudio()
-        call.start(opening, micMode = if (pushToTalk) MicMode.PushToTalk else null)
-        // The press that started the call is still down; its release follows as PTT_KEY.
-        if (pushToTalk) call.setPttKeyHeld(true)
+        // A key still down lets go later, as PTT_KEY.
+        call.start(opening, talkKey)
         // The talk key's cue: a call started by a broadcast is never silent (see [PttKey]).
         if (pushToTalk) cue()
         // An answered ring that really became a call: tell Helm, so it does not

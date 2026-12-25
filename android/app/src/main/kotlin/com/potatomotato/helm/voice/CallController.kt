@@ -64,8 +64,8 @@ class CallController(
     /** Asked the system for the call; its answer has not come yet. */
     private var placing = false
 
-    /** The mode asked for at [start]; PushToTalk opens on the key, not the switch. */
-    private var startMode: MicMode? = null
+    /** Started by the talk key: opens on the key, not the switch. */
+    private var startedByKey = false
 
     /** The talk key's state while the call is still being placed. */
     private var heldWhilePlacing = false
@@ -90,12 +90,14 @@ class CallController(
      * A call the user started asks the system first and opens, listening, only
      * when it is taken.
      *
-     * [micMode] PushToTalk: a walkie-talkie call, its mic open only while the
-     * talk key is held — including a press that began before the call connected.
+     * [talkKey]: a walkie-talkie call, its mic open only while the talk key is
+     * held — including a press that began before the call connected. Where the key
+     * is must be known here: some lines answer inside [CallLine.place].
      */
-    fun start(opening: String? = null, micMode: MicMode? = null) {
+    fun start(opening: String? = null, talkKey: TalkKey? = null) {
         if (phase != CallPhase.Idle || placing) return
-        startMode = micMode
+        startedByKey = talkKey != null
+        heldWhilePlacing = talkKey == TalkKey.Down
         if (opening != null) {
             open(opening)
             return
@@ -112,7 +114,7 @@ class CallController(
     private fun open(opening: String?) {
         placing = false
         micWasMuted = micSwitch.muted
-        val ptt = startMode == MicMode.PushToTalk
+        val ptt = startedByKey
         val held = ptt && heldWhilePlacing
         val muted = if (ptt) !held else micSwitch.muted
         micSwitch.muted = muted
@@ -387,3 +389,6 @@ data class CallState(
 }
 
 enum class MicMode { Open, Muted, PushToTalk }
+
+/** The talk key, as a call it starts finds it. */
+enum class TalkKey { Down, Up }

@@ -54,8 +54,20 @@ sealed interface PttKey {
         /** The press's own opening of [MainActivity]; the target stays in process, the activity is exported. */
         const val EXTRA_TICKET = "com.potatomotato.helm.PTT_TICKET"
 
+        /** The AI Key's state as its broadcasts tell it. Main thread only. */
+        private val myKey = MyKeyPairDecoder()
+
+        /** The AI Key's broadcasts, read by the one decoder [parked] asks too. */
+        fun arrivals(context: Context, onMain: (() -> Unit) -> Unit) = PttKeyArrivals(
+            now = SystemClock::elapsedRealtime,
+            onMain = onMain,
+            liveCall = { VoiceCallService.call.value != null },
+            press = { press(context, it) },
+            decoder = myKey,
+        )
+
         /** The press that waits for Helm to come on screen. */
-        val parked = ParkedPress()
+        val parked = ParkedPress(myKey)
 
         /** The key is down now. */
         @Volatile
@@ -68,9 +80,9 @@ sealed interface PttKey {
             val taken = parked.take(ticket, SystemClock.elapsedRealtime())
             PttPrompt.dismiss(context)
             val target = taken?.targetId ?: return taken
-            VoiceCallService.start(context, target, pushToTalk = true)
-            // Let go while Helm was coming forward: the call opens muted.
-            if (!taken.held) VoiceCallService.setPttKeyHeld(context, false)
+            // Let go while Helm was coming forward, or perhaps so: the call opens muted.
+            if (!taken.held) held = false
+            VoiceCallService.start(context, target, talkKey = if (taken.held) TalkKey.Down else TalkKey.Up)
             return taken
         }
 
@@ -179,10 +191,25 @@ class MyKeyPairDecoder {
     private var heldSince = 0L
     private var swallowUp = false
 
+    /** The pair read as this press came so late that it may have been the release. */
+    private var maybeRelease = false
+
+    /** Down by a pair, which looks the same as a release: likely held, not surely. */
+    val heldUnsurely: Boolean get() = heldByPairs
+
+    /**
+     * A call opened muted because the key was not surely held. If the last pair may
+     * have been the release, take it as that: the next pair is then a press.
+     */
+    fun openedMuted() {
+        if (maybeRelease) heldByPairs = false
+    }
+
     fun onBroadcast(down: Boolean, now: Long, liveCall: Boolean): Boolean? {
         if (down) {
             // A release pair that never came: once no call is live for a while, start over.
-            if (heldByPairs && !liveCall && now - heldSince > STALE_MS) heldByPairs = false
+            maybeRelease = heldByPairs && !liveCall && now - heldSince > STALE_MS
+            if (maybeRelease) heldByPairs = false
             if (heldByPairs) {
                 heldByPairs = false
                 swallowUp = true
@@ -224,9 +251,8 @@ class PttKeyArrivals(
     private val onMain: (() -> Unit) -> Unit,
     private val liveCall: () -> Boolean,
     private val press: (down: Boolean) -> Unit,
+    private val decoder: MyKeyPairDecoder = MyKeyPairDecoder(),
 ) {
-    private val decoder = MyKeyPairDecoder()
-
     fun onBroadcast(down: Boolean) {
         val arrivedAt = now()
         onMain { decoder.onBroadcast(down, arrivedAt, liveCall())?.let(press) }
@@ -245,12 +271,7 @@ class PttKeyReceiver private constructor(private val arrivals: PttKeyArrivals) :
                 addAction(PttKey.ACTION_UP)
             }
             val main = Handler(Looper.getMainLooper())
-            val arrivals = PttKeyArrivals(
-                now = SystemClock::elapsedRealtime,
-                onMain = { main.post(it) },
-                liveCall = { VoiceCallService.call.value != null },
-                press = { PttKey.press(context, it) },
-            )
+            val arrivals = PttKey.arrivals(context, onMain = { main.post(it) })
             val thread = HandlerThread("ptt-key").apply { start() }
             ContextCompat.registerReceiver(
                 context,

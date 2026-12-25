@@ -606,6 +606,17 @@ flowchart LR
 - A parked press does not wait: opening Helm any other way starts its call only
   within 3 s, a tap on the row within 15 s, and the row leaves with it (also when
   Helm opens or a call starts). Later, Helm just opens.
+- A call opened from the row starts muted unless the key is surely held: one
+  `PTT.down` with no `PTT.up` yet. A pair is no proof, because press and release
+  send the same one, and with no call a pair more than 10 s after the first
+  counts as a new press (a lost release must not block the key). The key's state
+  goes with the call's start, so the mic is not even open for a moment on a
+  tablet, whose direct line answers at once. Two limits, accepted:
+  - A key that sends pairs, really held while the row is tapped, also starts
+    muted: let go and press again to talk.
+  - If a release was lost and a new press more than 10 s later is still held
+    while the row is tapped, its release opens the mic, until the next press and
+    release. The broadcasts are the same as for a late release.
 - A blocked start still hands its intent to a living `MainActivity`, which gets it
   at the next opening (`BAL_BLOCK` with `result code=3`). So the row gets a new
   ticket and the start's ticket is dead from then on.

@@ -270,8 +270,7 @@ class CallControllerTest {
 
     @Test
     fun `a call started in push-to-talk opens the mic only while the key is held`() {
-        controller.start(micMode = MicMode.PushToTalk)
-        controller.setPttKeyHeld(true)
+        controller.start(talkKey = TalkKey.Down)
         line.connect()
 
         assertEquals(MicMode.PushToTalk, controller.state.value.micMode)
@@ -287,8 +286,7 @@ class CallControllerTest {
 
     @Test
     fun `a key released before the call connects leaves the mic muted`() {
-        controller.start(micMode = MicMode.PushToTalk)
-        controller.setPttKeyHeld(true)
+        controller.start(talkKey = TalkKey.Down)
         controller.setPttKeyHeld(false)
         line.connect()
 
@@ -297,8 +295,30 @@ class CallControllerTest {
     }
 
     @Test
+    fun `a line that answers at once never opens the mic for a key that is up`() {
+        // A tablet's direct line: the call was live, mic on, before the "let go" sent after the start.
+        line.answersAtOnce = true
+        controller.start(talkKey = TalkKey.Up)
+
+        assertEquals(CallPhase.Listening, controller.state.value.phase)
+        assertEquals(MicMode.PushToTalk, controller.state.value.micMode)
+        assertFalse("the mic was never open", false in micSwitch.flips)
+
+        controller.setPttKeyHeld(true)
+        assertFalse(micSwitch.muted)
+    }
+
+    @Test
+    fun `a line that answers at once opens the mic for a key that is down`() {
+        line.answersAtOnce = true
+        controller.start(talkKey = TalkKey.Down)
+        assertFalse(micSwitch.muted)
+        assertTrue(controller.state.value.pttHeld)
+    }
+
+    @Test
     fun `a pause while the key is held sends nothing, the release sends it all as one`() {
-        controller.start(micMode = MicMode.PushToTalk)
+        controller.start(talkKey = TalkKey.Up)
         controller.setPttKeyHeld(true)
         line.connect()
 
@@ -312,7 +332,7 @@ class CallControllerTest {
 
     @Test
     fun `the release joins held finals with the words not yet finalised`() {
-        controller.start(micMode = MicMode.PushToTalk)
+        controller.start(talkKey = TalkKey.Up)
         controller.setPttKeyHeld(true)
         line.connect()
 
@@ -326,7 +346,7 @@ class CallControllerTest {
 
     @Test
     fun `hanging up with the key held sends nothing`() {
-        controller.start(micMode = MicMode.PushToTalk)
+        controller.start(talkKey = TalkKey.Up)
         controller.setPttKeyHeld(true)
         line.connect()
 
@@ -338,7 +358,7 @@ class CallControllerTest {
 
     @Test
     fun `releasing the key sends what was heard before the recogniser finalised it`() {
-        controller.start(micMode = MicMode.PushToTalk)
+        controller.start(talkKey = TalkKey.Up)
         controller.setPttKeyHeld(true)
         line.connect()
 
@@ -351,7 +371,7 @@ class CallControllerTest {
 
     @Test
     fun `words finalised while held are not sent again on release`() {
-        controller.start(micMode = MicMode.PushToTalk)
+        controller.start(talkKey = TalkKey.Up)
         controller.setPttKeyHeld(true)
         line.connect()
 
@@ -365,7 +385,7 @@ class CallControllerTest {
     /** A PTT call with the key held and the release tail under the test's control. */
     private fun holdToTalk() {
         turnTimer.immediate = false
-        controller.start(micMode = MicMode.PushToTalk)
+        controller.start(talkKey = TalkKey.Up)
         controller.setPttKeyHeld(true)
         line.connect()
     }
@@ -444,7 +464,7 @@ class CallControllerTest {
 
     @Test
     fun `pressing the talk key stops Helm reading and the next words carry the interruption`() {
-        controller.start(micMode = MicMode.PushToTalk)
+        controller.start(talkKey = TalkKey.Up)
         line.connect()
         controller.onReply("the build is green and the tests pass")
 
@@ -460,7 +480,7 @@ class CallControllerTest {
 
     @Test
     fun `a call is idle only while nobody can talk and nothing is read`() {
-        controller.start(micMode = MicMode.PushToTalk)
+        controller.start(talkKey = TalkKey.Up)
         line.connect()
         assertTrue(controller.state.value.idle)
 
@@ -479,7 +499,7 @@ class CallControllerTest {
 
     @Test
     fun `a reply is read aloud while the push-to-talk mic is muted`() {
-        controller.start(micMode = MicMode.PushToTalk)
+        controller.start(talkKey = TalkKey.Up)
         line.connect()
 
         controller.onReply("build is green")

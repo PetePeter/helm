@@ -9,7 +9,7 @@ import com.potatomotato.helm.voice.FakeCallMic
 import com.potatomotato.helm.voice.FakeMicSwitch
 import com.potatomotato.helm.voice.FakeTtsEngine
 import com.potatomotato.helm.voice.FakeTurnTimer
-import com.potatomotato.helm.voice.MicMode
+import com.potatomotato.helm.voice.TalkKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -123,7 +123,7 @@ class DirectCallsTest {
 
     @Test
     fun `a talk key call opens the mic only while the key is held`() {
-        controller.start(micMode = MicMode.PushToTalk)
+        controller.start(talkKey = TalkKey.Up)
         assertTrue(micSwitch.muted)
         controller.setPttKeyHeld(true)
         assertFalse(micSwitch.muted)

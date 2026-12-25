@@ -16,11 +16,18 @@ import java.security.SecureRandom
  * press a new ticket for [com.potatomotato.helm.notify.PttPrompt] alone. Only a tap
  * there gets the long window; any other opening may be about something else.
  */
-class ParkedPress(private val random: SecureRandom = SecureRandom()) {
-    /** What the press asked for. [targetId] null: only to open Helm. [held]: the key is still down. */
+class ParkedPress(
+    private val myKey: MyKeyPairDecoder = MyKeyPairDecoder(),
+    private val random: SecureRandom = SecureRandom(),
+) {
+    /**
+     * What the press asked for. [targetId] null: only to open Helm. [held]: the key is
+     * still down, so the call may open the mic; from the row only when that is sure.
+     */
     data class Taken(val targetId: String?, val overLockScreen: Boolean, val held: Boolean)
 
-    private class Press(val ticket: String, val at: Long, val taken: Taken)
+    /** [row]: its ticket is the notification's, no longer the start's. */
+    private class Press(val ticket: String, val at: Long, val taken: Taken, val row: Boolean = false)
 
     private var press: Press? = null
 
@@ -35,13 +42,16 @@ class ParkedPress(private val random: SecureRandom = SecureRandom()) {
     /** The key was let go while the press waits: its call opens muted. */
     @Synchronized
     fun release() {
-        press = press?.let { Press(it.ticket, it.at, it.taken.copy(held = false)) }
+        press = press?.let { Press(it.ticket, it.at, it.taken.copy(held = false), it.row) }
     }
 
     /**
      * Helm was opened: the press, once, or null when it is too old. A wrong
      * [ticket] is a blocked start's, or not ours (MainActivity is exported),
      * and changes nothing.
+     *
+     * The row is tapped seconds after the press, so its call opens muted unless the
+     * key is surely down: a mic that is on with the key up is worse than a second press.
      */
     @Synchronized
     fun take(ticket: String?, now: Long): Taken? {
@@ -49,7 +59,11 @@ class ParkedPress(private val random: SecureRandom = SecureRandom()) {
         if (ticket != null && ticket != parked.ticket) return null
         press = null
         val window = if (ticket == null) OPEN_WINDOW_MS else TICKET_WINDOW_MS
-        return parked.taken.takeIf { now - parked.at <= window }
+        if (now - parked.at > window) return null
+        val tapped = parked.row && ticket != null
+        if (!tapped || !myKey.heldUnsurely) return parked.taken
+        myKey.openedMuted()
+        return parked.taken.copy(held = false)
     }
 
     /**
@@ -60,7 +74,7 @@ class ParkedPress(private val random: SecureRandom = SecureRandom()) {
     fun renew(ticket: String): String? {
         val blocked = press?.takeIf { it.ticket == ticket } ?: return null
         val renewed = mintTicket(random)
-        press = Press(renewed, blocked.at, blocked.taken)
+        press = Press(renewed, blocked.at, blocked.taken, row = true)
         return renewed
     }
 
