@@ -82,6 +82,8 @@ type StartTransport = (
   onPairingConnection?: (socket: PairingSocket) => void,
 ) => Promise<PeerLinkManager | null>;
 
+type MakeDiscovery = (cfg: FleetConfig) => FleetDiscovery | null | Promise<FleetDiscovery | null>;
+
 export interface FleetControllerDeps {
   getConfig: () => FleetConfig;
   onCall: OnCall;
@@ -93,7 +95,7 @@ export interface FleetControllerDeps {
   /** Injectable for tests. Defaults to the real startFleetIfEnabled. */
   startTransport?: StartTransport;
   /** Injectable for tests. Defaults to the real PeerDiscovery + coordinator wiring. */
-  makeDiscovery?: (cfg: FleetConfig) => FleetDiscovery | null;
+  makeDiscovery?: MakeDiscovery;
   /** Override the whole outbound channel (tests only; production builds the real one). */
   createChannel?: (peer: PairingPeerInfo, sessionId: string) => PairingChannel;
   /** Override just the dial step (tests only). */
@@ -110,11 +112,13 @@ export class FleetController {
   /** Adopts inbound pairing sockets while fleet is live; null when off. */
   private inboundPairingSink: ((socket: PairingSocket) => void) | null = null;
   private readonly startTransport: StartTransport;
-  private readonly makeDiscovery: (cfg: FleetConfig) => FleetDiscovery | null;
+  private readonly makeDiscovery: MakeDiscovery;
   /** Serializes applyConfig so two quick toggles can't interleave teardown/startup. */
   private applyChain: Promise<void> = Promise.resolve();
   /** Last startup failure, surfaced to the UI rather than buried in a log file. */
   private lastError: string | null = null;
+  /** Set by stop() at once, so a start still waiting for its certificate gives up. */
+  private stopRequested = false;
 
   constructor(private readonly deps: FleetControllerDeps) {
     this.startTransport = deps.startTransport ?? startFleetIfEnabled;
@@ -127,6 +131,7 @@ export class FleetController {
    * and safe to call repeatedly; concurrent calls are serialized.
    */
   applyConfig(): Promise<void> {
+    this.stopRequested = false;
     const run = this.applyChain.then(() => this.doApply());
     // Keep the chain alive even if this apply rejects, so the next call still runs.
     this.applyChain = run.catch(() => { /* swallow — surfaced to the caller of run */ });
@@ -155,12 +160,19 @@ export class FleetController {
 
   /** Bring up discovery + transport for an enabled config. */
   private async startStack(cfg: FleetConfig): Promise<void> {
-
     // Discovery is built BEFORE the transport: the transport's listener starts
     // accepting inbound pairing sockets the moment it binds, and those need a live
     // coordinator to hand them to. Building the other way round drops the first
     // pairing attempt of every session.
-    this.currentDiscovery = this.makeDiscovery(cfg);
+    const discovery = await this.makeDiscovery(cfg);
+
+    // Making the first certificate takes a moment, and fleet can be turned off
+    // meanwhile. Nothing is live yet, so stop here rather than open a port.
+    if (this.stopRequested || !this.deps.getConfig().enabled) {
+      logger.info('[fleet] Turned off while starting — nothing brought up');
+      return;
+    }
+    this.currentDiscovery = discovery;
 
     this.currentManager = await this.startTransport(
       cfg,
@@ -261,6 +273,7 @@ export class FleetController {
 
   /** Tear everything down (app cleanup). Serialized like applyConfig. */
   stop(): Promise<void> {
+    this.stopRequested = true;
     const run = this.applyChain.then(() => this.teardown());
     this.applyChain = run.catch(() => { /* swallow */ });
     return run;
@@ -274,8 +287,11 @@ export class FleetController {
    * here lets the controller own the discovery lifecycle while the pairing IPC
    * handlers stay registered once and delegate through currentPairingRuntime().
    */
-  private buildRealDiscovery(cfg: FleetConfig): FleetDiscovery {
+  private async buildRealDiscovery(cfg: FleetConfig): Promise<FleetDiscovery> {
     const identity = getOrCreateMachineIdentity();
+    // The code the users compare commits to this fingerprint, so no pairing can
+    // exist before it is known.
+    const { fingerprint: ownCertFp } = await getOrCreateSelfSignedCert();
     const discovered = new Map<string, DiscoveredPeer>();
     const broadcast = this.deps.broadcast ?? (() => { /* no renderers in tests */ });
     const alias = this.deps.alias ?? hostname();
@@ -290,10 +306,6 @@ export class FleetController {
       discovered.delete(machineId);
       broadcast('peer:lost', { machineId });
     });
-
-    // Resolve our cert fingerprint up-front (async) so PeerPairing can use it sync.
-    let currentCertFp = '';
-    void getOrCreateSelfSignedCert().then((c) => { currentCertFp = c.fingerprint; });
 
     /** Broadcast a pairing's lifecycle to every renderer, for both directions. */
     const wireEvents = (pairing: PeerPairing, sessionId: string): void => {
@@ -327,7 +339,7 @@ export class FleetController {
           pinnedCertStore: this.deps.pinnedCertStore,
           secretStore: this.deps.secretStore,
           peerConfigManager: this.deps.peerConfigManager,
-          self: { machineId: identity.machineId, certFp: currentCertFp },
+          self: { machineId: identity.machineId, certFp: ownCertFp },
           peer,
         });
         if (channel instanceof OutboundPairingChannel) channel.attach(pairing);
@@ -357,7 +369,7 @@ export class FleetController {
           pinnedCertStore: this.deps.pinnedCertStore,
           secretStore: this.deps.secretStore,
           peerConfigManager: this.deps.peerConfigManager,
-          self: { machineId: identity.machineId, certFp: currentCertFp },
+          self: { machineId: identity.machineId, certFp: ownCertFp },
           peer,
         });
         const verdict = coordinator.startInbound(peer, hello.sessionId, pairing);

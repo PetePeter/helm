@@ -107,15 +107,31 @@ function loadMachineIdentity(configPath: string): MachineIdentity | null {
   return null;
 }
 
+/** Generations under way, by config path. */
+const pendingCerts = new Map<string, Promise<SelfSignedCert>>();
+
 /**
  * Return this machine's stable self-signed TLS cert, generating + persisting it
  * on first call and reloading the identical PEM thereafter. Forces RSA-2048 +
  * SHA-256 (selfsigned defaults to SHA-1 — we explicitly override it).
+ *
+ * WHY concurrent calls share one generation: it is async, so two callers on a fresh
+ * machine would each make a cert. The listener would present one while the pairing
+ * code commits to the other, and the codes on the two machines could never match.
  */
 export async function getOrCreateSelfSignedCert(configPath: string = SELF_SIGNED_CERT_FILE): Promise<SelfSignedCert> {
+  const pending = pendingCerts.get(configPath);
+  if (pending) return pending;
   const existing = loadSelfSignedCert(configPath);
   if (existing) return existing;
 
+  // Forgotten once settled: later calls read the file, and a failure can be retried.
+  const generation = generateSelfSignedCert(configPath).finally(() => pendingCerts.delete(configPath));
+  pendingCerts.set(configPath, generation);
+  return generation;
+}
+
+async function generateSelfSignedCert(configPath: string): Promise<SelfSignedCert> {
   const days = 3650;
   const notBefore = new Date();
   const notAfter = new Date(notBefore.getTime() + days * 24 * 60 * 60 * 1000);

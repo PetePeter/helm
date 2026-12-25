@@ -75,6 +75,14 @@ const DEFAULT_FLEET_CONFIG: FleetConfig = { enabled: false, host: '0.0.0.0', por
  */
 export const PAIRED_DISMISS_MS = 1500;
 
+/** The failures a user can act on, in plain words. Other reasons are shown as they come. */
+const PAIRING_FAILURE_TEXT: Record<string, string> = {
+  'bad-confirm-mac':
+    'The codes on the two computers differ, so nothing was saved. Start the pairing again, and only confirm when both show the same code. If they differ again, turn fleet off and on on both computers first.',
+  'peer-disconnected':
+    'The other computer ended the pairing or could not confirm the code, so nothing was saved here. Start the pairing again, and confirm on both computers when the codes are the same.',
+};
+
 const fleetEnabled = ref(false);
 const fleetConfig = ref<FleetConfig>({ ...DEFAULT_FLEET_CONFIG });
 const configuredPeers = ref<ConfiguredPeer[]>([]);
@@ -213,7 +221,7 @@ function ensureSubscribed(): void {
     // Exact match only: cancelling emits a failure for the session just closed,
     // and a loose match would pin that stale error onto the next attempt.
     if (pairing.value.sessionId !== sessionId) return;
-    pairing.value = { ...pairing.value, status: 'failed', error: reason || 'Pairing failed' };
+    pairing.value = { ...pairing.value, status: 'failed', error: PAIRING_FAILURE_TEXT[reason] ?? (reason || 'Pairing failed') };
   });
 
   void refresh();

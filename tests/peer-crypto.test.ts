@@ -7,7 +7,7 @@
  */
 
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID, X509Certificate } from 'node:crypto';
@@ -82,6 +82,25 @@ describe('self-signed cert', () => {
     expect(sigAlg.name).toBe('RSASSA-PKCS1-v1_5');
     expect(hashName).toBe('SHA-256');
     expect(hashName).not.toBe('SHA-1');
+  });
+
+  // P-3375: the first start asks twice at once. Two certificates meant the listener
+  // presented one while the pairing code was computed from the other.
+  it('concurrent first calls share one cert, and it is the saved one', async () => {
+    const file = tmpFile('cert.yaml');
+    const [first, second] = await Promise.all([getOrCreateSelfSignedCert(file), getOrCreateSelfSignedCert(file)]);
+
+    expect(second.fingerprint).toBe(first.fingerprint);
+    expect((await getOrCreateSelfSignedCert(file)).fingerprint).toBe(first.fingerprint);
+  });
+
+  it('a failed generation is not remembered', async () => {
+    const file = tmpFile('cert.yaml');
+    mkdirSync(join(file, 'in-the-way'), { recursive: true });
+    await expect(getOrCreateSelfSignedCert(file)).rejects.toThrow();
+
+    rmSync(file, { recursive: true });
+    expect((await getOrCreateSelfSignedCert(file)).fingerprint).toMatch(/^[0-9A-F:]+$/);
   });
 });
 

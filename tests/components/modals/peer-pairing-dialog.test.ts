@@ -142,6 +142,22 @@ describe('PeerPairingDialog', () => {
     w.unmount();
   });
 
+  it.each([
+    ['bad-confirm-mac', /codes .*differ.*nothing was saved.*start the pairing again/i],
+    ['peer-disconnected', /other computer .*could not confirm.*nothing was saved.*start the pairing again/i],
+  ])('says in plain words what went wrong and what to do after %s', async (reason, expected) => {
+    const w = mount(PeerPairingDialog);
+    await startAndShowSas(w, '112233');
+    handlers['failed']?.({ sessionId: 's-42', reason });
+    await flushPromises();
+
+    const shown = document.querySelector('.pp-error')?.textContent ?? '';
+    expect(shown).toMatch(expected);
+    expect(shown).not.toContain(reason);
+
+    w.unmount();
+  });
+
   it('a late failure from a cancelled session does not fail the next attempt', async () => {
     const w = mount(PeerPairingDialog);
     await startAndShowSas(w, '112233');

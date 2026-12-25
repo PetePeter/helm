@@ -159,6 +159,13 @@ the PSK handshake. What replaces it:
 - A `/pair` socket **never becomes a `PeerLink`** and can invoke no tool. Its only
   capability is running the pairing state machine.
 - Nothing is persisted until BOTH users accept a matching code.
+- A machine has **one** certificate, also on its very first start. The listener, the
+  outgoing pairing and the code all ask for it at about the same time, so concurrent calls
+  share one generation, and fleet opens nothing before the certificate exists. With two
+  certificates the listener would present one while the code commits to the other, and the
+  codes would differ without any attacker. If fleet is turned off while the certificate is
+  being made, nothing comes up; if it cannot be made, the Peers tab shows the error and the
+  next start tries again.
 
 ```mermaid
 sequenceDiagram
