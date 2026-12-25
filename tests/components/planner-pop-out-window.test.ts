@@ -158,6 +158,54 @@ describe('PlannerPopOutWindow', () => {
     expect((title.element as HTMLInputElement).value).toBe('Half-typed title');
   });
 
+  describe('double click on a plan', () => {
+    const editorOpen = () => wrapper!.find('.item-editor').exists();
+    /**
+     * One mouse press where the plan is: once the editor is open, its backdrop covers that spot.
+     * As in a browser, the element gets a click only when press and release both landed on it.
+     */
+    async function press(plan: string, detail: number): Promise<void> {
+      const underMouse = () => (wrapper!.find('.item-editor-backdrop').exists() ? wrapper!.get('.item-editor-backdrop') : wrapper!.get(plan)).element;
+      const fire = async (target: Element, type: string) => {
+        target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, detail }));
+        await flushPromises();
+      };
+      const pressed = underMouse();
+      await fire(pressed, 'mousedown');
+      const released = underMouse();
+      await fire(released, 'mouseup');
+      if (pressed === released) await fire(released, 'click');
+    }
+
+    it.each([
+      ['list row', 'list', '.pl-row[data-plan-id="p1"]'],
+      ['canvas node', 'canvas', '.plan-node[data-id="p1"]'],
+    ] as const)('leaves the editor open on an already selected %s; a later single press on the backdrop closes it', async (_name, view, plan) => {
+      planListState.view = view;
+      await flushPromises();
+      await press(plan, 1); // the planner selects its first plan on load
+      expect(editorOpen()).toBe(true);
+      await press(plan, 2);
+      expect(editorOpen()).toBe(true);
+
+      await press(plan, 1);
+      expect(editorOpen()).toBe(false);
+    });
+
+    it('opens the editor on a row that was not selected', async () => {
+      const ROW = '.pl-row[data-plan-id="p2"]';
+      items = [sharedBy('a'), { ...sharedBy('b'), id: 'p2', humanId: 'P-2' }];
+      planChanged?.(PROJECT);
+      await vi.advanceTimersByTimeAsync(60);
+      expect(wrapper!.get(ROW).attributes('aria-selected')).toBe('false');
+      await press(ROW, 1);
+      await press(ROW, 2);
+      wrapper!.get(ROW).element.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 }));
+      await flushPromises();
+      expect(editorOpen()).toBe(true);
+    });
+  });
+
   it('refreshes a rename emitted while the initial session read is pending', async () => {
     wrapper!.unmount();
     wrapper = null;

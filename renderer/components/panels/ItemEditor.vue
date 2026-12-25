@@ -394,6 +394,16 @@ function onEscape(): void {
   else emit('close');
 }
 
+/**
+ * A press on the backdrop closes like Esc, except the second press of a double
+ * click: its first one opened this editor under the mouse (a click on the
+ * already selected plan), so closing here would undo it at once.
+ */
+function onBackdropPress(event: MouseEvent): void {
+  if (event.detail >= 2) event.preventDefault(); // keeps the focus in the editor
+  else onEscape();
+}
+
 /** B saves like Esc. A pad has no way to Cancel, so once the user has been told why a save failed, B closes. */
 function onBack(): void {
   if (alertText.value) onCancel();
@@ -458,7 +468,7 @@ defineExpose({ handleButton, hasUnsavedChanges: getHasUnsavedChanges });
 </script>
 
 <template>
-  <div v-if="visible" class="item-editor-backdrop" @mousedown.self="onEscape">
+  <div v-if="visible" class="item-editor-backdrop" @mousedown.self="onBackdropPress">
   <div
     class="item-editor item-editor--plan"
     :class="{ 'item-editor--conversation': tab === 'conversation' }"
