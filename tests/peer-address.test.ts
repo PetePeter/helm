@@ -51,4 +51,13 @@ describe('planAddressRefresh', () => {
       machineId: 'MID-STRANGER', alias: 'nope', address: '10.0.0.7:47474',
     })).toBeNull();
   });
+
+  // VirtualBox gives every PC the same address; dialling it reaches ourselves.
+  it('never replaces a saved address with one that is also ours', () => {
+    const sighting = { machineId: 'MID-REMOTE', address: '192.168.56.1:47474' };
+    expect(planAddressRefresh([peer()], sighting, ['192.168.56.1'])).toBeNull();
+    // Two Helms on one PC: the saved address was ours already, so it may move.
+    expect(planAddressRefresh([peer({ address: '192.168.1.5:47474' })], sighting, ['192.168.1.5', '192.168.56.1']))
+      .toEqual({ peerId: 'p1', address: '192.168.56.1:47474' });
+  });
 });

@@ -20,14 +20,16 @@ const mdns = vi.hoisted(() => ({ published: 0 }));
 vi.mock('../src/utils/logger.js', () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
 }));
-vi.mock('bonjour-service', () => ({
-  Bonjour: class {
+vi.mock('bonjour-service', async () => {
+  const { EventEmitter } = await import('node:events');
+  return { Bonjour: class {
+    server = { mdns: new EventEmitter() };
     publish() { mdns.published++; return {}; }
     find() { return { start() {}, stop() {}, on() {} }; }
-    unpublishAll() {}
+    unpublishAll(sent?: () => void) { sent?.(); }
     destroy() {}
-  },
-}));
+  } };
+});
 
 // Real RSA keys are slow to make on a busy PC.
 vi.setConfig({ testTimeout: 30_000 });

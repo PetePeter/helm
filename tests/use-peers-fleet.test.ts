@@ -24,6 +24,8 @@ const peerList = vi.fn(async () => state.peers);
 const peerListDiscovered = vi.fn(async () => state.discovered);
 const peerGetAudit = vi.fn(async () => []);
 
+let discover: (peer: any) => void = () => {};
+
 vi.mock('../renderer/ipc/clients.js', () => ({
   peersClient: {
     peerFleetEnabled: (...a: any[]) => peerFleetEnabled(...a),
@@ -35,7 +37,9 @@ vi.mock('../renderer/ipc/clients.js', () => ({
     configSetFleetConfig: (...a: any[]) => configSetFleetConfig(...a),
     configGetFleetConfig: (...a: any[]) => configGetFleetConfig(...a),
   },
-  eventsClient: {},
+  eventsClient: {
+    onPeerDiscovered: (handler: (peer: any) => void) => { discover = handler; },
+  },
 }));
 
 const { usePeers, resetPeersStateForTesting } = await import('../renderer/composables/usePeers.js');
@@ -63,5 +67,19 @@ describe('usePeers — spawnTargets (machines I may spawn on)', () => {
     const { refresh, spawnTargets } = usePeers();
     await refresh();
     expect(spawnTargets.value).toEqual([{ id: 'ok', alias: 'Box' }]);
+  });
+});
+
+describe('usePeers — discovered machines', () => {
+  it('replaces a machine that is seen again, so its new address shows', () => {
+    const { ensureSubscribed, discoveredPeers } = usePeers();
+    ensureSubscribed();
+    discover({ machineId: 'm1', alias: 'Laptop', address: '10.0.0.9:1' });
+    discover({ machineId: 'm2', alias: 'Tower', address: '10.0.0.8:1' });
+    discover({ machineId: 'm1', alias: 'Laptop', address: '192.168.1.20:1' });
+    expect(discoveredPeers.value.map((p) => [p.machineId, p.address])).toEqual([
+      ['m1', '192.168.1.20:1'],
+      ['m2', '10.0.0.8:1'],
+    ]);
   });
 });

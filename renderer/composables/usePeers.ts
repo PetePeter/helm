@@ -183,9 +183,11 @@ function ensureSubscribed(): void {
   eventsClient.onPeerAuditChanged?.(() => { void refreshAudit(); });
 
   eventsClient.onPeerDiscovered?.((peer) => {
-    if (!discoveredPeers.value.some((p) => p.machineId === peer.machineId)) {
-      discoveredPeers.value = [...discoveredPeers.value, peer];
-    }
+    // Seen again means something about it changed, e.g. its address.
+    const known = discoveredPeers.value.some((p) => p.machineId === peer.machineId);
+    discoveredPeers.value = known
+      ? discoveredPeers.value.map((p) => (p.machineId === peer.machineId ? peer : p))
+      : [...discoveredPeers.value, peer];
   });
   eventsClient.onPeerLost?.(({ machineId }) => {
     discoveredPeers.value = discoveredPeers.value.filter((p) => p.machineId !== machineId);

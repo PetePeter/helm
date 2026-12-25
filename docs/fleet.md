@@ -227,10 +227,23 @@ with or without a session id (a refused start never gets one).
 
 A machine on Ethernet + Wi-Fi (or with WSL/Hyper-V adapters) advertises one address per
 adapter, and only some are routable from the other machine. `PeerDiscovery` keeps them
-all — the address the announcement actually came **from** first, then the rest, IPv4
-only — and `OutboundPairingChannel` dials them in order (3s each when there are several)
+all, IPv4 only, in this order: the address the announcement came **from** (when on a
+network both share), other addresses on a shared network, the rest, and last any address
+this machine also has (VirtualBox gives every PC the same one). Then `OutboundPairingChannel` dials them in order (3s each when there are several)
 until one answers. The address that answered is the one persisted for the steady-state
 link. Pair-by-address still dials exactly the address typed.
+
+**Discovery runs on every adapter.** A multicast socket sends on one adapter only, and the
+OS picks it by metric: with VirtualBox or WSL installed often a virtual one, so machines on
+the same Wi-Fi never found each other. `PeerDiscovery` therefore opens one mDNS backend per
+IPv4 address (loopback excluded), each searching and announcing on its own adapter:
+
+- The adapter list is re-read every 5 s. New adapters are opened, vanished ones closed.
+- `PeerSightings` merges what they hear into one entry per `machineId`. A machine is lost
+  only when no adapter sees it any more.
+- An adapter that fails is logged, closed and retried; the others go on. Only when all of
+  them fail does the start fail, which the Peers tab shows.
+- Stopping sends a goodbye on every adapter and waits at most 1 s for it.
 
 ## Status reporting
 

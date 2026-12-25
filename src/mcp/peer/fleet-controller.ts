@@ -19,6 +19,7 @@ import { hostname } from 'node:os';
 import { logger } from '../../utils/logger.js';
 import { getOrCreateMachineIdentity, getOrCreateSelfSignedCert } from './peer-crypto.js';
 import { PeerDiscovery, type DiscoveredPeer } from './peer-discovery.js';
+import { listLanAdapters } from './lan-adapters.js';
 import { PairingCoordinator } from './pairing-coordinator.js';
 import { PeerPairing, type PairingPeerInfo, type PairingChannel } from './peer-pairing.js';
 import {
@@ -224,7 +225,11 @@ export class FleetController {
    * 'peer-config:changed', which re-dials it through the normal reconcile path.
    */
   private refreshPeerAddress(peer: DiscoveredPeer): void {
-    const plan = planAddressRefresh(this.deps.peerConfigManager.list(), peer);
+    const plan = planAddressRefresh(
+      this.deps.peerConfigManager.list(),
+      peer,
+      listLanAdapters().map((adapter) => adapter.address),
+    );
     if (!plan) return;
     this.deps.peerConfigManager.update(plan.peerId, { address: plan.address });
     logger.info(`[fleet] Peer ${plan.peerId} moved to ${plan.address}`);

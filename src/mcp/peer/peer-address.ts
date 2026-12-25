@@ -53,16 +53,23 @@ export function normalizeHost(host: string): string {
  * Decide whether an mDNS sighting means a KNOWN peer has moved. Returns null when
  * nothing changed (the common case — do not churn the link) or when the machine is
  * not in the registry: discovery must never invent or auto-trust a peer.
+ *
+ * `ownHosts` are this machine's addresses. One of them never replaces a saved
+ * address that is not ours: dialling it would reach ourselves, not the peer.
  */
 export function planAddressRefresh(
   peers: PeerConfig[],
   discovered: DiscoveredAddress,
+  ownHosts: string[] = [],
 ): AddressRefresh | null {
   if (!discovered.machineId || !discovered.address) return null;
   const peer = peers.find(p => p.machineId && p.machineId === discovered.machineId);
   if (!peer) return null;
   const address = normalizePeerAddress(discovered.address);
-  if (normalizePeerAddress(peer.address) === address) return null;
+  const saved = normalizePeerAddress(peer.address);
+  if (saved === address) return null;
+  const isOwn = (hostPort: string) => ownHosts.includes(splitHostPort(hostPort)[0]);
+  if (isOwn(address) && !isOwn(saved)) return null;
   return { peerId: peer.id, address };
 }
 
