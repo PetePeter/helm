@@ -294,7 +294,7 @@ function buildPromptCompleteHandler(
           ...(params.contextDeliveryContext ? { deliveryContext: params.contextDeliveryContext } : {}),
           verifyDelivery: {
             label: 'spawn initial prompt',
-            ...(isCodex ? { requirePromptSubmit: true } : {}),
+            ...(isCodex ? { requirePromptSubmit: true, retypeIfLost: true } : {}),
           },
         })).then(result => {
           if (!result) return;

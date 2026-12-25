@@ -11,7 +11,8 @@ import { CliExitedError, launchesPlainShell, waitWhileStartupPrompt } from '../s
 import { pendingStartup, scheduleSessionReloadPrompt } from '../src/session/session-reload-prompt.js';
 import { deliverPromptSequenceToSession } from '../src/session/sequence-delivery.js';
 import { promptSubmitSignal } from '../src/session/prompt-submit-signal.js';
-import { awaitsHookReady } from '../src/session/hooks/hooked-sessions.js';
+import { awaitsHookReady, awaitsIdleSign } from '../src/session/hooks/hooked-sessions.js';
+import { logger } from '../src/utils/logger.js';
 import { StateDetector } from '../src/session/state-detector.js';
 import { CLAUDE_TRUST_CAPTURE_SIZE, claudeTrustCapture } from './fixtures/claude-folder-trust-capture.js';
 import { BUILT_IN_STARTUP_PROMPTS } from '../src/config/startup-prompt-rules.js';
@@ -22,11 +23,13 @@ vi.mock('../src/utils/logger.js', () => ({
 }));
 
 const ENABLE_PASTE = '\x1b[?2004h';
+/** What Codex 0.178.0 sends once its conversation exists (recorded). */
+const CODEX_IDLE = '\x1b]7501;state=idle:app=codex\x1b\\';
 const WELCOME = cliMainScreen;
 /** Codex left: paste mode off, and the shell's own prompt on a cleared screen. */
 const CODEX_QUIT = '\x1b[?2004l\x1b[2J\x1b[HC:\\work>';
 
-function setup(options: { hooked?: boolean; cli?: 'claude' | 'codex'; launch?: string } = {}) {
+function setup(options: { hooked?: boolean; cli?: 'claude' | 'codex'; launch?: string; starting?: boolean } = {}) {
   const writes: string[] = [];
   let onData: ((data: string) => void) | undefined;
   let onExit: ((exit: { exitCode: number }) => void) | undefined;
@@ -47,6 +50,7 @@ function setup(options: { hooked?: boolean; cli?: 'claude' | 'codex'; launch?: s
     updateSession: (_id, updates) => { session.blockedOn = updates.blockedOn; },
     readScreen: id => manager.getTerminalViewport(id),
     awaitsReady: () => awaitsHookReady({ hooked: options.hooked ?? false }, { provider: options.cli ?? 'claude' }),
+    awaitsIdleSign: () => awaitsIdleSign({ provider: options.cli ?? 'claude' }),
     awaitsSettled: id => !launchesPlainShell(manager.getLaunchCommand(id)),
     isPasteEnabled: id => manager.isBracketedPasteEnabled(id),
     hasCliExited: id => manager.hasCliLeftShell(id),
@@ -64,6 +68,7 @@ function setup(options: { hooked?: boolean; cli?: 'claude' | 'codex'; launch?: s
   manager.spawn({ sessionId: 'w1', rawCommand: options.launch ?? 'my-cli', command: '', ...CLAUDE_TRUST_CAPTURE_SIZE });
   writes.length = 0; // the launch line itself
   watcher.watch({ sessionId: 'w1', cliType: 'claude' });
+  if (options.cli === 'codex' && !options.starting) onData?.(CODEX_IDLE);
   return {
     manager, writes, watcher, session, stateDetector,
     output: (data: string) => onData?.(data),
@@ -305,7 +310,7 @@ describe('delivery behind a startup prompt', () => {
       }
     });
 
-  it('hooked Codex sends SessionStart only with its first turn: on its composer the first prompt goes out at once', async () => {
+  it('hooked Codex sends SessionStart only with its first turn: once it is idle the first prompt goes out at once', async () => {
     const t = setup({ hooked: true, cli: 'codex' });
     t.output(ENABLE_PASTE + codexIdleScreen);
     const done = t.manager.deliverText('w1', 'first prompt', { withReturn: true });
@@ -314,6 +319,136 @@ describe('delivery behind a startup prompt', () => {
     expect(t.writes.join('')).toContain('first prompt');
     expect(t.writes.at(-1)).toBe('\r');
     t.dispose();
+  });
+
+  describe('Codex draws its input box before its conversation exists (P-3141)', () => {
+    const deliver = (t: ReturnType<typeof setup>, text = 'first prompt') =>
+      t.manager.deliverText('w1', text, { withReturn: true });
+
+    it('holds the first prompt on the settled box until the idle sign, also when that is split over two chunks', async () => {
+      const t = setup({ cli: 'codex', starting: true });
+      t.output(ENABLE_PASTE + codexIdleScreen);
+      const done = deliver(t);
+      await vi.advanceTimersByTimeAsync(8_000);
+      expect(t.writes).toEqual([]);
+
+      t.output(CODEX_IDLE.slice(0, 14));
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(t.writes).toEqual([]);
+      t.output(CODEX_IDLE.slice(14));
+      await vi.advanceTimersByTimeAsync(1_000);
+      await done;
+      expect(t.writes.join('')).toContain('first prompt');
+      t.dispose();
+    });
+
+    it('is not released by another state, and never held again once it was idle', async () => {
+      const t = setup({ cli: 'codex', starting: true });
+      t.output(ENABLE_PASTE + codexIdleScreen + CODEX_IDLE.replace('idle', 'busy'));
+      const done = deliver(t);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(t.writes).toEqual([]);
+      t.output(CODEX_IDLE);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await done;
+
+      t.writes.length = 0;
+      t.output(CODEX_IDLE.replace('idle', 'busy'));
+      const later = deliver(t, 'second');
+      await vi.advanceTimersByTimeAsync(1_000);
+      await later;
+      expect(t.writes.join('')).toContain('second');
+      t.dispose();
+    });
+
+    it('waits again after a respawn under the same id', async () => {
+      const t = setup({ cli: 'codex', starting: true });
+      t.output(ENABLE_PASTE + codexIdleScreen + CODEX_IDLE);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(await t.watcher.isHoldingDelivery('w1')).toBe(false);
+
+      t.watcher.watch({ sessionId: 'w1', cliType: 'codex' });
+      t.output(ENABLE_PASTE + codexIdleScreen);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(await t.watcher.isHoldingDelivery('w1')).toBe(true);
+      t.dispose();
+    });
+
+    it('sends it after 20 s without the sign, and logs why once', async () => {
+      vi.mocked(logger.warn).mockClear();
+      const t = setup({ cli: 'codex', starting: true });
+      t.output(ENABLE_PASTE + codexIdleScreen);
+      const done = deliver(t);
+      await vi.advanceTimersByTimeAsync(19_000);
+      expect(t.writes).toEqual([]);
+      await vi.advanceTimersByTimeAsync(2_000);
+      await done;
+      expect(t.writes.join('')).toContain('first prompt');
+      expect(vi.mocked(logger.warn).mock.calls.filter(([line]) => String(line).includes('no idle sign'))).toHaveLength(1);
+      t.dispose();
+    });
+
+    it.each([['the sign', 3_000, CODEX_IDLE], ['the 20 s release', 20_000, '']])(
+      'sends it right after %s, although the screen never falls silent', async (_name, dueAt, sign) => {
+        const t = setup({ cli: 'codex', starting: true });
+        t.output(ENABLE_PASTE + codexIdleScreen);
+        const repaint = setInterval(() => t.output('\x1b[2J\x1b[H' + codexIdleScreen), 200);
+        const done = deliver(t);
+        await vi.advanceTimersByTimeAsync(dueAt - 100);
+        expect(t.writes).toEqual([]);
+        t.output(sign);
+        await vi.advanceTimersByTimeAsync(1_000);
+        await done;
+        expect(t.writes.join('')).toContain('first prompt');
+        clearInterval(repaint);
+        t.dispose();
+      });
+
+    it('counts those 20 s only once Codex reads input: a slow start is not a missing sign', async () => {
+      const t = setup({ cli: 'codex', starting: true });
+      t.output('X:\\repo>codex');
+      const done = deliver(t);
+      await vi.advanceTimersByTimeAsync(25_000);
+      t.output(ENABLE_PASTE + codexIdleScreen);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(t.writes).toEqual([]);
+      t.output(CODEX_IDLE);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await done;
+      expect(t.writes.join('')).toContain('first prompt');
+      t.dispose();
+    });
+
+    it('counts those 20 s from the answer to a folder question, as the conversation starts only then', async () => {
+      const t = setup({ cli: 'codex', starting: true });
+      t.output(ENABLE_PASTE + codex178FolderTrust);
+      const done = deliver(t);
+      await vi.advanceTimersByTimeAsync(40_000);
+      t.output('\x1b[2J\x1b[H' + codexIdleScreen);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(t.writes).toEqual([]);
+      t.output(CODEX_IDLE);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await done;
+      expect(t.writes.join('')).toContain('first prompt');
+      t.dispose();
+    });
+
+    it('never holds what the user types, nor another CLI', async () => {
+      const codex = setup({ cli: 'codex', starting: true });
+      codex.output(ENABLE_PASTE + codexIdleScreen);
+      codex.manager.write('w1', 'typed by hand', 'input');
+      expect(codex.writes).toEqual(['typed by hand']);
+      codex.dispose();
+
+      const claude = setup({ cli: 'claude' });
+      claude.output(ENABLE_PASTE + WELCOME);
+      const done = deliver(claude);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await done;
+      expect(claude.writes.join('')).toContain('first prompt');
+      claude.dispose();
+    });
   });
 
   describe.each([['fresh start', false], ['resume', true]])('start-up rename on %s', (_name, isResume) => {
@@ -375,10 +510,10 @@ describe('delivery behind a startup prompt', () => {
     });
 
     it('judges paste mode when the hold ends, not when the rename was due', async () => {
-      const t = setup({ cli: 'codex', hooked: true });
+      const t = setup({ cli: 'codex', hooked: true, starting: true });
       start(t);
       await vi.advanceTimersByTimeAsync(30_000);
-      t.output(ENABLE_PASTE + codexIdleScreen);
+      t.output(ENABLE_PASTE + codexIdleScreen + CODEX_IDLE);
       await vi.advanceTimersByTimeAsync(40_000);
       expect(t.writes.join('')).toContain('/rename n1');
       expect(t.writes.at(-1)).toBe('\r');

@@ -22,6 +22,8 @@ export type DeliveryVerificationStatus =
   | 'retry_confirmed'
   | 'retry_failed';
 
+export type RecoveryChoice = 'text' | 'submit' | 'nothing';
+
 export interface DeliveryVerificationRequest {
   sessionId: string;
   text: string;
@@ -72,6 +74,13 @@ export interface DeliveryVerificationRequest {
   submittedAt?: number;
   /** When the delivery began writing: output between it and `submittedAt` is the echo of our text. */
   deliveryStartedAt?: number;
+  /**
+   * What a submit-only recovery should really do, judged on the screen right before it writes and under the
+   * delivery lock. 'text': the prompt is provably gone, so `rewrite` types all of it again. Absent: Enter only.
+   */
+  chooseRecovery?: () => Promise<RecoveryChoice>;
+  /** Types the whole delivery again; the caller already holds the delivery lock. */
+  rewrite?: () => Promise<void>;
   /** Busy targets must wait for a submit hook even when no hook event has been seen yet. */
   requirePromptSubmit?: boolean;
   ptyManager: {
@@ -373,6 +382,7 @@ async function resend(
     ...(request.isCancelled ? { isCancelled: request.isCancelled } : {}),
   };
 
+  let rewritten = false;
   try {
     if (withText && typeof request.resendPayload === 'function') {
       await request.resendPayload();
@@ -382,6 +392,15 @@ async function resend(
         // Waiting for the lock can take a while: the delivery may be over by now.
         if (request.isCancelled?.()) return 'not_sent';
         if (!withText && submitReported(request)) return 'already_submitted';
+        const choice = withText ? 'submit' : await request.chooseRecovery?.() ?? 'submit';
+        // Reading the screen takes a moment: the hook may have come meanwhile.
+        if (!withText && submitReported(request)) return 'already_submitted';
+        if (choice === 'nothing') return 'not_sent';
+        if (choice === 'text' && request.rewrite) {
+          await request.rewrite();
+          rewritten = true;
+          return 'sent';
+        }
         if (typeof request.ptyManager.deliverText === 'function') {
           await request.ptyManager.deliverText(request.sessionId, text, options);
         } else if (typeof request.ptyManager.write === 'function') {
@@ -401,7 +420,7 @@ async function resend(
   }
 
   logger.info(
-    `[DeliveryVerification] recovery re-send for ${request.sessionId} (${withText ? 'text+submit' : 'submit only'})`,
+    `[DeliveryVerification] recovery re-send for ${request.sessionId} (${withText || rewritten ? 'text+submit' : 'submit only'})`,
   );
   return 'sent';
 }

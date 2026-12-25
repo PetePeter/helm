@@ -563,11 +563,25 @@ flowchart LR
   `SessionStart` hook (or the 60-second startup window): a prompt sent a second after spawn lands
   before the dialog paints, and its Enter would answer the dialog. Before each write and each submit
   the gate re-reads the screen, so a hook that arrives while the dialog still shows releases nothing.
-  A CLI that reports nothing, or like Codex only with its first turn, is held until its screen has settled: bracketed
-  paste on, 300 ms without output and no prompt on a fresh read (UAT round 5: a dialog painted just after the text went out took its
-  Enter). One that never turns bracketed paste on is released after 5 s of silence. After an answered
+  **Codex** sends `SessionStart` only with its first turn, but it has its own ready sign: the control code
+  `ESC ] 7501 ; state=idle:app=codex`, seen in Codex 0.178.0 just after its conversation exists, on a fresh start and on a resume. Its input box shows
+  earlier and keeps what is typed, but a prompt submitted before the conversation exists is lost (P-3141). So Helm
+  holds the first text, the start-up rename included, until the first such code after each start
+  (`src/session/codex-idle-sign.ts`). Without it the text goes out 20 s after Codex turned bracketed paste
+  on, or after the last answered prompt, and the log says `no idle sign`. What the user types is never held.
+  For Codex only an open choice still holds text after that. A CLI that reports nothing is held until its screen has
+  settled: bracketed paste on, 300 ms without output and no prompt on a fresh read (UAT round 5: a dialog painted
+  just after the text went out took its Enter). One that never turns bracketed paste on is released after 5 s of silence. After an answered
   prompt the wait starts again; the 60-second window ends it in any case. Plain shells are not held.
   Activity never marks a CLI ready: Helm's own first-prompt keystrokes are activity (UAT U14).
+- **A first prompt Codex dropped is typed again, once.** Codex can lose a prompt typed while it starts. When no
+  submit hook confirms the first prompt, `src/session/lost-prompt.ts` judges the screen. The whole prompt goes out
+  again only when the input box is empty (or shows just Codex's placeholder), no busy hint or choice shows, its
+  opening is nowhere in the last 500 rows, and the session's hooks are installed but none has fired (any Codex hook
+  means a turn began). While the box holds the prompt, several rows of a tall one or Codex's
+  stand-in for a long paste (`[Pasted Content 2079 chars]`), Helm repeats Enter only. Any other text gets nothing: it
+  is the user's own draft, or only the prompt's last characters, which would start a turn about nothing. In every
+  other case Helm repeats Enter only.
 - **An open choice outlasts the window.** While a prompt shows, known or recognised by its shape
   ([pattern-matcher.md](pattern-matcher.md)), text stays held however long nobody answers. The start-up
   rename and its second Enter pass the same gate, on a fresh start and on a resume. Cancelling the

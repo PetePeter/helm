@@ -321,7 +321,7 @@ nothing) is the common case by design:
 - **SessionStart** also marks the CLI ready for its first instruction: until it fires (or the
   60-second startup window ends) text deliveries to a hooked session are held, so a first prompt
   never lands under a folder-trust dialog that has not painted yet. A prompt still open then keeps
-  holding them. See
+  holding them. Not for Codex: it sends this hook only with its first turn, so Helm waits for its idle sign instead. See
   [software-factory.md](software-factory.md#folder-trust-for-new-worktrees).
 - **SessionStart** — any pending one-shot handover (with persistent manifesto context, when present)
   comes first, followed by the **Session instructions** injection (standing rules for every hooked

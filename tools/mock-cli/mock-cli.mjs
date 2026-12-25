@@ -21,6 +21,8 @@ import { MENUS, NOT_RECORDED, PERMISSION_SCREENS, TRUST_SCREENS, mainScreen } fr
 
 const PASTE_ON = '\x1b[?2004h';
 const PASTE_OFF = '\x1b[?2004l';
+/** Recorded with Codex 0.178.0 on a fresh start and a resume: sent once its conversation exists. Helm holds the first prompt until then. */
+const CODEX_IDLE = '\x1b]7501;state=idle:app=codex\x1b\\';
 const ESC_SETTLE_MS = 50;
 /** An arrow sent on Claude's first trust paint was lost in the real CLI (UAT U14b). How long that lasts was not measured. */
 const CLAUDE_DEAF_MS = Number(process.env.MOCK_CLI_DEAF_MS ?? 300);
@@ -203,7 +205,8 @@ class MockCli {
     this.log('ready', { conversation: this.conversation.id, resumed: this.resumed });
     this.paint();
     // Codex reports its start only with its first turn; the others at once.
-    if (this.as !== 'codex') this.reportStart();
+    if (this.as === 'codex') process.stdout.write(CODEX_IDLE);
+    else this.reportStart();
   }
 
   handleComposer(event) {

@@ -14,6 +14,7 @@ import {
   verifyDeliveryAfterDelay,
   type DeliveryVerificationResult,
 } from './delivery-verification.js';
+import { chooseLostPromptRecovery, LOST_PROMPT_SCREEN_LINES } from './lost-prompt.js';
 import { promptSubmitSignal } from './prompt-submit-signal.js';
 
 /** Token patterns the sequence parser recognizes as actions, not literal text. */
@@ -170,6 +171,8 @@ export async function deliverPromptSequenceToSession(input: {
     retrySubmit?: boolean;
     /** Require a post-delivery submit hook even when the target appears idle. */
     requirePromptSubmit?: boolean;
+    /** The first prompt of a fresh CLI, which can drop what is typed before it reads input: see lost-prompt.ts. */
+    retypeIfLost?: boolean;
     /** Run verification in background — returns undefined immediately, calls onComplete when done. */
     background?: boolean;
     onComplete?: (result: DeliveryVerificationResult) => void;
@@ -376,6 +379,22 @@ export async function deliverPromptSequenceToSession(input: {
     // verification inside the lock deadlocks recovery outright.
     resendPayload: () => lock.run(sessionId, runSequence),
     runExclusive: <T>(task: () => Promise<T>) => lock.run(sessionId, task),
+    ...(verifyDelivery.retypeIfLost ? {
+      chooseRecovery: async () => {
+        try {
+          return chooseLostPromptRecovery({
+            rows: (await ptyManager.getTerminalScreenTail(sessionId, LOST_PROMPT_SCREEN_LINES)).screen,
+            prompt: parseSequence(processedText).map(action => action.type === 'text' ? action.value : '').join(''),
+            // Without working hooks a missing submit proves nothing; with them, any event means a turn has begun.
+            mayRetype: sessionManager.getSession(sessionId)?.hooked === true && promptSubmitSignal.lastAt(sessionId) === undefined,
+          });
+        } catch (error) {
+          logger.warn(`[SequenceDelivery] Could not judge the screen of ${sessionId}, so only Enter is repeated: ${error}`);
+          return 'submit' as const;
+        }
+      },
+      rewrite: runSequence,
+    } : {}),
     submittedAt,
     deliveryStartedAt,
     promptSubmit: { since: submitCountsFrom, lastAt: () => promptSubmitSignal.lastAt(sessionId) },

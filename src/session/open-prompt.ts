@@ -28,6 +28,9 @@ export function showsBusyHint(rows: readonly string[]): boolean {
 
 const MAX_HINT_LENGTH = 140;
 
+/** The line under an input box: nothing but rule characters. */
+const BOX_LINE = /^\s*[\u2500-\u257f]{3,}\s*$/;
+
 const stripBorders = (row: string): string => row.replace(/^[\s\u2502|]+|[\s\u2502|]+$/g, '');
 /** An empty row, or one holding only box or rule lines. */
 const isBlank = (row: string): boolean => !row.replace(/[\s\u2500-\u257f|]/g, '');
@@ -62,6 +65,25 @@ export function hasComposerBelow(rows: readonly string[], row: number): boolean 
   const column = match[1].length + 1 + match[2].length;
   if (labelAt(rows, marked - 1, column) || labelAt(rows, marked + 1, column)) return false;
   return findOpenPrompt(rows) === null;
+}
+
+/**
+ * The text in the CLI's input box, one entry per row that holds any, `['']` when it is empty; null when no input
+ * box is the live bottom of the screen. The box ends at the line drawn under it, else at the first empty row.
+ * A placeholder reads as text: plain rows do not tell it apart.
+ */
+export function composerRows(screen: readonly string[]): string[] | null {
+  // A space the CLI wrote after its mark is kept by the terminal, and would hide the mark.
+  const rows = screen.map(row => row.trimEnd());
+  let marked = rows.length - 1;
+  while (marked >= 0 && !MARKED_ROW.test(rows[marked])) marked--;
+  if (marked < 0 || findOpenPrompt(rows) !== null) return null;
+  const text = [stripBorders(MARKED_ROW.exec(rows[marked])![3] ?? '')];
+  const below = rows.slice(marked + 1);
+  const line = below.findIndex(row => BOX_LINE.test(row));
+  const end = line >= 0 ? line : below.findIndex(isBlank);
+  text.push(...below.slice(0, end < 0 ? below.length : end).filter(row => !isBlank(row)).map(stripBorders));
+  return text;
 }
 
 /** The options of the open prompt at the bottom of `rows` (the terminal's visible rows), or null when none is open. */

@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import type { StartupPromptRule } from '../config/loader.js';
+import { CodexIdleSign } from './codex-idle-sign.js';
 import { findOpenPrompt, hasComposerBelow } from './open-prompt.js';
 import { setShowsUnknownChoice } from './startup-prompt-gate.js';
 import { compileCaseInsensitiveRegex } from './pattern-matcher.js';
@@ -44,6 +45,8 @@ export interface StartupPromptWatcherOptions {
    * plain shell, which is only held while a prompt shows.
    */
   awaitsSettled?: (sessionId: string) => boolean;
+  /** True for a CLI that says when it can take a prompt (Codex, codex-idle-sign.ts): held until then, for a while. */
+  awaitsIdleSign?: (sessionId: string) => boolean;
   /** The CLI has bracketed paste on (PtyManager.isBracketedPasteEnabled): it reads input. */
   isPasteEnabled?: (sessionId: string) => boolean;
   /** The CLI is gone and its shell is left (PtyManager.hasCliLeftShell). */
@@ -73,6 +76,10 @@ interface WatchState extends StartupPromptStart {
   lastOutputAt?: number;
   /** The screen settled with no prompt on it. A prompt that shows later starts the wait again. */
   settled: boolean;
+  idleSign: CodexIdleSign;
+  /** Since when the idle sign can be expected: the CLI reads input, and its last prompt was answered. */
+  idleSignDueSince: number;
+  gaveUpOnIdleSign: boolean;
   /** The CLI Helm started was seen to quit: whatever runs in this terminal now, Helm did not start. */
   sawCliExit: boolean;
   /** The screen read in flight, and whether output arrived since it started. */
@@ -86,6 +93,8 @@ const DEFAULT_REMINDER_DELAY_MS = 30_000;
 const SETTLED_QUIET_MS = 300;
 /** The same for a CLI that never turns bracketed paste on: long, as the silence of a slow start looks alike. */
 const SETTLED_QUIET_WITHOUT_PASTE_MS = 5_000;
+/** How long a prompt waits for the idle sign: 95% of live Codex starts were ready within 11 s (P-3141). */
+const IDLE_SIGN_BUDGET_MS = 20_000;
 const MAX_EXCERPT_LENGTH = 240;
 /** Non-blank lines a live dialog may show below its matched line: its other options and footer. */
 const MAX_LINES_BELOW_PROMPT = 4;
@@ -164,6 +173,9 @@ export class StartupPromptWatcher extends EventEmitter {
       prompts,
       ready: false,
       settled: false,
+      idleSign: new CodexIdleSign(),
+      idleSignDueSince: Date.now(),
+      gaveUpOnIdleSign: false,
       sawCliExit: false,
       recheck: false,
       startupTimer: setTimeout(() => { void this.endStartupWindow(start.sessionId); }, this.startupWindowMs),
@@ -171,11 +183,12 @@ export class StartupPromptWatcher extends EventEmitter {
     this.watches.set(start.sessionId, state);
   }
 
-  /** Output arrived: re-read the screen. Only the rendered screen is judged, never the chunk. */
-  processOutput(sessionId: string, _rawText?: string): void {
+  /** Output arrived: re-read the screen. Prompts are judged on it alone; only the idle sign is in the chunk. */
+  processOutput(sessionId: string, rawText = ''): void {
     const state = this.watches.get(sessionId);
     if (!state) return;
     state.lastOutputAt = Date.now();
+    state.idleSign.observe(rawText);
     if (this.options.hasCliExited?.(sessionId)) state.sawCliExit = true;
     void this.check(state);
   }
@@ -195,7 +208,8 @@ export class StartupPromptWatcher extends EventEmitter {
   /**
    * Whether a text delivery must wait: a startup prompt is on screen now (read fresh, so a dialog
    * painted after the last check still counts), or the CLI is not up yet: it reports readiness and has
-   * not done so, or it reports nothing and its screen has not settled. The startup window ends either wait.
+   * not done so, its idle sign has not come, or it reports nothing and its screen has not settled. The
+   * startup window ends each wait.
    */
   async isHoldingDelivery(sessionId: string): Promise<boolean> {
     const state = this.watches.get(sessionId);
@@ -204,10 +218,23 @@ export class StartupPromptWatcher extends EventEmitter {
     if (this.watches.get(sessionId) !== state) return false;
     if (state.blockedPrompt) return true;
     if (this.options.awaitsReady?.(sessionId)) return state.prompts.length > 0;
+    // Its own word decides: a screen that keeps repainting would never count as settled.
+    if (this.options.awaitsIdleSign?.(sessionId)) return this.isIdleSignDue(state);
     if (!this.options.awaitsSettled?.(sessionId)) return false;
     // Judged right after the screen read above, so output that came since makes it noisy again.
     state.settled ||= this.isQuiet(state);
     return !state.settled;
+  }
+
+  /** Bounded, so a CLI version without the sign still gets its prompt; lost-prompt.ts repairs one sent too early. */
+  private isIdleSignDue(state: WatchState): boolean {
+    if (state.idleSign.seen || state.gaveUpOnIdleSign) return false;
+    // Not even reading input yet: a slow start, not a version without the sign. The startup window bounds it.
+    if (this.options.isPasteEnabled?.(state.sessionId) === false) state.idleSignDueSince = Date.now();
+    if (Date.now() - state.idleSignDueSince < IDLE_SIGN_BUDGET_MS) return true;
+    state.gaveUpOnIdleSign = true;
+    logger.warn(`[StartupPromptWatcher] First prompt released for ${state.sessionId}: no idle sign from ${state.cliType} within ${IDLE_SIGN_BUDGET_MS / 1000} s`);
+    return false;
   }
 
   private isQuiet(state: WatchState): boolean {
@@ -355,6 +382,7 @@ export class StartupPromptWatcher extends EventEmitter {
   private clearBlocked(state: WatchState): void {
     if (!state.blockedPrompt) return;
     state.blockedPrompt = undefined;
+    state.idleSignDueSince = Date.now();
     setShowsUnknownChoice(state.sessionId, false);
     this.clearReminder(state);
     this.updateBlockedOn(state.sessionId, undefined);

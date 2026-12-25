@@ -43,7 +43,7 @@ import { EtaTracker } from '../session/eta-tracker.js';
 import { PatternMatcher } from '../session/pattern-matcher.js';
 import { StartupPromptWatcher } from '../session/startup-prompt-watcher.js';
 import { ChoicePromptWatcher, writeStartupMark } from '../session/choice-prompt-watcher.js';
-import { awaitsHookReady } from '../session/hooks/hooked-sessions.js';
+import { awaitsHookReady, awaitsIdleSign } from '../session/hooks/hooked-sessions.js';
 import { launchesPlainShell } from '../session/startup-prompt-gate.js';
 import { MqttTriggerManager } from '../session/mqtt-trigger-manager.js';
 import { RoleManager } from '../session/role-manager.js';
@@ -313,6 +313,10 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     awaitsReady: (sessionId) => {
       const session = sessionManager.getSession(sessionId);
       return awaitsHookReady(session, session ? configLoader.getCliTypeEntry(session.cliType) : null);
+    },
+    awaitsIdleSign: (sessionId) => {
+      const session = sessionManager.getSession(sessionId);
+      return !!session && awaitsIdleSign(configLoader.getCliTypeEntry(session.cliType));
     },
     // `cmd /c claude` is no plain shell: a mapped provider says so.
     awaitsSettled: (sessionId) => {

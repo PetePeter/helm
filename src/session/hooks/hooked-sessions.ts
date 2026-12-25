@@ -57,7 +57,7 @@ export function trackHookedSessions(
  * Whether a session's first prompt waits for its SessionStart hook. Until the
  * async disk check resolves, the CLI type's hook config (a mapped provider)
  * decides synchronously; once it resolves, `hooked` does. Never for Codex: it reports only with its first
- * turn, so the wait would always cost the whole startup window. Its settled screen releases the prompt.
+ * turn, so the wait would always cost the whole startup window. Its idle sign releases the prompt.
  */
 export function awaitsHookReady(
   session: Pick<SessionInfo, 'hooked'> | null | undefined,
@@ -65,4 +65,9 @@ export function awaitsHookReady(
 ): boolean {
   if (!session || cliTypeProvider(cliTypeEntry) === 'codex') return false;
   return session.hooked ?? Boolean(cliTypeProvider(cliTypeEntry));
+}
+
+/** Whether a first prompt waits for the CLI's idle sign (codex-idle-sign.ts), which only Codex sends. */
+export function awaitsIdleSign(cliTypeEntry: Parameters<typeof cliTypeProvider>[0]): boolean {
+  return cliTypeProvider(cliTypeEntry) === 'codex';
 }
