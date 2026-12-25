@@ -12,6 +12,7 @@ import DockPane from '../../../renderer/components/dock/DockPane.vue';
 import { appState } from '../../../renderer/stores/app.js';
 import { useChatStore } from '../../../renderer/stores/chat.js';
 import { contextMenu } from '../../../renderer/stores/modal-bridge.js';
+import * as chatView from '../../../renderer/chat-view.js';
 import { MAX_ATTACHMENT_BYTES } from '../../../src/session/artifact-attachment-manager.js';
 
 function filePasteEvent(...files: File[]): Event {
@@ -33,6 +34,9 @@ function deferred<T>() {
   const promise = new Promise<T>(done => { resolve = done; });
   return { promise, resolve };
 }
+
+// The real functions, observable: splitChatLinks runs once per message render.
+vi.mock('../../../renderer/chat-view.js', { spy: true });
 
 describe('ChatPane', () => {
   let wrapper: VueWrapper | null;
@@ -359,6 +363,101 @@ describe('ChatPane', () => {
     expect(ctrlEnter.defaultPrevented).toBe(true);
     expect((composer.element as HTMLTextAreaElement).value).toBe('');
     expect(wrapper.findAll('.chat-pane__text').map(node => node.text())).toContain('send this');
+  });
+
+  describe('typing in a long, busy chat', () => {
+    const renderedTexts = () => vi.mocked(chatView.splitChatLinks).mock.calls.map(([text]) => text);
+    const input = () => wrapper!.get('.chat-pane__input').element as HTMLTextAreaElement;
+
+    function emitReply(seq: number, sessionId: string): void {
+      for (const listener of chatEntryListeners) {
+        listener({ seq, record: { sessionId, sessionName: sessionId, text: `reply ${seq}`, at: seq } });
+      }
+    }
+
+    beforeEach(async () => {
+      history.mockImplementation(async (sessionId: string) => Array.from({ length: 50 }, (_, index) => ({
+        seq: index + 1,
+        record: { sessionId, sessionName: sessionId, text: `${sessionId} ${index}`, at: index },
+      })));
+      wrapper = mount(ChatPane, {
+        attachTo: document.body,
+        props: { paneActive: true },
+        global: { plugins: [createPinia()] },
+      });
+      await flushPromises();
+      input().focus();
+      vi.mocked(chatView.splitChatLinks).mockClear();
+    });
+
+    it('does not render any message again for a key', async () => {
+      await wrapper!.get('.chat-pane__input').setValue('h');
+      await wrapper!.get('.chat-pane__input').setValue('he');
+      expect(renderedTexts()).toEqual([]);
+    });
+
+    it('renders only the new message when one arrives, and none when sessions update', async () => {
+      emitReply(100, 'one');
+      await flushPromises();
+      expect(renderedTexts()).toEqual(['reply 100']);
+
+      emitReply(101, 'two');
+      appState.sessions = appState.sessions.map(session => ({ ...session }));
+      await flushPromises();
+      expect(renderedTexts()).toEqual(['reply 100']);
+    });
+
+    it('keeps focus and text while messages, session updates and a pending send come in', async () => {
+      chatSend.mockReturnValueOnce(new Promise(() => {}));
+      await wrapper!.get('.chat-pane__input').setValue('sent');
+      await wrapper!.get('.chat-pane__composer').trigger('submit');
+      await wrapper!.get('.chat-pane__input').setValue('half a sent');
+      emitReply(100, 'one');
+      appState.sessions = appState.sessions.map(session => ({ ...session }));
+      await flushPromises();
+      expect(document.activeElement).toBe(input());
+      expect(input().value).toBe('half a sent');
+    });
+
+    it('renders a message again when its delivery state changes', async () => {
+      const delivery = deferred<{ ok: false; error: string }>();
+      chatSend.mockReturnValueOnce(delivery.promise);
+      await wrapper!.get('.chat-pane__input').setValue('mine');
+      await wrapper!.get('.chat-pane__composer').trigger('submit');
+      const last = () => wrapper!.findAll('.chat-pane__message').at(-1)!.text();
+      expect(last()).toContain('Sending…');
+
+      vi.mocked(chatView.splitChatLinks).mockClear();
+      delivery.resolve({ ok: false, error: 'session refused the message' });
+      await flushPromises();
+      expect(last()).toContain('Failed · retry');
+      expect(last()).toContain('session refused the message');
+      expect(new Set(renderedTexts())).toEqual(new Set(['mine']));
+    });
+
+    it('takes the focus on a chat switch, but not from another text field or an open dialog', async () => {
+      const other = document.body.appendChild(document.createElement('input'));
+      try {
+        input().blur();
+        appState.activeSessionId = 'two';
+        await flushPromises();
+        expect(document.activeElement).toBe(input());
+
+        other.focus();
+        appState.activeSessionId = 'one';
+        await flushPromises();
+        expect(document.activeElement).toBe(other);
+
+        other.blur();
+        contextMenu.visible = true;
+        appState.activeSessionId = 'two';
+        await flushPromises();
+        expect(document.activeElement).toBe(document.body);
+      } finally {
+        contextMenu.visible = false;
+        other.remove();
+      }
+    });
   });
 
   describe('keeping the reader\'s place', () => {

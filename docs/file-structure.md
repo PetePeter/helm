@@ -173,7 +173,9 @@ renderer/
 │   │   ├── tools/              # ToolsPage (CLI type list) + ToolEditor (inline, autosaving)
 │   │   └── pages/              # Every other page (*Tab.vue, SessionListSettings, McpCliSetup, FleetConfigPanel, QrCode)
 │   ├── dock/
-│   │   ├── ChatPane.vue        # Top-level session journal conversations, context header, origin tags, and desktop composer
+│   │   ├── ChatPane.vue        # Desktop chat of the active session: context header and composer
+│   │   ├── ChatThread.vue      # Chat message list and its scroll position
+│   │   ├── ChatMessage.vue     # One chat message: origin tag, links, attachment, delivery state
 │   │   ├── FactoryPane.vue     # Factory pane: FM → SM → worker tree, pending banner, quota meters, settings (docs/factory-pane.md)
 │   │   ├── PeerSessionsPane.vue # Per-peer Sessions list reusing SessionList with stale/offline and attach state
 │   │   ├── MissionBar.vue      # Session mission TL;DR bar above the terminal (edit, resize, plain-text render)

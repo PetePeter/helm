@@ -50,6 +50,16 @@ they scroll up, nothing that arrives or changes moves the view, until they retur
 to the end, send a message, or switch to another session. The plan conversation
 uses the same near-end rule (`isNearThreadEnd` in `renderer/chat-view.ts`).
 
+`ChatPane.vue` holds the header and the composer, `ChatThread.vue` the message list
+and its scroll position, `ChatMessage.vue` one message. They are apart for speed: the
+draft changes on every key, and in one component each key rendered every message
+again. A message takes its record, state and error as separate props, so a new
+message renders only itself. CSS (`field-sizing`) sizes the composer; measuring it
+from script forced a layout on every key.
+
+Switching the session puts the focus in the composer while Chat is the active pane,
+unless a dialog is open or another text field has the focus.
+
 Right-clicking a message or the composer opens the shared terminal context
 menu. Its Text group copies a selected message/composer range or pastes into the
 composer at the saved caret; message-list paste appends to the draft. The

@@ -4,15 +4,18 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { contextLevel, resolveContextLimits } from '../../../src/session/context-limits.js';
 import { useAppStore } from '../../stores/app.js';
 import { memberContextLimits } from '../../factory/member-context-limits.js';
-import { useChatStore, type ChatThreadMessage } from '../../stores/chat.js';
+import { useChatStore } from '../../stores/chat.js';
 import { getActivityColor } from '../../state-colors.js';
 import { getCliDisplayName, resolveCliTypeRecord } from '../../utils.js';
 import { formatSessionContextUsage, sessionContextUsageTitle } from '../../session-context-usage.js';
 import ContextSparkline from '../sidebar/ContextSparkline.vue';
-import { chatOriginLabel, chatScrollTarget, formatChatFileSize, isNearThreadEnd, splitChatLinks } from '../../chat-view.js';
+import ChatThread from './ChatThread.vue';
+import { chatScrollTarget, formatChatFileSize } from '../../chat-view.js';
 import { registerKeyHandler } from '../../keyboard/router.js';
+import { isKeyboardModalOpen } from '../../keyboard/install.js';
+import { isEditableElement, isTerminalElement } from '../../input/input-ownership.js';
 import { PANE_CHAT } from '../../dock-types.js';
-import { artifactsClient, dialogClient, systemClient } from '../../ipc/clients.js';
+import { dialogClient } from '../../ipc/clients.js';
 import { showChatContextMenu } from '../../stores/modal-bridge.js';
 import { useChatPasteUpload } from '../../composables/useChatPasteUpload.js';
 import { useComposerDiagnostics } from '../../composables/useComposerDiagnostics.js';
@@ -28,8 +31,7 @@ const sessionIds = computed(() => appStore.state.sessions
 const selectedSession = computed(() => appStore.state.sessions.find(session =>
   session.id === appStore.state.activeSessionId && !session.subagentOf,
 ));
-const messages = computed(() => selectedSession.value ? chat.messagesFor(selectedSession.value.id) : []);
-const thread = ref<HTMLElement | null>(null);
+const thread = ref<InstanceType<typeof ChatThread> | null>(null);
 const composerInput = ref<HTMLTextAreaElement | null>(null);
 const logComposerDiagnostics = useComposerDiagnostics('chat', composerInput, () => selectedSession.value?.id ?? null);
 
@@ -69,10 +71,6 @@ function sessionState(session: Session): string {
   return appStore.state.sessionStates.get(session.id) ?? session.state ?? 'idle';
 }
 
-function time(at: number): string {
-  return new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-}
-
 function send(): void {
   if (selectedSession.value && canSend.value) void chat.send(selectedSession.value.id);
 }
@@ -85,16 +83,6 @@ function onComposerKey(event: KeyboardEvent): void {
   if (event.key !== 'Enter' || !event.ctrlKey) return;
   event.preventDefault();
   send();
-}
-
-function resizeComposer(): void {
-  const input = composerInput.value;
-  if (!input) return;
-  input.style.height = 'auto';
-  const maximum = Math.max(40, window.innerHeight * 0.3);
-  const contentHeight = input.scrollHeight;
-  input.style.height = `${Math.max(40, Math.min(contentHeight, maximum))}px`;
-  input.style.overflowY = contentHeight > maximum ? 'auto' : 'hidden';
 }
 
 function openContextMenu(
@@ -121,7 +109,6 @@ function openContextMenu(
         if (!composerInput.value) return;
         composerInput.value.focus();
         composerInput.value.setSelectionRange(caret, caret);
-        resizeComposer();
       });
     },
   );
@@ -148,26 +135,6 @@ async function pickAttachment(): Promise<void> {
   if (path && selectedSession.value) chat.setAttachment(selectedSession.value.id, path);
 }
 
-function openExternal(url: string): void {
-  void systemClient.systemOpenExternalUrl(url);
-}
-
-function openAttachment(message: ChatThreadMessage): void {
-  const { artifactId, attachmentId } = message.record;
-  if (artifactId && attachmentId) void artifactsClient.artifactOpenAttachment(artifactId, attachmentId);
-}
-
-function saveAttachment(message: ChatThreadMessage): void {
-  const { artifactId, attachmentId } = message.record;
-  if (artifactId && attachmentId) void artifactsClient.artifactSaveAttachment(artifactId, attachmentId);
-}
-
-function retry(message: ChatThreadMessage): void {
-  if (selectedSession.value && message.record.originId) {
-    void chat.retry(selectedSession.value.id, message.record.originId);
-  }
-}
-
 watch(sessionIds, ids => {
   void chat.loadSessions(ids);
 });
@@ -179,7 +146,7 @@ const unregisterScrollKeys = registerKeyHandler({
   allowInEditable: true,
   claims: (ctx) => ctx.isFocused(PANE_CHAT),
   handle: (ctx) => {
-    const el = thread.value;
+    const el = thread.value?.element;
     if (!el) return false;
     const top = chatScrollTarget(ctx.event, ctx.event.target === composerInput.value, el);
     if (top === null) return false;
@@ -190,55 +157,28 @@ const unregisterScrollKeys = registerKeyHandler({
 
 onMounted(() => {
   void chat.start(sessionIds.value);
-  window.addEventListener('resize', resizeComposer);
-  void nextTick(resizeComposer);
 });
 onBeforeUnmount(() => {
   unregisterScrollKeys();
   chat.setViewedSession(null);
   chat.stop();
-  window.removeEventListener('resize', resizeComposer);
 });
-watch(draft, () => { void nextTick(resizeComposer); });
-
-/** The thread keeps showing the newest message until the user scrolls away from the end. */
-let followingEnd = true;
-
-function onThreadScroll(): void {
-  // A hidden pane has no size, so its position says nothing about the user.
-  if (thread.value?.clientHeight) followingEnd = isNearThreadEnd(thread.value);
-}
-
-function followEnd(): void {
-  if (followingEnd) thread.value?.scrollTo({ top: thread.value.scrollHeight });
-}
-
-// Separate sources, compared by value: `messages` is a new array on every unrelated store update.
-watch([
-  () => selectedSession.value?.id,
-  () => messages.value.at(-1)?.id,
-  () => messages.value.length,
-], async ([sessionId, lastId], [previousSessionId, previousLastId]) => {
-  const ownNewMessage = lastId !== previousLastId && messages.value.at(-1)?.status === 'sending';
-  if (sessionId !== previousSessionId || ownNewMessage) followingEnd = true;
-  await nextTick();
-  followEnd();
-});
-
-// Resizing (the composer grows, a hidden pane is shown again) moves the end without a scroll event.
-const threadResize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(followEnd);
-watch(thread, el => {
-  threadResize?.disconnect();
-  if (!el) return;
-  threadResize?.observe(el);
-  followingEnd = true;
-  followEnd();
-});
-onBeforeUnmount(() => threadResize?.disconnect());
 
 watch(() => [props.paneActive, selectedSession.value?.id] as const, ([active, sessionId]) => {
   chat.setViewedSession(active ? sessionId ?? null : null);
 }, { immediate: true });
+
+/**
+ * A dialog or another text field keeps the keyboard on a session switch. A terminal
+ * does not: switching sessions focuses the new session's terminal by itself, so its
+ * focus says nothing about where the user was typing.
+ */
+function userTypesElsewhere(): boolean {
+  const active = document.activeElement;
+  return isKeyboardModalOpen()
+    || (active !== composerInput.value && isEditableElement(active) && !isTerminalElement(active));
+}
+
 watch(() => appStore.state.activeSessionId, async (sessionId, previousSessionId) => {
   const shouldLog = props.paneActive;
   if (shouldLog) {
@@ -254,6 +194,10 @@ watch(() => appStore.state.activeSessionId, async (sessionId, previousSessionId)
   }
   if (!composerInput.value) {
     if (shouldLog) logComposerDiagnostics('session-change-refocus-skipped', { reason: 'composer-missing' });
+    return;
+  }
+  if (userTypesElsewhere()) {
+    if (shouldLog) logComposerDiagnostics('session-change-refocus-skipped', { reason: 'typing-elsewhere' });
     return;
   }
   if (shouldLog) logComposerDiagnostics('session-change-refocus-requested');
@@ -289,47 +233,7 @@ watch(() => appStore.state.activeSessionId, async (sessionId, previousSessionId)
         </div>
       </header>
 
-      <div ref="thread" class="chat-pane__thread" aria-live="polite" @scroll.passive="onThreadScroll" @contextmenu="onThreadContextMenu">
-        <div v-if="chat.historyErrorFor(selectedSession.id)" class="chat-pane__history-error" role="alert">
-          Chat history could not be loaded: {{ chat.historyErrorFor(selectedSession.id) }}
-        </div>
-        <div v-if="!messages.length" class="chat-pane__empty">No messages yet.</div>
-        <article
-          v-for="message in messages"
-          :key="message.id"
-          class="chat-pane__message"
-          :class="{ 'chat-pane__message--user': chatOriginLabel(message.record), 'chat-pane__message--failed': message.status === 'failed' }"
-        >
-          <span v-if="chatOriginLabel(message.record)" class="chat-pane__origin" :class="{ 'chat-pane__origin--broadcast': message.record.broadcast }">{{ chatOriginLabel(message.record) }}</span>
-          <p class="chat-pane__text">
-            <template v-for="(segment, index) in splitChatLinks(message.record.text)" :key="`${message.id}:${index}`">
-              <a v-if="segment.href" :href="segment.href" @click.prevent="openExternal(segment.href)">{{ segment.text }}</a>
-              <template v-else>{{ segment.text }}</template>
-            </template>
-          </p>
-          <button
-            v-if="message.record.filePath || message.record.filename"
-            class="chat-pane__file focusable"
-            type="button"
-            :disabled="!message.record.artifactId || !message.record.attachmentId"
-            @click="openAttachment(message)"
-          >
-            <span class="chat-pane__file-icon">{{ message.record.mimeType?.startsWith('image/') ? '▧' : '▤' }}</span>
-            <span class="chat-pane__file-copy">
-              <strong>{{ message.record.filename || message.record.filePath?.split(/[\\/]/).at(-1) }}</strong>
-              <small>{{ formatChatFileSize(message.record.sizeBytes) || message.record.mimeType || 'Attachment' }}</small>
-            </span>
-            <span v-if="message.record.artifactId && message.record.attachmentId" class="chat-pane__file-save" @click.stop="saveAttachment(message)">Save</span>
-          </button>
-          <footer class="chat-pane__message-meta">
-            <time :datetime="new Date(message.record.at).toISOString()">{{ time(message.record.at) }}</time>
-            <span v-if="message.status === 'sending'">Sending…</span>
-            <span v-else-if="message.status === 'sent'">Sent</span>
-            <button v-else-if="message.status === 'failed'" type="button" @click="retry(message)">Failed · retry</button>
-          </footer>
-          <span v-if="message.error" class="chat-pane__error">{{ message.error }}</span>
-        </article>
-      </div>
+      <ChatThread ref="thread" :session-id="selectedSession.id" @contextmenu="onThreadContextMenu" />
 
       <div v-if="selectedSession.frozen" class="chat-pane__frozen" role="status">This session is frozen and cannot receive messages.</div>
       <div v-if="pasteUpload.isUploading(selectedSession.id)" class="chat-pane__paste-uploading" role="status">
@@ -356,7 +260,6 @@ watch(() => appStore.state.activeSessionId, async (sessionId, previousSessionId)
           rows="2"
           :placeholder="`Message ${selectedSession.name}…`"
           title="Enter a new line · Ctrl+Enter to send"
-          @input="resizeComposer"
           @paste="onComposerPaste"
           @keydown="onComposerKey"
           @contextmenu="onComposerContextMenu"
@@ -401,26 +304,7 @@ watch(() => appStore.state.activeSessionId, async (sessionId, previousSessionId)
 .chat-pane__context-usage--hot { color: var(--danger); }
 .chat-pane__state i { display: inline-block; }
 
-.chat-pane__thread { display: flex; min-width: 0; min-height: 0; flex-direction: column; gap: var(--spacing-sm); overflow: auto; padding: var(--spacing-md); }
-.chat-pane__history-error { min-width: 0; padding: var(--spacing-sm) var(--spacing-md); color: var(--danger); background: var(--bg-secondary); border-radius: var(--radius-sm); overflow-wrap: anywhere; }
 .chat-pane__empty { display: grid; min-width: 0; place-items: center; color: var(--text-dim); }
-.chat-pane__message { min-width: 0; font-size: var(--font-size-md); max-width: min(76%, 860px); box-sizing: border-box; padding: var(--spacing-sm) var(--spacing-md); overflow-wrap: anywhere; line-height: 1.4; white-space: pre-wrap; background: var(--bg-secondary); border: 1px solid var(--border); border-radius: 12px; border-bottom-left-radius: 3px; }
-.chat-pane__message--user { align-self: flex-end; background: color-mix(in srgb, var(--accent) 12%, var(--bg-secondary)); border-color: color-mix(in srgb, var(--accent) 28%, var(--border)); border-bottom-right-radius: 3px; border-bottom-left-radius: 12px; }
-.chat-pane__message--failed { border-color: var(--danger); }
-.chat-pane__origin { color: var(--text-dim); font-size: 10px; }
-.chat-pane__origin--broadcast { display: inline-block; margin-bottom: var(--spacing-xs); padding: 1px 6px; color: var(--accent); background: var(--accent-tint); border: 1px solid var(--accent); border-radius: var(--radius-sm); }
-.chat-pane__text { min-width: 0; max-width: 100%; margin: 0; overflow-wrap: anywhere; }
-.chat-pane__text a { color: var(--accent); text-decoration: underline; }
-.chat-pane__message-meta { display: flex; min-width: 0; max-width: 100%; flex-wrap: wrap; justify-content: flex-end; gap: var(--spacing-xs); margin-top: 4px; color: var(--text-dim); font-size: 10px; }
-.chat-pane__message-meta button { padding: 0; color: var(--danger); background: none; border: 0; cursor: pointer; }
-.chat-pane__error { display: block; margin-top: 4px; color: var(--danger); font-size: 11px; }
-.chat-pane__file { display: flex; min-width: 0; max-width: 100%; box-sizing: border-box; align-items: center; gap: var(--spacing-sm); width: min(100%, 330px); margin-top: var(--spacing-sm); padding: var(--spacing-sm); color: inherit; text-align: left; background: var(--bg-primary); border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: pointer; }
-.chat-pane__file:disabled { opacity: 1; cursor: default; }
-.chat-pane__file-icon { font-size: 18px; }
-.chat-pane__file-copy { display: grid; min-width: 0; flex: 1; gap: 2px; }
-.chat-pane__file-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-pane__file-copy small { color: var(--text-dim); }
-.chat-pane__file-save { color: var(--accent); }
 .chat-pane__frozen { min-width: 0; padding: 5px var(--spacing-md); color: var(--text-secondary); background: var(--bg-tertiary); overflow-wrap: anywhere; }
 .chat-pane__selected-file { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: var(--spacing-sm); padding: 4px var(--spacing-md); color: var(--text-secondary); background: var(--bg-secondary); }
 .chat-pane__selected-file > span { min-width: 0; overflow-wrap: anywhere; }
@@ -431,20 +315,19 @@ watch(() => appStore.state.activeSessionId, async (sessionId, previousSessionId)
 .chat-pane__paste-error button { flex: 0 0 auto; color: inherit; background: transparent; border: 0; cursor: pointer; }
 .chat-pane__composer { display: flex; min-width: 0; align-items: flex-end; gap: var(--spacing-sm); padding: var(--spacing-sm); border-top: 1px solid var(--border); }
 .chat-pane__composer-actions { display: flex; flex: 0 0 auto; flex-direction: column; gap: var(--spacing-xs); }
-.chat-pane__input { flex: 1; min-width: 0; min-height: 40px; max-height: 30vh; box-sizing: border-box; overflow-y: hidden; padding: var(--spacing-sm) var(--spacing-md); color: var(--text-primary); font: inherit; font-size: var(--font-size-md); background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm); resize: none; }
+/* The browser sizes the box to its text: measuring it from script forces a layout on every key. */
+.chat-pane__input { flex: 1; min-width: 0; field-sizing: content; min-height: calc(2lh + 2 * var(--spacing-sm) + 2px); max-height: 30vh; box-sizing: border-box; overflow-y: auto; padding: var(--spacing-sm) var(--spacing-md); color: var(--text-primary); font: inherit; font-size: var(--font-size-md); background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm); resize: none; }
 .chat-pane__hint { min-width: 0; padding: 0 var(--spacing-md) var(--spacing-xs); color: var(--text-dim); font-size: 10px; overflow-wrap: anywhere; }
 
 @media (max-width: 680px) {
   .chat-pane__context { align-items: flex-start; flex-direction: column; gap: var(--spacing-xs); }
   .chat-pane__context-details { align-items: flex-start; flex-direction: row; flex-wrap: wrap; }
-  .chat-pane__message { max-width: 92%; }
 }
 
 /* A dock split can be narrow even while the application viewport is wide. */
 @container (max-width: 300px) {
   .chat-pane__context { align-items: flex-start; flex-direction: column; gap: var(--spacing-xs); padding-inline: var(--spacing-sm); }
   .chat-pane__context-details { align-items: flex-start; flex-direction: row; flex-wrap: wrap; }
-  .chat-pane__thread { padding-inline: var(--spacing-sm); }
   .chat-pane__composer { padding-inline: var(--spacing-xs); }
   .chat-pane__hint { padding-inline: var(--spacing-sm); }
 }
