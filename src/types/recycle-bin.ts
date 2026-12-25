@@ -49,6 +49,16 @@ export interface RecycleBinEntry {
   missionBarHeight?: number;
 }
 
+/** Bytes in the session temp folders (docs/session-temp-folder.md). */
+export interface SessionTempUsage {
+  /** Everything in the root, including the two parts below. */
+  totalBytes: number;
+  /** Folders of sessions in the bin: what emptying it gives back. */
+  binBytes: number;
+  /** Folders Helm is deleting now. */
+  deletingBytes: number;
+}
+
 export type RecycleBinPurgeKind = 'expired' | 'forgotten';
 
 /** Durable cleanup intent for an entry hidden from the recoverable list. */

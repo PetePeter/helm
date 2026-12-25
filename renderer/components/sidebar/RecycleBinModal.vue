@@ -20,6 +20,8 @@ import type { RecycleBinEntry } from '../../../src/types/recycle-bin.js';
 import { useFocusTrap } from '../../composables/useFocusTrap.js';
 import { FORM_KEYS, useModalStack } from '../../composables/useModalStack.js';
 import { useRecycleBin } from '../../composables/useRecycleBin.js';
+import { useSessionTempUsage } from '../../composables/useSessionTempUsage.js';
+import { formatByteSize } from '../../utils/byte-size.js';
 import { state } from '../../state.js';
 import { getCliDisplayName } from '../../utils.js';
 import {
@@ -78,6 +80,16 @@ const countLabel = computed(() =>
     ? `${shownCount.value} shown · last 3 days`
     : `${entries.value.length} recoverable · last 3 days`,
 );
+
+const tempUsage = useSessionTempUsage();
+const tempLabel = computed(() => {
+  const usage = tempUsage.usage.value;
+  if (!usage) return tempUsage.measuring.value ? 'Temp folders: measuring…' : 'Temp folders: size unknown';
+  const parts = [`Temp folders: ${formatByteSize(usage.totalBytes)}`, `${formatByteSize(usage.binBytes)} of it in the bin`];
+  if (usage.deletingBytes > 0) parts.push(`${formatByteSize(usage.deletingBytes)} being deleted`);
+  if (tempUsage.measuring.value) parts.push('measuring…');
+  return parts.join(' · ');
+});
 
 function relativeClosed(ms: number): string {
   const secs = Math.max(0, Math.round((Date.now() - ms) / 1000));
@@ -155,12 +167,18 @@ watch(() => props.visible, (visible) => {
     query.value = '';
     modalStack.push({ id: MODAL_ID, handler: handleButton, interceptKeys: FORM_KEYS });
     void refresh();
+    tempUsage.start();
   } else {
     modalStack.pop(MODAL_ID);
+    tempUsage.stop();
   }
 }, { immediate: true });
 
+// Forget, Restore, or a session closed meanwhile. A refresh with the same rows measures nothing.
+watch(() => entries.value.map(entry => entry.id).join(), () => { void tempUsage.measure(); });
+
 onUnmounted(() => {
+  tempUsage.stop();
   modalStack.pop(MODAL_ID);
 });
 
@@ -187,6 +205,8 @@ defineExpose({ handleButton });
           <button class="rb-clear focusable" type="button" :disabled="entries.length === 0" @click="confirmEmptyVisible = true">Empty bin</button>
           <button class="rb-x focusable" type="button" aria-label="Close" @click="close">✕</button>
         </div>
+
+        <div class="rb-temp" role="status">{{ tempLabel }}</div>
 
         <div class="rb-body">
           <div class="rb-toolbar">
@@ -335,6 +355,7 @@ defineExpose({ handleButton });
 }
 .rb-title { margin: 0; font-size: 1.1rem; color: var(--text-primary); white-space: nowrap; }
 .rb-count { color: var(--text-secondary); font-size: 0.8rem; }
+.rb-temp { padding: 10px 18px 0; color: var(--text-secondary); font-size: 0.8rem; }
 .rb-spacer { margin-left: auto; }
 .rb-clear {
   background: none; border: 1px solid var(--border); color: var(--text-secondary);

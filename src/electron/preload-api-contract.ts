@@ -313,6 +313,7 @@ export const PRELOAD_API_DOMAINS = {
     'recycleBinRestore',
     'recycleBinForget',
     'recycleBinEmpty',
+    'recycleBinTempUsage',
   ],
   runtimeGroups: [
     'runtimeGroupList',

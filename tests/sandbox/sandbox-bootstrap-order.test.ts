@@ -79,5 +79,5 @@ describe('sandbox bootstrap ordering', () => {
     ]) {
       expect(staticInputs.some(input => input.endsWith(deferredInput))).toBe(false);
     }
-  });
+  }, 30_000); // bundles the whole main process
 });

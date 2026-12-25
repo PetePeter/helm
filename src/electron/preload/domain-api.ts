@@ -13,7 +13,7 @@ import type { CreateFactoryParams, UpdateFactoryParams } from '../../session/fac
 import type { CloseReadiness } from '../../session/factory-close.js';
 import type { Factory, FactoryStatus, QuotaAccountView, RoleDefinition, RoleEnforcementTable, RoleSessionParams, RoleUsage } from '../../types/factory.js';
 import type { CreateMqttRuleParams, MqttBrokerConfig, MqttRule, MqttSnapshot, MqttTopicInfo, UpdateMqttRuleParams } from '../../types/mqtt-trigger.js';
-import type { RecycleBinActionResult, RecycleBinEntry, RecycleBinRestoreResult } from '../../types/recycle-bin.js';
+import type { RecycleBinActionResult, RecycleBinEntry, RecycleBinRestoreResult, SessionTempUsage } from '../../types/recycle-bin.js';
 import type { RuntimeGroup } from '../../types/runtime-group.js';
 import type { ContextMenuAction } from '../../types/context-menu.js';
 import type { Artifact, ArtifactIntent } from '../../types/artifact.js';
@@ -1444,6 +1444,9 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
 
   /** Empty the bin */
   recycleBinEmpty: (): Promise<RecycleBinActionResult> => ipcRenderer.invoke('recycleBin:empty'),
+
+  /** Measure the session temp folders: all of them, and the bin's part. Null when that failed. */
+  recycleBinTempUsage: (): Promise<SessionTempUsage | null> => ipcRenderer.invoke('recycleBin:tempUsage'),
 
   /** Subscribe to recycle-bin change events */
   onRecycleBinChanged: (callback: () => void) => {

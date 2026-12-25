@@ -31,7 +31,7 @@ graph TB
         RBM["RecycleBinManager<br/>EventEmitter · injectable clock<br/>append/list/count/peek/forget/empty"]
         RBP["recycle-bin-persistence<br/>recycle-bin.yaml · 3-day prune"]
         RBQ["RecycleBinPurgeMaintenance<br/>one fixed-store queue per profile"]
-        RBH["recycle-bin-handlers<br/>4 IPC channels"]
+        RBH["recycle-bin-handlers<br/>5 IPC channels"]
         RBR["profile-runtime-routing<br/>shared atomic restorer"]
         AM["ArtifactManager"]
         SR -->|"resolve project + runtime group"| RRS --> RBM --> RBP
@@ -229,6 +229,7 @@ runtime until it finishes.
 | `recycleBin:restore(id)` | Returns `{ ok, entry }` or `{ ok: false, error }`; spawns on the owning profile, then durably removes the row |
 | `recycleBin:forget(id)` | Returns `{ ok: true }` or `{ ok: false, error }`; hides the entry and queues cleanup |
 | `recycleBin:empty` | Returns `{ ok: true }` or `{ ok: false, error }`; hides all entries and queues cleanup |
+| `recycleBin:tempUsage` | Measures the session temp folders: `{ totalBytes, binBytes, deletingBytes }`, or `null` when that failed |
 | `recycle-bin:changed` | Main → renderer event, broadcast to every live window |
 
 Exposed to the renderer through a `recycleBin` preload domain.
@@ -279,6 +280,20 @@ Reactive state lives in `renderer/composables/useRecycleBin.ts` — module-singl
 refs shared by the badge and the modal, so the count is never stale relative to the
 list.
 
+### Space used by the temp folders
+
+A line under the title gives the size of all [session temp folders](session-temp-folder.md), and the part of sessions in
+this profile's bin: *Temp folders: 1.4 GB · 820 MB of it in the bin*. The total covers every profile and open session,
+because they share one root.
+
+- **When:** when the window opens, and when its rows change (Forget, Restore, a session that closes). There is no constant
+  timer. Requests during a measurement become one new measurement after it.
+- **Being deleted:** Forget and Empty delete in the background. Until that is done, the line adds *X being deleted* and
+  Helm measures again every 3 seconds. It stops when that amount no longer changes, as with a locked folder.
+- **What counts:** the length of each file. Links, junctions and mounted volumes are not followed. A file with several
+  hard links counts once per name. What cannot be read counts as nothing.
+- **Cost:** it runs in the main process with asynchronous file calls, at most two at a time, and changes nothing on disk.
+
 ## Key modules
 
 | File | Role |
@@ -287,6 +302,7 @@ list.
 | `src/session/recycle-bin-manager.ts` | `RecycleBinManager` + `recordRemovedSession` |
 | `src/session/recycle-bin-persistence.ts` | YAML load/save, `RECYCLE_BIN_WINDOW_MS` |
 | `src/session/recycle-bin-purge-queue.ts` | Durable-job scheduler, one session per event-loop turn |
+| `src/session/session-temp-usage.ts` | Measures the session temp folders; read only |
 | `src/session/recycle-bin-manager.test.ts`, `recycle-bin-persistence.test.ts` | Retention, recording condition, serialisation |
 | `src/electron/ipc/recycle-bin-handlers.ts` | 5 IPC channels + artifact coupling |
 | `src/electron/ipc/handlers.ts` | `session:removed` wiring (project + runtime-group resolution) |
@@ -294,6 +310,7 @@ list.
 | `renderer/recycle-bin-tree.ts` | Pure tree builder |
 | `renderer/tree-collapse-state.ts` | Persisted expand/collapse memory (reusable by any tree) |
 | `renderer/composables/useRecycleBin.ts` | Reactive state + the restore transaction |
+| `renderer/composables/useSessionTempUsage.ts` | When the window measures, and the last result |
 | `renderer/components/sidebar/RecycleBinModal.vue` | The tree UI |
 | `renderer/screens/sessions-spawn.ts` | `doSpawn` — shared with startup resume |
 

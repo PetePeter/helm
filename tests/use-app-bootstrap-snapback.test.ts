@@ -161,7 +161,7 @@ describe('useAppBootstrap adoptReturnedSession', () => {
       'raw replay',
     );
     expect(mockSwitchTo).toHaveBeenCalledWith('sess-1');
-  });
+  }, 30_000); // the first test here also loads the whole module, which is slow in a full run
 
   it('a session closed from the grid is gone, not missing: no warning, no terminal (E12a)', async () => {
     (globalThis as typeof globalThis & { window: any }).window.sessionStore.load.mockResolvedValue([]);

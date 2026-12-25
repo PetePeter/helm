@@ -3,7 +3,8 @@
 import { ipcMain, BrowserWindow } from 'electron';
 import type { RecycleBinManager } from '../../session/recycle-bin-manager.js';
 import type { WindowManager } from '../window-manager.js';
-import type { RecycleBinEntry, RecycleBinRestoreResult } from '../../types/recycle-bin.js';
+import type { RecycleBinEntry, RecycleBinRestoreResult, SessionTempUsage } from '../../types/recycle-bin.js';
+import { measureSessionTempUsage } from '../../session/session-temp-usage.js';
 import { logger } from '../../utils/logger.js';
 
 export function setupRecycleBinHandlers(
@@ -59,10 +60,22 @@ export function setupRecycleBinHandlers(
     }
   });
 
+  ipcMain.handle('recycleBin:tempUsage', async (): Promise<SessionTempUsage | null> => {
+    try {
+      return await measureSessionTempUsage({
+        binSessionIds: recycleBin.list().map(entry => entry.sessionId),
+        purgingSessionIds: recycleBin.pendingPurgeJobs().map(job => job.entry.sessionId),
+      });
+    } catch (err) {
+      logger.warn(`[recycleBin:tempUsage] Failed: ${err}`);
+      return null;
+    }
+  });
+
   logger.info('[IPC] Recycle bin handlers registered');
   return () => {
     recycleBin.off('recycle-bin:changed', onChanged);
-    for (const channel of ['recycleBin:list', 'recycleBin:restore', 'recycleBin:forget', 'recycleBin:empty']) {
+    for (const channel of ['recycleBin:list', 'recycleBin:restore', 'recycleBin:forget', 'recycleBin:empty', 'recycleBin:tempUsage']) {
       ipcMain.removeHandler(channel);
     }
   };
