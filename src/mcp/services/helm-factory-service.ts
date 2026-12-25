@@ -14,7 +14,7 @@ import type { Factory, FactoryPoolRole, FactoryMergeLanded, MemberNode, FactoryS
 import { pickPoolTool } from '../../session/factory-tool-pools.js';
 import { uatAfterLanding, uatDueNotice, uatEveryOf, uatRoundOf, uatSpawnRefusal, uatWorkerBrief } from '../../session/factory-uat.js';
 import { allMembers, factorySequenceIds, factorySequencePlanCounts, factorySequenceProgress } from '../../session/factory-sequences.js';
-import { closeReadiness, closeRefusal, type CloseFacts, type CloseReadiness } from '../../session/factory-close.js';
+import { closeReadiness, closeRefusal, type CloseFacts, type CloseReadiness, type SequenceRemovalQuestion, type SequenceRemovalResult, type SequenceRemovalTold } from '../../session/factory-close.js';
 import { buildFactoryStatus } from '../../session/factory-status.js';
 import type { SessionInfo, SessionRemovedEvent } from '../../types/session.js';
 import type { FactoryManager } from '../../session/factory-manager.js';
@@ -608,6 +608,7 @@ export class HelmFactoryService {
     // One spawn per factory at a time: the worker cap is read, then a worktree is made (async), then the
     // session exists. Two callers racing through that gap would both see room for the last worker.
     const result = await this.mutex.run(`factory:${factory.id}`, async () => {
+      this.refuseSpawnOvertakenByRemoval(caller, factory, params);
       await this.recordPushUrl(factory);
       return this.spawnLocked(caller, factory, params);
     });
@@ -625,6 +626,20 @@ export class HelmFactoryService {
     if (result.roleId === SEQUENCE_MANAGER_ROLE_ID) await this.handOverDirectMembers(caller, result.sessionId);
     // The warning stays in the result only: posting it to the manager's chat reached the user's phone as unactionable noise.
     return result;
+  }
+
+  /** A spawn that waited for the factory's lock while a sequence was removed must not bring that sequence back. */
+  private refuseSpawnOvertakenByRemoval(caller: SessionInfo, asked: Factory, params: FactorySpawnParams): void {
+    if (!this.deps.sessionManager.hasSession(caller.id)) throw new Error(`"${caller.name}" was closed while this spawn was waiting: nothing was started`);
+    const listed = this.factories().get(asked.id)?.sequenceIds ?? [];
+    const removed = (asked.sequenceIds ?? []).filter(id => !listed.includes(id));
+    if (!removed.length) return;
+    const plan = params.planId ? this.deps.planManager.resolveItemRef(params.planId) : null;
+    const wanted = params.sequence?.trim().toLowerCase();
+    const titleOf = (id: string) => this.deps.planManager.getSequence(id)?.title ?? id;
+    const hit = removed.find(id => (plan?.status === 'found' && plan.item.sequenceId === id)
+      || (!!wanted && (id.toLowerCase() === wanted || titleOf(id).trim().toLowerCase() === wanted)));
+    if (hit) throw new Error(`Sequence "${titleOf(hit)}" was removed from the factory while this spawn was waiting: nothing was started`);
   }
 
   /** Before any member can touch the repository: remember the URL the target branch pushes to. Best effort; push time compares. */
@@ -1965,19 +1980,13 @@ export class HelmFactoryService {
     const members = this.deps.sessionManager.getAllSessions().filter(s => s.factoryId === factoryId);
     for (const member of members) {
       try {
-        if (member.locked) this.deps.sessionManager.updateSession(member.id, { locked: false });
-        this.deps.sessionService.hardCloseSession(member.id);
+        this.forceCloseMember(member);
       } catch (error) { logger.error(`[Factory] Force close ${factory.name}: could not close ${member.name}: ${error}`); }
     }
     const planDir = this.deps.projectStore?.getById(factory.projectId)?.canonicalPath;
     const plans = planDir ? this.deps.planManager.getForDirectory(planDir) : [];
     const sequences = new Set(factory.sequenceIds ?? []);
-    const resetPlans: string[] = [];
-    for (const plan of plans) {
-      if (!plan.sequenceId || !sequences.has(plan.sequenceId) || (plan.status !== 'coding' && plan.status !== 'review')) continue;
-      if (plan.status === 'review') this.deps.planManager.setState(plan.id, 'coding');
-      resetPlans.push(plan.humanId ?? plan.id);
-    }
+    const resetPlans = this.backToCoding(plans.filter(plan => !!plan.sequenceId && sequences.has(plan.sequenceId)));
     const leftBehind: string[] = [];
     const projectDir = this.repoDir(factory);
     if (options.discardWork && projectDir) {
@@ -1997,6 +2006,19 @@ export class HelmFactoryService {
     this.factories().delete(factoryId);
     logger.warn(`[Factory] FORCE closed ${factory.name} (${factoryId}): ${members.length} session(s) closed, plans back to coding ${resetPlans.join(', ') || 'none'}, work ${options.discardWork ? `discarded${leftBehind.length ? `, left behind ${leftBehind.join('; ')}` : ''}` : 'kept for reuse'}`);
     return { ok: true, closedSessionIds: members.map(m => m.id), resetPlans, leftBehind };
+  }
+
+  /** The user chose to stop this member: a lock does not keep it. */
+  private forceCloseMember(member: SessionInfo): void {
+    if (member.locked) this.deps.sessionManager.updateSession(member.id, { locked: false });
+    this.deps.sessionService.hardCloseSession(member.id);
+  }
+
+  /** Plans whose worker was closed: one in review goes back to coding, one in coding stays there. Returns both. */
+  private backToCoding(plans: readonly PlanItem[]): string[] {
+    const active = plans.filter(isInProgress);
+    for (const plan of active) if (plan.status === 'review') this.deps.planManager.setState(plan.id, 'coding');
+    return active.map(plan => plan.humanId ?? plan.id);
   }
 
   /** The facts the close rule judges. A git failure is reported, never swallowed: the work check fails closed. */
@@ -2065,9 +2087,12 @@ export class HelmFactoryService {
    * sequence manager, removes the worktree and merged S-* branch a manager from before the trunk model
    * has (best effort: what is left is reported), and unlinks it from the factory. Plans and the sequence itself are kept.
    */
-  async removeSequence(callerSessionId: string | undefined, factoryId: string, sequenceId: string): Promise<{
-    ok: true; factoryId: string; sequenceId: string; closedSessionIds: string[]; steps: FactoryMergeStep[]; leftBehind: string[]; notes: string[];
-  }> {
+  removeSequence(callerSessionId: string | undefined, factoryId: string, sequenceId: string): Promise<SequenceRemoved> {
+    // The spawn lock: a member still starting is seen, and a spawn that waits behind this is refused.
+    return this.mutex.run(`factory:${factoryId}`, () => this.removeSequenceLocked(callerSessionId, factoryId, sequenceId));
+  }
+
+  private async removeSequenceLocked(callerSessionId: string | undefined, factoryId: string, sequenceId: string): Promise<SequenceRemoved> {
     const caller = callerSessionId && !isMobileSessionId(callerSessionId) ? this.deps.sessionManager.getSession(callerSessionId) : null;
     const who = caller ? `${caller.name} (${caller.id})` : 'the user';
     const refuse = (reason: string): never => {
@@ -2095,10 +2120,8 @@ export class HelmFactoryService {
       this.deps.sessionService.hardCloseSession(manager.sessionId);
       logger.info(`[Factory] ${factory.name}: closed sequence manager ${manager.name} (${manager.sessionId}) of "${sequence.title}"`);
     }
-    // Each manager's recorded branch; the title slug only when none is recorded.
-    const branches = [...new Set(managers.map(m => m.branch).filter((b): b is string => !!b && b !== factory.targetBranch))];
     const steps: FactoryMergeStep[] = [];
-    for (const target of branches.length ? branches : [branch]) {
+    for (const target of managerBranches(factory, sequence, managers)) {
       steps.push(...await this.removeSequenceBranch(factory, target).catch((error): FactoryMergeStep[] =>
         [{ step: 'remove worktree', ok: false, detail: `${target}: ${error instanceof Error ? error.message : String(error)}` }]));
     }
@@ -2107,6 +2130,109 @@ export class HelmFactoryService {
     this.factories().removeSequence(factory.id, sequence.id);
     logger.info(`[Factory] ${factory.name}: sequence "${sequence.title}" (${sequence.id}) removed by ${who}; ${managers.length} manager(s) closed; unlinked${leftBehind.length ? `; left behind: ${leftBehind.join(' | ')}` : ''}`);
     return { ok: true, factoryId: factory.id, sequenceId: sequence.id, closedSessionIds: managers.map(m => m.sessionId), steps, leftBehind, notes };
+  }
+
+  /** What the X on a sequence's band asks (P-3396). Read-only. */
+  async sequenceRemovalQuestion(factoryId: string, sequenceId: string): Promise<SequenceRemovalQuestion> {
+    const { factory, sequence } = this.listedSequence(factoryId, sequenceId);
+    return this.removalQuestion(factory, sequence);
+  }
+
+  /**
+   * The user's answer to that question (desktop only, never an MCP tool): the sequence leaves the factory
+   * whether or not the close rule passes. Only sessions the user was told about are closed: anyone else
+   * found now closes nothing and returns the question again. Deletes nothing: every worktree and branch is
+   * kept, and the next spawn for the same plan reuses its own.
+   */
+  removeSequenceConfirmed(factoryId: string, sequenceId: string, told: SequenceRemovalTold): Promise<SequenceRemovalResult> {
+    // The spawn lock: a member still starting is seen, and a spawn that waits behind this is refused.
+    return this.mutex.run(`factory:${factoryId}`, async (): Promise<SequenceRemovalResult> => {
+      // Nothing is awaited up to the last close, so who is checked is who is closed.
+      const { factory, sequence } = this.listedSequence(factoryId, sequenceId);
+      const question = this.removalQuestion(factory, sequence);
+      const untold = question.members.filter(m => !told.sessionIds.includes(m.sessionId)).map(m => m.name);
+      if (untold.length) {
+        logger.info(`[Factory] ${factory.name}: removal of "${sequence.title}" asked again, not told about ${untold.join(', ')}`);
+        return { removed: false, question };
+      }
+      const leftBehind: string[] = [];
+      const closedSessionIds: string[] = [];
+      for (const { sessionId, name } of question.members) {
+        try {
+          this.forceCloseMember(this.deps.sessionManager.getSession(sessionId)!);
+          closedSessionIds.push(sessionId);
+        } catch (error) { leftBehind.push(`${name}: ${error instanceof Error ? error.message : error}`); }
+      }
+      const resetPlans = this.backToCoding(this.plansLosingWorker(factory, sequence.id));
+      this.factories().removeSequence(factory.id, sequence.id);
+      logger.warn(`[Factory] ${factory.name}: sequence "${sequence.title}" (${sequence.id}) removed by the user; closed ${question.members.map(m => m.name).join(', ') || 'nobody'}; plans in coding ${resetPlans.join(', ') || 'none'}`);
+      if (leftBehind.length) logger.warn(`[Factory] ${factory.name}: left behind by the removal of "${sequence.title}": ${leftBehind.join(' | ')}`);
+      this.tellManagerSequenceRemoved(factory, sequence);
+      return { removed: true, closedSessionIds, resetPlans, leftBehind };
+    });
+  }
+
+  private listedSequence(factoryId: string, sequenceId: string): { factory: Factory; sequence: PlanSequence } {
+    const factory = this.factories().mustGet(factoryId);
+    const sequence = this.deps.planManager.getSequence(sequenceId);
+    if (!factory.sequenceIds?.includes(sequenceId)) throw new Error(`Sequence "${sequence?.title ?? sequenceId}" is not part of factory "${factory.name}"`);
+    // A sequence deleted from the plans still has a band: it can be removed too.
+    return { factory, sequence: sequence ?? { id: sequenceId, title: sequenceId } as PlanSequence };
+  }
+
+  /** Synchronous: one look at the sessions and plans as they are now. */
+  private removalQuestion(factory: Factory, sequence: PlanSequence): SequenceRemovalQuestion {
+    const { members, managerIds, staying } = this.sequenceTeam(factory, sequence);
+    const stopping = new Set(members.map(m => m.sessionId));
+    return {
+      factoryId: factory.id, sequenceId: sequence.id, title: sequence.title,
+      members: members.map(m => ({
+        sessionId: m.sessionId, name: m.name, manager: managerIds.has(m.sessionId),
+        locked: this.deps.sessionManager.getSession(m.sessionId)?.locked === true,
+      })),
+      plans: this.plansLosingWorker(factory, sequence.id, stopping).filter(isInProgress).map(p => p.humanId ?? p.id),
+      staying: staying.map(m => m.name),
+    };
+  }
+
+  /**
+   * Who works on a sequence: its managers, everyone under them and everyone on one of its plans, but never
+   * the factory manager nor anyone on another sequence's plan. A member without a claimed plan (a reviewer,
+   * a worker that finished) is on the plan its
+   * branch is named after; a reviewer's comes from its folder, which Windows may spell in lower case.
+   */
+  private sequenceTeam(factory: Factory, sequence: PlanSequence): { members: MemberNode[]; managerIds: Set<string>; staying: MemberNode[] } {
+    const plans = this.deps.planManager.getForProject(factory.projectId);
+    const tree = this.status({ factoryId: factory.id }).factories[0]?.members ?? [];
+    const sequenceOf = (m: MemberNode): string | undefined => m.sequenceId
+      ?? (plans.find(p => p.id === m.planId) ?? plans.find(p => !!p.humanId && !!m.branch?.toLowerCase().startsWith(`${p.humanId.toLowerCase()}-`)))?.sequenceId;
+    const holds = (m: MemberNode) => sequenceOf(m) === sequence.id;
+    const managers = sequenceManagers(tree, sequence.id, sequenceBranchName(sequence), holds);
+    const managerIds = new Set(managers.map(m => m.sessionId));
+    const under = new Set(managers.flatMap(m => allMembers(m.children)).map(m => m.sessionId));
+    const team = allMembers(tree).filter(m => m.roleId !== FACTORY_MANAGER_ROLE_ID
+      && (managerIds.has(m.sessionId) || holds(m) || (under.has(m.sessionId) && !sequenceOf(m))));
+    const members = team.filter(m => m.roleId !== ADHOC_ROLE_ID);
+    return {
+      members: [...members.filter(m => managerIds.has(m.sessionId)), ...members.filter(m => !managerIds.has(m.sessionId))],
+      managerIds,
+      staying: team.filter(m => m.roleId === ADHOC_ROLE_ID),
+    };
+  }
+
+  /** The sequence's plans that no session is on once `stopping` are gone. */
+  private plansLosingWorker(factory: Factory, sequenceId: string, stopping: ReadonlySet<string> = new Set()): PlanItem[] {
+    const held = new Set(this.deps.sessionManager.getAllSessions().filter(s => !stopping.has(s.id)).map(s => s.currentPlanId));
+    return this.deps.planManager.getForProject(factory.projectId).filter(p => p.sequenceId === sequenceId && !p.archivedAt && !held.has(p.id));
+  }
+
+  /** Its manager would otherwise see the team vanish and start it again. Not awaited: delivery waits on the recipient. */
+  private tellManagerSequenceRemoved(factory: Factory, sequence: PlanSequence): void {
+    const fm = this.deps.sessionManager.getAllSessions().find(s => s.factoryId === factory.id && s.factoryRoleId === FACTORY_MANAGER_ROLE_ID);
+    if (!fm) return;
+    void Promise.resolve(this.deps.messageSession(fm.id, { id: 'user', name: 'user' },
+      `[Helm] The user removed the sequence "${sequence.title}" (${sequence.id}) from this factory and its sessions are closed. Do not start it again unless the user asks. Its plans, branches and worktrees are kept.`))
+      .catch(error => logger.warn(`[Factory] ${factory.name}: could not tell ${fm.name} that "${sequence.title}" was removed: ${error}`));
   }
 
   /** The sequence manager's worktree and S-* branch, through the same cleanup as factory_cleanup. Nothing there: no steps. */
@@ -2136,6 +2262,10 @@ export class HelmFactoryService {
   }
 }
 
+interface SequenceRemoved {
+  ok: true; factoryId: string; sequenceId: string; closedSessionIds: string[]; steps: FactoryMergeStep[]; leftBehind: string[]; notes: string[];
+}
+
 /** The tools that wait for a child to go idle, and promise a message when it does. */
 type IdleTool = 'factory_merge' | 'factory_sync';
 
@@ -2158,6 +2288,15 @@ export function slugify(title: string): string {
 function sequenceBranchName(sequence: Pick<PlanSequence, 'title'>): string {
   return `S-${slugify(sequence.title)}`;
 }
+
+/** The branches its managers had before the trunk model: each one's recorded branch; the title slug only when none is recorded. Never the target branch, whatever a sequence is called. */
+function managerBranches(factory: Factory, sequence: Pick<PlanSequence, 'title'>, managers: readonly MemberNode[]): string[] {
+  const notTarget = (branch: string | undefined): branch is string => !!branch && branch !== factory.targetBranch;
+  const recorded = [...new Set(managers.map(m => m.branch).filter(notTarget))];
+  return recorded.length ? recorded : [sequenceBranchName(sequence)].filter(notTarget);
+}
+
+const isInProgress = (plan: PlanItem): boolean => plan.status === 'coding' || plan.status === 'review';
 
 /** A sequence's managers: those recorded for it; without a record, those on its S-* branch or that spawned a member holding one of its plans. */
 function sequenceManagers(tree: readonly MemberNode[], sequenceId: string, branch: string | undefined, holdsPlan: (m: MemberNode) => boolean): MemberNode[] {

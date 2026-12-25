@@ -14,43 +14,6 @@ export const CLOSE_CHECK_LABELS: Record<CloseCheckId, string> = {
   failedPushes: 'No failed push waiting',
 };
 
-/** What the dialog says: closing a factory, or removing one of its sequences (P-2597). */
-export interface CloseDialogText {
-  title: string;
-  lead: string;
-  confirmName: string;
-  nameLabel: string;
-  action: string;
-  busy: string;
-  removed: string;
-  kept: string;
-}
-
-export function closeDialogText(factoryName: string, sequenceTitle?: string): CloseDialogText {
-  if (sequenceTitle !== undefined) {
-    return {
-      title: `Remove sequence ${sequenceTitle} from ${factoryName}?`,
-      lead: 'Removing is allowed only when every check passes.',
-      confirmName: sequenceTitle,
-      nameLabel: 'Type the sequence title to confirm',
-      action: 'Remove sequence',
-      busy: 'Removing…',
-      removed: 'its SM, any S-branch it still has, its link to the factory.',
-      kept: 'its plans, the sequence, the factory.',
-    };
-  }
-  return {
-    title: `Close factory ${factoryName}?`,
-    lead: 'Closing is allowed only when every check passes.',
-    confirmName: factoryName,
-    nameLabel: 'Type the factory name to confirm',
-    action: 'Close factory',
-    busy: 'Closing…',
-    removed: 'the factory record, its asks and floor log. The FM session closes.',
-    kept: 'plans, sequences, the repo and its branches.',
-  };
-}
-
 /** Case-sensitive; only the ends of what was typed are trimmed. */
 export function nameMatches(typed: string, name: string): boolean {
   return typed.trim() === name;

@@ -48,6 +48,17 @@ describe('floor pad navigation', () => {
     expect(walk(rows, id.member('w-b'), 'down', 'down')).toBe(id.member('sm3'));
   });
 
+  it('the remove X ends the head of a listed band: reached with right, never by walking up or down past other stops', () => {
+    const sm = member('sm', 'sequence-manager', [worker('a')], { sequenceId: 's1' });
+    const node = factory('f', [member('fm', 'factory-manager', [sm])], { sequenceIds: ['s1', 's2'] });
+    const board = buildFactoryBoard(node, [plan('a', { sequenceId: 's1', status: 'coding' })], [sequence('s1', 0), { ...sequence('s2', 1), dirPath: '' }]);
+    const rows = floorRows({ board, managers: [], hasSwitcher: false, bannerOpenable: false });
+    expect(walk(rows, id.settings, 'down')).toBe(id.member('sm'));
+    expect(walk(rows, id.laneDone('sm'), 'right')).toBe(id.laneRemove('sm'));
+    expect(walk(rows, id.laneRemove('sm'), 'right')).toBe(id.member('w-a'));
+    expect(walk(rows, id.member('sm'), 'down')).toBe(id.laneRemove('seq:s2')); // its only stop
+  });
+
   it('skips a banner whose asker is gone and a lane with no plans directory has no counters', () => {
     const rows = floor({ bannerOpenable: false, hasSwitcher: true });
     expect(rows[0].map(s => s.id)).toEqual([id.switcher, id.newFactory, id.pause, id.settings]);

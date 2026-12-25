@@ -24,6 +24,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   open: [sessionId: string, view: FactorySessionView];
   openPlans: [lane: BoardLane];
+  remove: [lane: BoardLane];
 }>();
 const forward = (id: string, view: FactorySessionView) => emit('open', id, view);
 
@@ -71,6 +72,7 @@ const stageCounts = computed(() => Object.fromEntries(BOARD_STAGES.map(stage => 
           :preview-source="previewSource"
           @open="forward"
           @open-plans="lane => emit('openPlans', lane)"
+          @remove="lane => emit('remove', lane)"
         />
       </div>
 

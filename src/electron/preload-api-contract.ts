@@ -315,6 +315,7 @@ export const PRELOAD_API_DOMAINS = {
     'factoryCreateBranch',
     'factoryAddSequence',
     'factoryRemoveSequence',
+    'factoryRemoveSequenceQuestion',
     'factoryAttach',
     'factorySetPaused',
   ],

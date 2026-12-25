@@ -4,7 +4,7 @@
  * The pane is laid out as rows of stops: the header (switcher, New factory, Pause, Settings), the ask banner,
  * the factory managers, the sequence picker, one row per lane, the attached sessions,
  * the rail, then the event log toggle. Up/down moves between rows, left/right
- * within one. A lane row runs head (SM row, Queued, Done) -> In progress -> Review
+ * within one. A lane row runs head (SM row, Queued, Done, the remove X) -> In progress -> Review
  * -> Ready, so empty columns cost nothing. Up/down keeps the column where the target row has it.
  *
  * Stops are named by `floorFocusId`, the same helper the templates use for
@@ -24,6 +24,7 @@ export const floorFocusId = {
   pickSequence: (sequenceId: string) => `pick:${sequenceId}`,
   laneQueued: (laneId: string) => `lane:${laneId}:queued`,
   laneDone: (laneId: string) => `lane:${laneId}:done`,
+  laneRemove: (laneId: string) => `lane:${laneId}:remove`,
   railAsk: (sessionId: string) => `rail-ask:${sessionId}`,
   railSettled: 'rail:settled',
   log: 'factory:log',
@@ -66,6 +67,8 @@ export function floorRows(input: FloorLayoutInput): FloorRow[] {
     const head: string[] = lane.manager ? [floorFocusId.member(lane.manager.member.sessionId)] : [];
     // Queued / Done are disabled without a plans directory, so they are no stop.
     if (lane.dirPath) head.push(floorFocusId.laneQueued(lane.id), floorFocusId.laneDone(lane.id));
+    // Last in the head, so up/down lands on it only when the band has no other stop.
+    if (lane.removable) head.push(floorFocusId.laneRemove(lane.id));
     const row: FloorRow = head.map(id => ({ id, column: 0 }));
     BOARD_STAGES.forEach((stage, index) => {
       for (const card of lane.columns[stage]) {

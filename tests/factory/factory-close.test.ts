@@ -149,6 +149,16 @@ describe('factory_remove_sequence', () => {
   });
 });
 
+describe('factory_remove_sequence on a target branch named like the sequence', () => {
+  it('never deletes the target branch', async () => {
+    const { h, f, sequence } = quiet();
+    sh(h.workDir, 'branch', 'S-calc');
+    h.factories.update(f.id, { targetBranch: 'S-calc' }); // not checked out anywhere
+    await expect(h.service.factoryRemoveSequence(undefined, f.id, sequence.id)).resolves.toMatchObject({ ok: true, steps: [] });
+    expect(await branchExists(h.workDir, 'S-calc')).toBe(true);
+  });
+});
+
 describe('force close (desktop only)', () => {
   async function busy() {
     const t = await trunkTeam();

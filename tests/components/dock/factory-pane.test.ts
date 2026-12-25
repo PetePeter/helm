@@ -125,6 +125,26 @@ describe('FactoryPane', () => {
     expect(opened).toEqual([['fm', 'chat'], ['sm-b', 'chat'], ['w1', 'terminal'], ['adhoc', 'terminal']]);
   });
 
+  it('has an X on every listed band, also one nobody runs, that asks about that sequence; Settings has none', async () => {
+    const asked: string[][] = [];
+    (window as { helm?: unknown }).helm = { factory: {
+      factoryRemoveSequenceQuestion: async (factoryId: string, sequenceId: string) => {
+        asked.push([factoryId, sequenceId]);
+        return { factoryId, sequenceId, title: 'seq-s-c', members: [], plans: [], staying: [] };
+      },
+    } };
+    bridge.factoryStatus = async () => ({ factories: [{ ...STATUS.factories[0], sequenceIds: ['s-a', 's-c'] }] });
+    const w = await mountPane();
+    const xs = w.findAll('[data-focus-id$=":remove"]');
+    expect(xs.map(x => x.attributes('data-focus-id'))).toEqual(['lane:sm-a:remove', 'lane:seq:s-c:remove']);
+    await xs[1].trigger('click');
+    await flushPromises();
+    expect(asked).toEqual([['f1', 's-c']]);
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Remove seq-s-c from this factory?');
+    await w.find('[data-focus-id="factory:settings"]').trigger('click');
+    expect(w.text()).not.toContain('Remove sequence');
+  });
+
   it('shows the pending question and opens the ASKER\'s chat', async () => {
     const w = await mountPane();
     const banner = w.find('.factory-ask');

@@ -107,7 +107,7 @@ import type { PlanChat } from '../session/plan-chat/plan-chat.js';
 import type { NotePool, TakeResult } from '../session/plan-notes/note-pool.js';
 import type { CreateMemoryInput, MemoryManager, UpdateMemoryInput } from '../session/memory-manager.js';
 import type { RecycleBinManager } from '../session/recycle-bin-manager.js';
-import type { CloseReadiness } from '../session/factory-close.js';
+import type { CloseReadiness, SequenceRemovalQuestion, SequenceRemovalResult, SequenceRemovalTold } from '../session/factory-close.js';
 import type {
   MemoryAttachment,
   MemoryAttachmentTempFile,
@@ -2264,6 +2264,15 @@ export class HelmControlService extends EventEmitter {
   /** Remove a sequence from a factory when the close rule passes for it (docs/software-factory.md). */
   factoryRemoveSequence(callerSessionId: string | undefined, factoryId: string, sequenceId: string) {
     return this.factoryService.removeSequence(callerSessionId, factoryId, sequenceId);
+  }
+
+  /** What the X on a sequence's band asks, and the user's answer to it: desktop IPC only, deliberately not MCP tools. */
+  factorySequenceRemovalQuestion(factoryId: string, sequenceId: string): Promise<SequenceRemovalQuestion> {
+    return this.factoryService.sequenceRemovalQuestion(factoryId, sequenceId);
+  }
+
+  factoryRemoveSequenceConfirmed(factoryId: string, sequenceId: string, told: SequenceRemovalTold): Promise<SequenceRemovalResult> {
+    return this.factoryService.removeSequenceConfirmed(factoryId, sequenceId, told);
   }
 
   factoryCommit(callerSessionId: string | undefined, message: string) {

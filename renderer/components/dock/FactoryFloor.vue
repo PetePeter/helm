@@ -17,6 +17,7 @@ import FactoryBoard from '../factory/FactoryBoard.vue';
 import FactoryMemberRow from '../factory/FactoryMemberRow.vue';
 import FactorySettingsForm from '../factory/FactorySettingsForm.vue';
 import FactoryCloseDialog from '../factory/FactoryCloseDialog.vue';
+import FactoryRemoveSequenceDialog from '../factory/FactoryRemoveSequenceDialog.vue';
 import { useAppStore } from '../../stores/app.js';
 import { useFactories } from '../../stores/factories.js';
 import { getFactoryNavigator, openNewFactory, type FactorySessionView } from '../../factory/factory-navigator.js';
@@ -55,9 +56,8 @@ function switchFactory(event: Event): void {
 const settingsOpen = ref(false);
 /** The Close factory dialog (docs/software-factory.md, Closing a factory). */
 const closeOpen = ref(false);
-/** The sequence the close dialog removes (P-2597); none: it closes the factory. */
+/** The sequence whose X was pressed, while its question is open. */
 const removing = ref<{ id: string; title: string } | null>(null);
-const removeOpen = computed({ get: () => removing.value !== null, set: open => { if (!open) removing.value = null; } });
 /** New factory is open: the store holds it so the context menu can open it too. */
 const creating = computed(() => props.first && store.createFor !== null);
 
@@ -75,12 +75,6 @@ watch(() => heldIds.value.join('|'), () => { void plansStore.trackPlans(heldIds.
 // Listed sequences outlive their members, so the project's plans are mirrored too.
 watch(() => factory.value?.projectDir, dir => { if (dir) void plansStore.trackDir(dir); }, { immediate: true });
 const mirrored = computed(() => [...plansStore.byDir.values()]);
-
-/** The factory's listed sequences, by title, for the remove actions behind Settings. */
-const listedSequences = computed(() => {
-  const titles = new Map(mirrored.value.flatMap(dir => dir.sequences).map(sequence => [sequence.id, sequence.title]));
-  return (factory.value?.sequenceIds ?? []).map(id => ({ id, title: titles.get(id) ?? id }));
-});
 
 /**
  * The project's open sequences the factory does not build yet: the picker the user hands work from.
@@ -372,13 +366,9 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
           <span>Close this factory: its manager stops; plans, sequences and branches stay.</span>
           <AppButton variant="danger" size="sm" class="focusable" @click="closeOpen = true">Close factory…</AppButton>
         </div>
-        <div v-for="sequence in listedSequences" :key="sequence.id" class="factory-danger" :data-sequence="sequence.id">
-          <span>Remove sequence {{ sequence.title }}: its manager stops; its plans stay.</span>
-          <AppButton variant="danger" size="sm" class="focusable" @click="removing = sequence">Remove sequence…</AppButton>
-        </div>
       </template>
       <FactoryCloseDialog v-if="closeOpen" v-model:visible="closeOpen" :factory="factory" @closed="settingsOpen = false" />
-      <FactoryCloseDialog v-if="removing" v-model:visible="removeOpen" :factory="factory" :sequence="removing" />
+      <FactoryRemoveSequenceDialog v-if="removing" :key="removing.id" :factory-id="factory.id" :sequence="removing" @close="removing = null" />
 
       <button
         v-if="banner"
@@ -447,6 +437,7 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
             :active-session-id="appStore.state.activeSessionId"
             @open="open"
             @open-plans="openPlans"
+            @remove="lane => { if (lane.sequenceId) removing = { id: lane.sequenceId, title: lane.title }; }"
           />
         </div>
 

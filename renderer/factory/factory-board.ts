@@ -64,6 +64,8 @@ export interface BoardLane {
   title: string;
   /** The SM's sequence, once one of its plans names it. */
   sequenceId?: string;
+  /** The sequence is on the factory's list, so the band has the X that takes it off. */
+  removable: boolean;
   /** Plans directory of the sequence, for "+N earlier" → Plans view. */
   dirPath?: string;
   /** Absent for a sequence handed to the factory that no SM runs yet. */
@@ -193,6 +195,7 @@ export function buildFactoryBoard(
       id: sm.sessionId,
       title: sequence?.title ?? sm.name,
       sequenceId,
+      removable: !!sequenceId && factory.sequenceIds.includes(sequenceId),
       dirPath: lanePlans[0]?.dirPath,
       manager: memberRow(sm),
       asking: asking.has(sm.sessionId),
@@ -210,6 +213,7 @@ export function buildFactoryBoard(
       id: `seq:${sequenceId}`,
       title: sequenceById.get(sequenceId)?.title ?? sequenceId,
       sequenceId,
+      removable: true,
       dirPath: lanePlans[0]?.dirPath ?? sequenceById.get(sequenceId)?.dirPath,
       asking: false,
       columns,

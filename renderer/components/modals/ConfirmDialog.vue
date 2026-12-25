@@ -3,7 +3,7 @@ import AppButton from '../common/AppButton.vue';
 /**
  * Generic confirmation dialog with shared modal-stack and gamepad handling.
  */
-import { ref, watch } from 'vue';
+import { onBeforeUnmount, ref, watch } from 'vue';
 import { SELECTION_KEYS, useModalStack } from '../../composables/useModalStack.js';
 import { toDirection } from '../../utils.js';
 
@@ -53,6 +53,9 @@ watch(() => props.visible, (v) => {
     modalStack.pop(props.modalId);
   }
 }, { immediate: true });
+
+// A parent may drop an open dialog with v-if: left on the stack it would swallow every later button.
+onBeforeUnmount(() => { modalStack.pop(props.modalId); });
 
 watch(() => props.selectedIndex, (index) => {
   internalSelectedIndex.value = clampIndex(index);

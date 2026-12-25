@@ -13,7 +13,7 @@ import type { WindowManager } from '../window-manager.js';
 import type { Factory, FactoryStatus, QuotaAccountView, RoleDefinition, RoleEnforcementTable, RoleSessionParams, RoleUsage } from '../../types/factory.js';
 import { createFeatureBranch, currentBranch, hasRemote, localBranches } from '../../session/factory-git.js';
 import { projectRepos } from '../../session/factory-repos.js';
-import type { CloseReadiness } from '../../session/factory-close.js';
+import type { CloseReadiness, SequenceRemovalQuestion, SequenceRemovalResult, SequenceRemovalTold } from '../../session/factory-close.js';
 import type { SessionAddedEvent, SessionInfo, SessionRemovedEvent, SessionUpdatedEvent } from '../../types/session.js';
 
 /** The slice of the control service the handlers call; the active profile's, resolved per call. */
@@ -30,7 +30,8 @@ export interface FactoryHandlerService {
   forceCloseFactory(id: string, discardWork: boolean): Promise<{ ok: true; closedSessionIds: string[]; resetPlans: string[]; leftBehind: string[] }>;
   factoryCloseCheck(id: string, sequenceId?: string): Promise<CloseReadiness>;
   factoryAddSequence(callerSessionId: string | undefined, id: string, sequenceId: string): Promise<{ ok: true; factoryId: string; sequenceId: string; added: boolean }>;
-  factoryRemoveSequence(callerSessionId: string | undefined, id: string, sequenceId: string): Promise<{ ok: true; factoryId: string; sequenceId: string; closedSessionIds: string[]; leftBehind: string[]; notes: string[] }>;
+  factorySequenceRemovalQuestion(id: string, sequenceId: string): Promise<SequenceRemovalQuestion>;
+  factoryRemoveSequenceConfirmed(id: string, sequenceId: string, told: SequenceRemovalTold): Promise<SequenceRemovalResult>;
 }
 
 const CHANGE_DEBOUNCE_MS = 250;
@@ -112,10 +113,11 @@ export function setupFactoryHandlers(deps: {
   ipcMain.handle('factory:force-close', (_event, id: string, discardWork: boolean) => deps.getService().forceCloseFactory(id, discardWork === true));
   ipcMain.handle('factory:close-check', (_event, id: string, sequenceId?: string) =>
     deps.getService().factoryCloseCheck(id, typeof sequenceId === 'string' ? sequenceId : undefined));
-  // The user removes a sequence: the close rule scoped to it (factory_remove_sequence), no caller session.
   // The pane's sequence picker: the user hands a project sequence to the factory (factory_add_sequence's path, no caller session).
   ipcMain.handle('factory:add-sequence', (_event, id: string, sequenceId: string) => deps.getService().factoryAddSequence(undefined, id, sequenceId));
-  ipcMain.handle('factory:remove-sequence', (_event, id: string, sequenceId: string) => deps.getService().factoryRemoveSequence(undefined, id, sequenceId));
+  // The X on a sequence's band: the question, then the removal of exactly what it named. Never exposed over MCP.
+  ipcMain.handle('factory:remove-sequence-question', (_event, id: string, sequenceId: string) => deps.getService().factorySequenceRemovalQuestion(id, sequenceId));
+  ipcMain.handle('factory:remove-sequence', (_event, id: string, sequenceId: string, told: SequenceRemovalTold) => deps.getService().factoryRemoveSequenceConfirmed(id, sequenceId, told));
   // The user pauses or resumes: no caller session.
   ipcMain.handle('factory:set-paused', (_event, id: string, paused: boolean): Factory => deps.getService().setFactoryPaused(undefined, id, paused === true));
   // The user attaches: no caller session, so the manager-only rule for LLM callers does not apply.

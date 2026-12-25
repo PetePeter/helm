@@ -223,8 +223,9 @@ flowchart LR
 
 | Area | Rule |
 |------|------|
-| Head cell | Sequence title (the SM's name until a sequence is known), done/total with a progress bar, the SM row, and the **Queued n** / **Done n** counters. **Sticky** while the board scrolls sideways |
+| Head cell | Sequence title (the SM's name until a sequence is known), done/total with a progress bar, the SM row, the **Queued n** / **Done n** counters, and the ✕. **Sticky** while the board scrolls sideways |
 | Counters | Open Helm's existing plan mode (`showPlanScreen`) on the band's plans directory. Plan mode has no sequence filter, so it opens unfiltered; disabled until the band's directory is known |
+| ✕ | On every band whose sequence is on the factory's list (`BoardLane.removable`). Asks once, then takes the sequence off the factory: [software-factory.md](software-factory.md), Removing a sequence. It is the last stop of the head, so up/down lands on it only when the band has no other stop |
 | Ask | Every SM with an open ask in `factory.asks` (one per manager, read through `askingSessionIds`) gets an amber border and tint on its **head cell only**, plus the ASK badge; the band itself is not highlighted |
 | Card | Plan id, title, Blocked / Done badge, and the holder as an ordinary member row (ring, ETA, mission, ⌨ 💬 ⋮). A reviewer is shown over the worker in Review |
 | Preview | Hidden by default. The holder's terminal tail (the shared `SessionPreview`) appears on hover, and while focus is inside the card so the gamepad gets it too (`cardPreviewVisible`). It is an overlay below the card, so the lane never reflows |

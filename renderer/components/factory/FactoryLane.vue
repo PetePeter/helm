@@ -23,6 +23,8 @@ const emit = defineEmits<{
   open: [sessionId: string, view: FactorySessionView];
   /** Show the lane's plans in plan mode (Queued / Done counters). */
   openPlans: [lane: BoardLane];
+  /** Ask to take the lane's sequence off the factory. */
+  remove: [lane: BoardLane];
 }>();
 const forward = (id: string, view: FactorySessionView) => emit('open', id, view);
 </script>
@@ -35,6 +37,16 @@ const forward = (id: string, view: FactorySessionView) => emit('open', id, view)
         <Badge v-if="lane.asking" tone="warn">ASK</Badge>
         <Badge v-if="lane.conflict" tone="error" :title="`Conflicts with the target in ${lane.conflict.join(', ')}`">Conflict</Badge>
         <span class="factory-lane__count">{{ lane.done.length }}/{{ lane.total }}</span>
+        <AppButton
+          v-if="lane.removable"
+          variant="ghost"
+          size="sm"
+          class="focusable"
+          :data-focus-id="floorFocusId.laneRemove(lane.id)"
+          :aria-label="`Remove ${lane.title} from this factory`"
+          title="Remove this sequence from the factory"
+          @click="emit('remove', lane)"
+        >✕</AppButton>
       </div>
       <div class="factory-lane__progress" aria-hidden="true">
         <span class="factory-lane__fill" :style="{ width: `${lane.total ? (lane.done.length / lane.total) * 100 : 0}%` }" />

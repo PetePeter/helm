@@ -82,6 +82,30 @@ export function closeReadiness(factory: Pick<Factory, 'id' | 'targetBranch' | 'p
   };
 }
 
+/**
+ * What the user is asked before a sequence leaves the factory from its band's X (P-3396): who stops
+ * and which plans change. Nothing is deleted. Whoever is not named here is never closed: the ids go back with the answer.
+ */
+export interface SequenceRemovalQuestion {
+  factoryId: string;
+  sequenceId: string;
+  title: string;
+  /** Sessions that stop, its managers first. */
+  members: Array<{ sessionId: string; name: string; manager: boolean; locked: boolean }>;
+  /** Plans in coding or review whose worker stops: they end in coding. */
+  plans: string[];
+  /** Attached sessions on its work: the user's own, so they keep running. */
+  staying: string[];
+}
+
+/** What the user was told: the session ids that stop. */
+export interface SequenceRemovalTold { sessionIds: string[] }
+
+/** Not removed: someone the user was not told about would have stopped, so here is the question again. */
+export type SequenceRemovalResult =
+  | { removed: true; closedSessionIds: string[]; resetPlans: string[]; /** Sessions that could not be closed, with why. */ leftBehind: string[] }
+  | { removed: false; question: SequenceRemovalQuestion };
+
 /** The failing checks as one line, for a refusal and the log. */
 export function closeRefusal(readiness: CloseReadiness): string {
   return readiness.checks.filter(check => !check.ok).map(check => `${check.id}: ${check.detail}`).join(' | ');

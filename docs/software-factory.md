@@ -877,8 +877,7 @@ sequence stays counted (x/y) after its manager and workers close. One rule,
 `src/session/factory-sequences.ts`, serves the desktop board and the phone's `factory_summary`;
 a listed sequence with nothing done counts as open (0/1).
 
-**Removing a sequence** (`factory_remove_sequence {factoryId, sequenceId}`, IPC
-`factory:remove-sequence`, preload `factoryRemoveSequence`) uses the factory close rule
+**Removing a sequence** by an agent (`factory_remove_sequence {factoryId, sequenceId}`) uses the factory close rule
 (`src/session/factory-close.ts`) scoped to that sequence; `factory_close_check {factoryId, sequenceId}`
 shows the same checklist. The sequence's members are the members holding one of its plans plus its
 sequence manager (the session whose `factorySequenceId` is the sequence; one without it is matched by
@@ -892,11 +891,45 @@ factory, or that factory's own manager; other members are refused. On pass Helm 
 manager, removes the worktree and merged S-* branch an older one has with the `factory_cleanup` steps, then unlinks
 the sequence from `Factory.sequenceIds`. A cleanup step that fails is logged as a warning and
 returned in `leftBehind`; the unlink still happens. Cleanup targets each matched manager's recorded
-branch, the title slug only when none is recorded. On the desktop, Settings lists each sequence
-with a **Remove sequence…** action (beside Close factory, away from the floor's everyday buttons); it
-opens the Close-factory dialog in sequence mode: the scoped checklist, type the sequence title to
-confirm, Removed: its SM, any S-branch it still has, its factory link; Kept: its plans, the sequence, the factory. Plans and the sequence are kept. Peers and the
+branch, the title slug only when none is recorded, and never the factory's target branch.
+Plans and the sequence are kept. Peers and the
 phone are denied the tool. Every check, refusal (caller + reasons) and removal step is logged.
+
+**The X on a band (desktop only).** Every band of a listed sequence has an ✕, also one nobody runs and
+one that is done. It opens one question (`FactoryRemoveSequenceDialog`, a `ConfirmDialog` that starts on
+Cancel, nothing to type) and Remove works whether or not the checks pass. It has no MCP tool, so no agent,
+phone or peer can reach it.
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant D as Question
+    participant S as Factory service
+    U->>D: ✕ on the band
+    D->>S: factory:remove-sequence-question
+    S-->>D: who stops, plans, who keeps running
+    U->>D: Remove
+    D->>S: factory:remove-sequence + the ids it named
+    S->>S: take the spawn lock, look again
+    alt someone not named
+        S-->>D: the new question, nothing closed
+    else
+        S->>S: close, plans to coding, unlink, tell the factory manager
+        S-->>D: removed
+    end
+```
+
+- **Who stops** (`sequenceTeam`): its managers, everyone under them and everyone on one of its plans,
+  locked ones too (the question says so). Never the factory manager, nor anyone on another sequence's plan,
+  even when this manager started them. Attached sessions are the user's own: named, not closed, and
+  the plan such a session holds is not reset.
+- **What happens**: no memory pass; plans in review go back to coding, those in coding stay there; the
+  closed members' asks go with them. Nothing is deleted: every worktree, branch (an older manager's S-* too)
+  and uncommitted file stays, and the next spawn for the plan reuses its own. A session that could not be
+  closed is shown in the dialog, which then stays open with a Close button.
+- **Spawns**: removal holds the factory's spawn lock. A member still starting is waited for and then asked about;
+  a spawn that waited behind the removal is refused, because it would put the sequence back.
+- The factory manager is told not to start it again.
 
 Managers talk to the human **only through Helm's chat**, never the terminal.
 `factory_ask {question, why, options?}` (factory manager or sequence manager) records
@@ -989,10 +1022,9 @@ at the ends; `renderer/factory/close-dialog.ts`). The dialog checks on open and 
 flight it shows "Checking…" and Close stays disabled. A refusal from `factory:delete` is shown
 inline and triggers a fresh check. Pad: focus starts on Cancel, the D-pad moves between the name
 field, Cancel and Close (skipped while disabled), A activates, B closes. The renderer logs the
-open, each check result, the close attempt and its outcome under `[FactoryClose]`. An optional
-`sequenceId` prop narrows the check to one sequence for the remove-sequence action.
+open, each check result, the close attempt and its outcome under `[FactoryClose]`.
 
-**Force close (desktop only).** The same dialog, for a whole factory, has a "Force close" button
+**Force close (desktop only).** The same dialog has a "Force close" button
 that ignores every check and the typed name (`factory:force-close`, preload `factoryForceClose`;
 deliberately not an MCP tool, so no agent can reach it). It hard-closes every member — workers,
 sequence managers, the factory manager, locked ones too — with no memory pass, puts every factory

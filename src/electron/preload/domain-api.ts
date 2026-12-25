@@ -10,7 +10,7 @@ import type { PushStatus } from '../../types/push-heartbeat.js';
 import type { PcStats } from '../../types/pc-stats.js';
 import type { ScheduledTaskHistoryEntry } from '../../types/scheduled-task.js';
 import type { CreateFactoryParams, UpdateFactoryParams } from '../../session/factory-manager.js';
-import type { CloseReadiness } from '../../session/factory-close.js';
+import type { CloseReadiness, SequenceRemovalQuestion, SequenceRemovalResult, SequenceRemovalTold } from '../../session/factory-close.js';
 import type { Factory, FactoryStatus, QuotaAccountView, RoleDefinition, RoleEnforcementTable, RoleSessionParams, RoleUsage } from '../../types/factory.js';
 import type { CreateMqttRuleParams, MqttBrokerConfig, MqttRule, MqttSnapshot, MqttTopicInfo, UpdateMqttRuleParams } from '../../types/mqtt-trigger.js';
 import type { SessionTempFolderResult, SessionTempFolderStatus } from '../../types/session-temp-folder.js';
@@ -1427,12 +1427,14 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
     ipcRenderer.invoke('factory:force-close', id, discardWork),
   /** The close checklist (read-only); pass sequenceId to judge one sequence. */
   factoryCloseCheck: (id: string, sequenceId?: string): Promise<CloseReadiness> => ipcRenderer.invoke('factory:close-check', id, sequenceId),
-  /** Remove a sequence from a factory: refused with the failing checks unless factoryCloseCheck(id, sequenceId) passes; closes its sequence manager, keeps its plans. */
   factoryCreateBranch: (dirPath: string, name: string): Promise<string> => ipcRenderer.invoke('factory:create-branch', dirPath, name),
   factoryAddSequence: (id: string, sequenceId: string): Promise<{ ok: true; factoryId: string; sequenceId: string; added: boolean }> =>
     ipcRenderer.invoke('factory:add-sequence', id, sequenceId),
-  factoryRemoveSequence: (id: string, sequenceId: string): Promise<{ ok: true; factoryId: string; sequenceId: string; closedSessionIds: string[]; leftBehind: string[]; notes: string[] }> =>
-    ipcRenderer.invoke('factory:remove-sequence', id, sequenceId),
+  /** What removing a sequence stops, for the question on its band's X. */
+  factoryRemoveSequenceQuestion: (id: string, sequenceId: string): Promise<SequenceRemovalQuestion> => ipcRenderer.invoke('factory:remove-sequence-question', id, sequenceId),
+  /** Remove a sequence, busy or not. `told` is what the question named; anything else found now returns the question again. */
+  factoryRemoveSequence: (id: string, sequenceId: string, told: SequenceRemovalTold): Promise<SequenceRemovalResult> =>
+    ipcRenderer.invoke('factory:remove-sequence', id, sequenceId, told),
   factorySetPaused: (factoryId: string, paused: boolean): Promise<Factory> => ipcRenderer.invoke('factory:set-paused', factoryId, paused),
   factoryAttach: (sessionId: string, factoryId: string): Promise<{ ok: true; sessionId: string; factoryId: string }> => ipcRenderer.invoke('factory:attach', sessionId, factoryId),
   onFactoryChanged: (callback: (status: FactoryStatus) => void) => {
