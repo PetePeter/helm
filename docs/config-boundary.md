@@ -90,7 +90,7 @@ Seed stubs shipped in `src/config/`:
 
 | File | Purpose |
 |---|---|
-| `settings.yaml` | App settings |
+| `settings.yaml` | App settings. Names no [trash folder](trash-folder.md): that stays off until the user chooses one |
 | `sessions.yaml` | Empty session list |
 | `cli-types.yaml` | Default CLI types — Claude Code, Codex, GitHub Copilot CLI, cmd |
 | `scheduled-tasks.yaml` | Empty scheduled-task list |

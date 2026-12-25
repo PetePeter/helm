@@ -503,7 +503,8 @@ sequenceDiagram
   whenever a factory member session closes. A directory under the root that `git worktree list`
   does not list and no live session works in is an orphan: an EMPTY one is deleted, one with content
   is moved to `<repo>.helm-worktrees-quarantine/<name>-<timestamp>` and never deleted by Helm, so
-  retained evidence survives for the user to review and delete. Project directory entries under the
+  retained evidence survives for the user to review and delete. The exception is a worktree Helm had
+  checked and could not delete: with a [trash folder](trash-folder.md) set, it goes there. Project directory entries under the
   root whose folder is gone are dropped (entries elsewhere, e.g. an offline drive, are left alone).
   `factory_reconcile {factoryId}` (user or factory manager) runs the same pass on demand and lists
   the registered worktrees and the session in each. Managers never clean these up by hand.

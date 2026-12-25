@@ -89,6 +89,9 @@ export function renderRoleStart(input: RoleContextInput): string {
   return lines.join('\n');
 }
 
+/** Added to the role text while a trash folder is set (docs/trash-folder.md). */
+export const TRASH_ROLE_LINE = 'Trash folder: worktrees stay Helm\'s job, never move one there yourself. Helm moves a worktree there only when it checked that nothing in it is lost and cannot delete it; every other leftover still goes to the quarantine folder.';
+
 /** One line per prompt, in the style of the [HELM_MISSION] reminder. */
 export function renderRolePrompt(input: RoleContextInput): string {
   const { role, factory, parent, plan } = input;

@@ -54,6 +54,7 @@ import { setupConfigHandlers } from './config-handlers.js';
 import { setupToolsHandlers } from './tools-handlers.js';
 import { setupKeyboardHandlers } from './keyboard-handlers.js';
 import { setupSystemHandlers, cleanupWorkTempFiles } from './system-handlers.js';
+import { createTrashFolder, setupTrashFolderHandlers } from './trash-folder-handlers.js';
 import { setupUpdateHandlers } from './update-handlers.js';
 import { setupAdminVoiceSurface } from './voice-handlers.js';
 import { createBroadcastServices, setupBroadcastHandlers } from './broadcast-handlers.js';
@@ -219,6 +220,8 @@ export function registerIPCHandlers(
   const userProfileStore = new UserProfileStore(configLoader.getGlobalConfigDir());
   const profileComposition = new ProfileRuntimeComposition({ configLoader, userProfileStore, ptyManager });
   const registry = profileComposition.registry;
+  /** One per machine, whatever the profile. */
+  const trashFolder = createTrashFolder(configLoader, () => registry.all().flatMap(runtime => runtime.projectStore.list()));
   /** A factory session's role context (null for interactive ones): the one role lookup. */
   const roleContextOf = (session: SessionInfo) => {
     const owner = registry.findSessionOwner(session.id);
@@ -283,6 +286,7 @@ export function registerIPCHandlers(
   helmControlService.setMqttTriggerManager(adminRuntime.mqttTriggerManager);
   helmControlService.setRoleManager(adminRuntime.roleManager);
   helmControlService.setFactoryManager(adminRuntime.factoryManager);
+  helmControlService.setTrashFolder(trashFolder);
   // The phone's upload reassembler (protocol 4): slots opened by the gated
   // session_artifact_attachment_add, filled by binary blob records, committed
   // by session_artifact_attachment_commit into the SAME managed storage the
@@ -533,6 +537,7 @@ export function registerIPCHandlers(
   setupToolsHandlers(configLoader);
   setupKeyboardHandlers(keyboard);
   setupSystemHandlers(dirname ?? process.cwd());
+  setupTrashFolderHandlers(configLoader, trashFolder);
   setupUpdateHandlers({
     tempDir: getTempDir(dirname ?? process.cwd()),
     modeStore: configLoader,
@@ -660,6 +665,7 @@ export function registerIPCHandlers(
     profiles: () => registry.all(),
     hasPty: sessionId => ptyManager.has(sessionId),
     startup: options.sessionTempStartup,
+    trash: trashFolder,
   });
   const recycleBinPurgeMaintenance = new RecycleBinPurgeMaintenance({
     chatJournal: mobileChatJournal,
@@ -890,6 +896,7 @@ export function registerIPCHandlers(
     },
     getRoleContext: roleContextOf,
     getSessionTempDir: findSessionTempDir,
+    getTrashFolder: () => trashFolder.promptPath(),
     getHookInjectionOverrides: () => configLoader.getHookInjectionOverrides(),
     getDisabledHookInjections: (session) =>
       registry.getRequiredRuntime(session.userProfileId ?? '1').configLoader.getCliTypeEntry(session.cliType)?.disabledHookInjections ?? [],
@@ -1220,6 +1227,7 @@ export function registerIPCHandlers(
       tempDir: getTempDir(dirname ?? process.cwd()),
       remoteServiceForRuntime,
       currentPeerLinkManager: () => fleetController?.currentLinkManager() ?? null,
+      trashFolder,
       hooksInstalledFor: runtime => createHooksInstalledFn(
         cliTypeId => runtime.configLoader.getCliTypeEntry(cliTypeId),
         hooks => readHookIntegrationStatus(hooks, hookDeps),

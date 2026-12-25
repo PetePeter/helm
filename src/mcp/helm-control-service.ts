@@ -51,6 +51,7 @@ import { applyKeepWarmChange } from '../session/factory-keep-warm.js';
 import { FACTORY_POOL_ROLES, type FactoryContextLimits, type FactoryPoolRole, type FactoryToolPools } from '../types/factory.js';
 import type { Factory, FactoryStatus, FactorySummary, HuddleRecord, QuotaAccountView, RoleDefinition, RoleUsage } from '../types/factory.js';
 import { quotaCapVerdict } from '../session/quota-cap.js';
+import type { TrashFolder } from '../session/trash-folder.js';
 import { HelmFactoryService, type FactoryMergeResult, type FactorySyncResult, type FactorySpawnParams, type FactorySpawnResult } from './services/helm-factory-service.js';
 import type { HuddleDeclineGround, HuddleRequestInput } from '../session/huddle-requests.js';
 import { UNTRUSTED_PAYLOAD_NOTE } from '../session/mqtt-trigger.js';
@@ -339,6 +340,8 @@ export interface SessionInfoResponse {
   your_eta: SessionEta | null;
   /** The caller's measured model context, when its session is known. */
   context?: SessionContextSize;
+  /** The user's folder for what cannot be deleted, and how to use it. Absent when none is set. */
+  trash_folder?: string;
   helm_workflow: string;
   chat: string;
   artifact_viewer: string;
@@ -445,6 +448,12 @@ export class HelmControlService extends EventEmitter {
   private quotaLedger: () => import('../session/quota-ledger.js').QuotaLedger | null = () => null;
   private factoryManager: FactoryManager | null = null;
   private readonly factoryService: HelmFactoryService;
+  private trashFolder: TrashFolder | null = null;
+
+  /** Wire the machine's trash folder (docs/trash-folder.md). */
+  setTrashFolder(trash: TrashFolder): void {
+    this.trashFolder = trash;
+  }
 
   /** How long factory_merge waits for an active child to go idle (tests shorten it). */
   setFactoryMergeIdleWait(ms: number): void {
@@ -580,6 +589,7 @@ export class HelmControlService extends EventEmitter {
       isShellBare: sessionId => ptyManager.isShellBare(sessionId),
       removedSession: sessionId => this.removedSessionRecord(sessionId),
       quotaLedger: () => this.quotaLedger(),
+      trash: () => this.trashFolder,
       providerFor: cliTypeId => {
         const entry = configLoader.getCliTypeEntry(cliTypeId);
         // A Helm-hosted tool has no CLI to hook, whatever it is named.
@@ -2721,7 +2731,7 @@ export class HelmControlService extends EventEmitter {
     const context = authContext?.sessionId
       ? this.sessionService.getSessionContextSize(authContext.sessionId)
       : undefined;
-    return getSessionInfo(this.sessionManager, authContext, context);
+    return getSessionInfo(this.sessionManager, authContext, context, this.trashFolder?.promptPath());
   }
 
   /** Current context size with its alert level, shared by row summaries and session info. */

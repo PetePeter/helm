@@ -401,6 +401,8 @@ export interface SettingsConfig {
   escProtectionEnabled: boolean;
   /** Self-update: 'auto' checks GitHub at launch, 'manual' only on "Check now". */
   updateCheck?: UpdateCheckMode;
+  /** The user's folder for what cannot be deleted (docs/trash-folder.md). Absent means off. */
+  trashFolder?: string;
   sidebar?: SidebarPrefs;
   /** Grid window bounds and terminal font, keyed by monitor (`WxH@scale`). */
   gridWindows?: Record<string, GridMonitorPrefs>;
@@ -988,6 +990,20 @@ export class ConfigLoader {
   setUpdateCheckMode(mode: UpdateCheckMode): void {
     this.ensureLoaded();
     this.settings!.updateCheck = mode;
+    this.saveSettings();
+  }
+
+  /** Undefined when off. Saved only after TrashFolder.check. */
+  getTrashFolder(): string | undefined {
+    this.ensureLoaded();
+    const saved: unknown = this.settings!.trashFolder;
+    return typeof saved === 'string' && saved.trim() ? saved : undefined;
+  }
+
+  setTrashFolder(path: string | undefined): void {
+    this.ensureLoaded();
+    if (path) this.settings!.trashFolder = path;
+    else delete this.settings!.trashFolder;
     this.saveSettings();
   }
 

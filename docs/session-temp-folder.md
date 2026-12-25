@@ -57,7 +57,8 @@ and reviewers get it the same way. The text is the **Session temp folder** injec
 
 The folder is then renamed to `.trash-<uuid>` in the same step, so no session can start in between, and removed in the
 background. Links and junctions are removed themselves, never followed. While a process has a file open, Windows refuses
-the rename and the folder stays whole. Helm tries again for about 40 seconds, then again every hour while it runs (not once it has seen another Helm on the same data), and at the next start. It never
+the rename and the folder stays whole. Helm tries again for about 40 seconds, then again every hour while it runs (not once it has seen another Helm on the same data), and at the next start.
+With a [trash folder](trash-folder.md) set, a renamed folder that still cannot be deleted after the first tries is moved there. Helm never
 stops a process for it, and the purge of the session's other data does not wait.
 
 ### The start-up sweep

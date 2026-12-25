@@ -39,6 +39,7 @@ export interface ProfileRuntimeMcpOptions {
   remoteServiceForRuntime: (runtime: ProfileRuntime) => RemoteService;
   currentPeerLinkManager: () => PeerLinkManager | null;
   restoreRecycleBinEntry: RecycleBinRestorer;
+  trashFolder: import('../session/trash-folder.js').TrashFolder;
   /** Per profile: are a CLI type's hooks installed (the factory-role gate). */
   hooksInstalledFor: (runtime: ProfileRuntime) => (cliTypeId: string) => Promise<boolean>;
 }
@@ -89,6 +90,7 @@ export function createProfileRuntimeMcpServiceSet(
   service.setRoleManager(runtime.roleManager);
   service.setQuotaLedger(() => options.composition.quotaLedgers.get(runtime.userProfileId) ?? null);
   service.setFactoryManager(runtime.factoryManager);
+  service.setTrashFolder(options.trashFolder);
   service.setHooksInstalled(options.hooksInstalledFor(runtime));
   service.setRecycleBinService(runtime.recycleBinManager, runtime.userProfileId, options.restoreRecycleBinEntry);
   service.setMemoryManager(runtime.memoryManager, runtime.memoryAttachmentManager, runtime.artifactTempRegistry, runtime.notePool);

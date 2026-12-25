@@ -41,6 +41,15 @@ export const HOOK_INJECTION_DEFINITIONS = [
       '[HELM_TMP] Put scratch files in this session\'s own temp folder: "{{path}}" (HELM_TMP, when set, names the same folder). Not in the project, a drive root or another temp folder. Helm deletes it after the session is closed and has left the recycle bin. Anything worth keeping, or meant for another session, goes in the repo, an artifact or a plan attachment.',
   },
   {
+    id: 'trashFolder',
+    label: 'Trash folder',
+    group: 'Session start',
+    description:
+      'The folder for what may be deleted but cannot be. Left out when none is set in Settings. Value: {{path}}.',
+    defaultTemplate:
+      '[HELM_TRASH] Trash folder on this PC: "{{path}}". Something you are allowed to delete but cannot (in use, access denied)? Move it there under a new unique name; never overwrite. Remove links and junctions themselves first, never what they point to. The user empties it without looking: never move there what you were not allowed to delete, or what may hold work.',
+  },
+  {
     id: 'workingPlan',
     label: 'Working plan',
     group: 'Session start',

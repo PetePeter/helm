@@ -33,7 +33,8 @@ import { HuddleRequests } from '../../session/huddle-requests.js';
 import { HuddleLeadWatch } from '../../session/huddle-lead-watch.js';
 import { dropJoinedBranch, leftLeadWorktree, moveLeadBranch, nextLead, nextLeadText, uncommittedIn } from '../../session/huddle-handover.js';
 import { existsSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
+import type { TrashApproval, TrashFolder } from '../../session/trash-folder.js';
 import { KeyedMutex } from '../../session/keyed-mutex.js';
 import { deriveRoleEnforcement, ownsWorktree, recordedEnforcement, roleEnforcementWarning } from '../../session/role-enforcement.js';
 import type { HookProvider } from '../../session/hooks/hook-normaliser.js';
@@ -138,6 +139,8 @@ export interface FactoryServiceDeps {
   isShellBare: (sessionId: string) => Promise<boolean>;
   /** What the recycle bin kept of a closed session: the handle a retry needs once the session row is gone. */
   removedSession?: (sessionId: string) => RemovedSessionRecord | null;
+  /** The user's folder for what cannot be deleted (docs/trash-folder.md); null when this process has none. */
+  trash?: () => Pick<TrashFolder, 'approve' | 'move'> | null;
   now?: () => number;
 }
 
@@ -183,6 +186,7 @@ function describeReconcile(r: FactoryReconcileResult): string {
   const parts = [
     r.removed.length && `removed ${r.removed.length} empty leftover(s)`,
     r.quarantined.length && `quarantined ${r.quarantined.map(q => `${q.from} -> ${q.to}`).join(', ')} (review, then delete)`,
+    r.trashed?.length && `moved to the trash folder ${r.trashed.map(t => `${t.from} -> ${t.to}`).join(', ')}`,
     r.held.length && `still held, retrying: ${r.held.join(', ')}`,
     r.prunedDirEntries.length && `dropped ${r.prunedDirEntries.length} missing directory entr${r.prunedDirEntries.length === 1 ? 'y' : 'ies'}`,
     r.branches.deleted.length && `deleted leftover branch(es) ${r.branches.deleted.map(b => `${b.branch} (was ${b.tip.slice(0, 8)})`).join(', ')}`,
@@ -316,8 +320,13 @@ export class HelmFactoryService {
   private sweeps: Promise<void> = Promise.resolve();
 
   /** Settles once every background sweep has finished (tests remove their repositories after it). */
-  whenSwept(): Promise<void> {
-    return this.sweeps;
+  async whenSwept(): Promise<void> {
+    // A retry can add a sweep while this waits: only an unchanged chain is finished.
+    for (let seen: Promise<void> | null = null; seen !== this.sweeps;) {
+      seen = this.sweeps;
+      await seen;
+      await this.trashCopies;
+    }
   }
 
   /**
@@ -338,6 +347,70 @@ export class HelmFactoryService {
    * restart nothing proves the check, so such a directory is quarantined instead.
    */
   private readonly startedRemovals = new Set<string>();
+
+  /**
+   * Worktrees Helm may delete and that hold nothing to keep: landed with no uncommitted or untracked file,
+   * or discarded by the user. Only these ever go to the trash folder, which the user empties without
+   * looking. Each with the files it held at that check: a leftover can be held for hours, and a file saved in
+   * it since then was never checked. In memory, like startedRemovals: after a restart such a leftover goes
+   * to the quarantine.
+   */
+  private readonly dueWorktrees = new Map<string, TrashApproval>();
+  /** Copies to a trash folder on another drive, outside the repository lock: they can take minutes. */
+  private trashCopies: Promise<void> = Promise.resolve();
+
+  private static dueKey(dir: string): string {
+    return process.platform === 'win32' ? resolve(dir).toLowerCase() : resolve(dir);
+  }
+
+  /** Without an approval (no trash folder, or its files could not be read) a leftover goes to the quarantine. */
+  private markDue(dir: string, approved: TrashApproval | null | undefined): void {
+    if (approved) this.dueWorktrees.set(HelmFactoryService.dueKey(dir), approved);
+    else this.dueWorktrees.delete(HelmFactoryService.dueKey(dir));
+  }
+
+  /** Remove a worktree; one that is due and still cannot be deleted after all tries goes to the trash folder. */
+  private async removeOrTrash(projectDir: string, dir: string, force: boolean): Promise<'removed' | 'absent' | { trashed: string }> {
+    try {
+      return await factoryGit.removeWorktreeWhenFree(projectDir, dir, { force });
+    } catch (error) {
+      // While git still lists it, git refused: that is no leftover.
+      if (await factoryGit.worktreeRegistered(projectDir, dir)) this.dueWorktrees.delete(HelmFactoryService.dueKey(dir));
+      if (!factoryGit.hasContent(dir)) throw error;
+      const trashed = await this.moveDue(projectDir, dir).catch(() => null);
+      if (!trashed) throw error;
+      return { trashed };
+    } finally {
+      if (!existsSync(dir)) this.dueWorktrees.delete(HelmFactoryService.dueKey(dir));
+    }
+  }
+
+  /** Move a due worktree to the trash folder and say where it is. Null: not due (any more), or no usable trash folder. Throws while it is held. */
+  private async moveDue(projectDir: string, dir: string): Promise<string | null> {
+    const trash = this.deps.trash?.();
+    const approved = this.dueWorktrees.get(HelmFactoryService.dueKey(dir));
+    if (!trash || !approved) return null;
+    const label = `${basename(projectDir)} ${basename(dir)}`;
+    const result = await trash.move(dir, label, { copy: false, approved });
+    if ('to' in result) return result.to;
+    if ('unusable' in result) return null;
+    if ('changed' in result) {
+      logger.warn(`[Factory] ${dir} is not moved to the trash folder: ${result.changed} is new or changed since Helm checked it`);
+      this.dueWorktrees.delete(HelmFactoryService.dueKey(dir));
+      this.startedRemovals.delete(dir); // nor may a later cleanup delete it unchecked
+      return null;
+    }
+    if ('failed' in result) throw new Error(result.failed);
+    // The rename proves that nothing holds it and frees its name; a copy that fails leaves it there.
+    const waiting = factoryGit.quarantineDir(projectDir, dir);
+    this.trashCopies = this.trashCopies.then(async () => {
+      const copied = this.disposed ? { failed: 'Helm is closing' } : await trash.move(waiting, label, { approved });
+      if ('to' in copied) return;
+      const why = 'unusable' in copied ? copied.unusable : 'changed' in copied ? `${copied.changed} is new or changed` : 'failed' in copied ? copied.failed : 'it was not copied';
+      logger.warn(`[Factory] ${waiting} was not copied to the trash folder: ${why}. It stays there and Helm does not try again: delete it by hand`);
+    });
+    return `${waiting} (Helm now copies it to the trash folder on another drive; if that fails it stays here, and the log says why)`;
+  }
 
   /** Stop pending leftover retries. */
   dispose(): void {
@@ -383,7 +456,10 @@ export class HelmFactoryService {
     const sessions = this.deps.sessionManager.getAllSessions();
     const result = await factoryGit.reconcileWorktreeDirs(projectDir, {
       inUse: dir => sessions.some(s => !!s.workingDir && factoryGit.samePath(s.workingDir, dir)),
+      moveDue: dir => this.moveDue(projectDir, dir),
     });
+    // A name can be used again: a mark must not outlive its directory.
+    for (const dir of this.dueWorktrees.keys()) if (!existsSync(dir)) this.dueWorktrees.delete(dir);
     const root = factoryGit.worktreeRoot(projectDir);
     const store = this.deps.projectStore;
     const stale = (store?.getById(projectId)?.alternatePaths ?? [])
@@ -770,6 +846,7 @@ export class HelmFactoryService {
     const usual = factoryGit.worktreePathFor(projectDir, branch);
     const path = kept && !factoryGit.samePath(kept.path, usual) ? kept.path : usual;
     const { reused } = await this.inRepo(projectDir, () => factoryGit.createWorktree({ repoDir: projectDir, baseBranch: home.branch, branch, path }));
+    this.dueWorktrees.delete(HelmFactoryService.dueKey(path));
     this.startedRemovals.delete(path); // a new worktree under an old name has passed no check
     if (reused) logger.info(`[Factory] ${factory.name}: reusing kept branch ${branch} at ${path}`);
     let sessionId: string | undefined;
@@ -1261,9 +1338,11 @@ export class HelmFactoryService {
   private async leaveOldWorktree(factory: Factory, projectDir: string, dir: string): Promise<string> {
     const step = await attempt('remove worktree', async () => {
       if (this.deps.sessionManager.getAllSessions().some(s => !!s.workingDir && factoryGit.samePath(s.workingDir, dir))) return `The old lead's folder ${dir} is kept: another session works in it.`;
+      const approved = await this.deps.trash?.()?.approve(dir);
       const uncommitted = await uncommittedIn(dir);
       if (uncommitted.length) return `The old lead left uncommitted work in ${dir}, which is kept and is not in the branch: ${factoryGit.describePaths(uncommitted)}. Look at it, and copy over what the plan needs.`;
-      await factoryGit.removeWorktreeWhenFree(projectDir, dir, { force: true });
+      this.markDue(dir, approved);
+      await this.removeOrTrash(projectDir, dir, true);
       this.deps.projectStore?.removeDirectory(factory.projectId, dir);
       this.deps.projectStore?.save();
       return '';
@@ -1306,16 +1385,22 @@ export class HelmFactoryService {
         if (!moved) throw new Error(`kept: git no longer lists ${dir}, so its files cannot be checked, and it could not be moved to the quarantine (in use, or held by a process)`);
         return `git no longer lists ${dir}, so its files could not be checked: moved to ${moved.to} (review, then delete)`;
       }
+      const approved = registered && existsSync(dir) ? await this.deps.trash?.()?.approve(dir) : null;
       const force = existsSync(dir) && await factoryGit.branchExists(projectDir, branch)
         && await (empty ? empty() : factoryGit.isLanded(projectDir, branch, into)) && (!registered || !(await factoryGit.hasTrackedChanges(dir)));
       const dropped = force && registered ? await factoryGit.untrackedPaths(dir, { ignored: true }) : [];
       // Asked again: the session was still alive, and could write files, when cleanup first looked.
       const refusal = empty && registered && existsSync(dir) ? await joinedWorktreeRefusal(dir) : null;
       if (refusal) throw new Error(`kept: ${refusal}`);
-      if (force && registered) this.startedRemovals.add(dir);
-      let outcome: 'removed' | 'absent';
+      if (force && registered) {
+        this.startedRemovals.add(dir);
+        // Files that were never committed are dropped by a delete, but never put where the user does not look.
+        const due = existsSync(dir) && !(await factoryGit.untrackedPaths(dir)).length;
+        this.markDue(dir, due ? approved : null);
+      }
+      let outcome: 'removed' | 'absent' | { trashed: string };
       try {
-        outcome = await factoryGit.removeWorktreeWhenFree(projectDir, dir, { force });
+        outcome = await this.removeOrTrash(projectDir, dir, force);
       } finally {
         // Gone, or git never let go of it: the next removal checks again.
         if (!existsSync(dir) || await factoryGit.worktreeRegistered(projectDir, dir)) this.startedRemovals.delete(dir);
@@ -1323,6 +1408,7 @@ export class HelmFactoryService {
       this.deps.projectStore?.removeDirectory(projectId, dir);
       this.deps.projectStore?.save();
       if (outcome === 'absent') return `${dir} was already removed`;
+      if (typeof outcome === 'object') return `${dir} could not be deleted: moved to ${outcome.trashed}`;
       return dropped.length ? `${dir} (dropped untracked/ignored: ${factoryGit.describePaths(dropped)})` : dir;
     }));
     steps.push(await attempt('delete branch', async () => {
@@ -1897,7 +1983,10 @@ export class HelmFactoryService {
     if (options.discardWork && projectDir) {
       await this.inRepo(projectDir, async () => {
         for (const path of facts.worktrees) {
-          try { await factoryGit.removeWorktreeWhenFree(projectDir, path, { force: true }); } catch (error) { leftBehind.push(`${path}: ${error instanceof Error ? error.message : error}`); }
+          try {
+            this.markDue(path, await this.deps.trash?.()?.approve(path)); // the user chose to discard it
+            await this.removeOrTrash(projectDir, path, true);
+          } catch (error) { leftBehind.push(`${path}: ${error instanceof Error ? error.message : error}`); }
         }
         const branches = new Set([...facts.unmergedBranches, ...members.map(m => m.factoryBranch).filter((b): b is string => !!b && b !== factory.targetBranch)]);
         for (const branch of branches) {

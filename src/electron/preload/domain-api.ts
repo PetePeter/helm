@@ -485,6 +485,14 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   configSetWorkspaceLayout: (layout: unknown) =>
     ipcRenderer.invoke('config:setWorkspaceLayout', layout),
 
+  /** The folder for what cannot be deleted; null when off (docs/trash-folder.md). */
+  configGetTrashFolder: (): Promise<string | null> => ipcRenderer.invoke('config:getTrashFolder'),
+  /** Main shows the picker, checks the choice and saves it. `path` is what is set afterwards. Admin only. */
+  configChooseTrashFolder: (): Promise<{ success: boolean; path: string | null; error?: string }> =>
+    ipcRenderer.invoke('config:chooseTrashFolder'),
+  configClearTrashFolder: (): Promise<{ success: boolean; path: string | null; error?: string }> =>
+    ipcRenderer.invoke('config:clearTrashFolder'),
+  configOpenTrashFolder: (): Promise<{ success: boolean; error?: string }> => ipcRenderer.invoke('config:openTrashFolder'),
   configGetEditorPrefs: () => ipcRenderer.invoke('config:getEditorPrefs') as Promise<{
     contextEditorHeight?: number;
     planEditorHeight?: number;

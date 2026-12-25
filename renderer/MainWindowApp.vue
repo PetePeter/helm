@@ -110,6 +110,7 @@ import ChipbarActionsTab from './components/settings/pages/ChipbarActionsTab.vue
 import McpTab from './components/settings/pages/McpTab.vue';
 import PeersTab from './components/settings/pages/PeersTab.vue';
 import VoiceTab from './components/settings/pages/VoiceTab.vue';
+import TrashFolderTab from './components/settings/pages/TrashFolderTab.vue';
 import UpdatesTab from './components/settings/pages/UpdatesTab.vue';
 import OperatorTab from './components/settings/pages/OperatorTab.vue';
 import MqttTab from './components/settings/pages/MqttTab.vue';
@@ -1266,6 +1267,9 @@ onUnmounted(() => {
               />
               <CliIntegrationsTab
                 v-else-if="activeTab === 'cli-integrations'"
+              />
+              <TrashFolderTab
+                v-else-if="activeTab === 'trash-folder'"
               />
               <UpdatesTab
                 v-else-if="activeTab === 'updates'"

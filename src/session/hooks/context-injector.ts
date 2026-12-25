@@ -40,7 +40,7 @@
 
 import { isAbsolute, resolve } from 'node:path';
 import type { SessionInfo, SessionMission } from '../../types/session.js';
-import { escalationOf, renderRolePrompt, renderRoleStart, type RoleContextInput } from './role-context.js';
+import { escalationOf, renderRolePrompt, renderRoleStart, TRASH_ROLE_LINE, type RoleContextInput } from './role-context.js';
 import { encodeAdditionalContext, encodeStopBlock } from './hook-encoder.js';
 import type { HookEvent } from './hook-normaliser.js';
 import { touchedFiles } from './hook-tool-input.js';
@@ -152,6 +152,8 @@ export interface ContextInjectorDeps {
   getRoleContext?(session: SessionInfo): RoleContextInput | null;
   /** The session's own temp folder, or null when it is not there (docs/session-temp-folder.md). */
   getSessionTempDir?(sessionId: string): string | null;
+  /** The user's trash folder, made safe for a prompt; null when none is set (docs/trash-folder.md). */
+  getTrashFolder?(): string | null;
   /** Injection ids the session's CLI type has switched off (cli-types.yaml disabledHookInjections). */
   getDisabledHookInjections?(session: SessionInfo): readonly string[];
 }
@@ -423,11 +425,14 @@ export class ContextInjector {
     if (instructions) parts.push(truncate(instructions, TOTAL_CAP_CHARS));
     // A factory session's role: brief and place in the tree, again after every compaction and clear.
     // It is the session's whole job, so like a manifesto it is reserved space, never cut.
-    const roleText = roleContext ? renderRoleStart(roleContext) : '';
+    const trashPath = this.deps.getTrashFolder?.();
+    const trashText = trashPath ? this.injection(session, 'trashFolder', { path: trashPath }).trim() : '';
+    const roleText = roleContext ? [renderRoleStart(roleContext), trashText && TRASH_ROLE_LINE].filter(Boolean).join('\n') : '';
     if (roleText) parts.push(roleText);
     const tempDir = this.deps.getSessionTempDir?.(session.id);
     const tempText = tempDir ? this.injection(session, 'sessionTemp', { path: tempDir }).trim() : '';
     if (tempText) parts.push(tempText);
+    if (trashText) parts.push(trashText);
     const formattedManifesto = formatManifestoContext(this.deps.getManifestos?.(session.id) ?? []);
     const manifestoContext = formattedManifesto ? this.injection(session, 'manifestoContext', { content: formattedManifesto }) : '';
     const plan = this.deps.getClaimedPlan(session.id);
@@ -489,9 +494,9 @@ export class ContextInjector {
       : '';
     if (persistentPart) parts.unshift(persistentPart);
     const kept = parts.filter(Boolean);
-    // Persistent context (manifesto and pending handover), the role block and the temp folder
-    // note get their own budget, leaving the ordinary allowance intact for other context sources.
-    const protectedLength = persistentPart.length + (persistentPart ? 1 : 0) + (roleText ? roleText.length + 1 : 0) + (tempText ? tempText.length + 1 : 0);
+    // Persistent context (manifesto and pending handover), the role block and the two folder
+    // notes get their own budget, leaving the ordinary allowance intact for other context sources.
+    const protectedLength = persistentPart.length + (persistentPart ? 1 : 0) + (roleText ? roleText.length + 1 : 0) + (tempText ? tempText.length + 1 : 0) + (trashText ? trashText.length + 1 : 0);
     // Select exactly the same prefix before spending the separate handover budget.
     const selected = cappedParts(kept, protectedLength + TOTAL_CAP_CHARS);
     let planHandoverInserted = false;

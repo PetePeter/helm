@@ -109,6 +109,7 @@ const mockConfigLoader = {
       usagePerCooccurrence: 1.0,
       usageMax: 2.0,
     }),
+    getTrashFolder: () => undefined,
     getHookInjectionOverrides: vi.fn().mockReturnValue({}),
 };
 
@@ -230,6 +231,7 @@ vi.mock('../src/mcp/helm-control-service.js', () => ({
     this.setRoleManager = vi.fn();
     this.setHooksInstalled = vi.fn();
     this.setFactoryManager = vi.fn();
+    this.setTrashFolder = vi.fn();
     this.setArtifactUploadService = vi.fn();
     this.setMemoryManager = vi.fn();
     this.setPlanChat = vi.fn();

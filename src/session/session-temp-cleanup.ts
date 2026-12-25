@@ -11,6 +11,7 @@ import { lstat, readdir, realpath, rmdir, unlink } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { logger } from '../utils/logger.js';
+import type { TrashFolder } from './trash-folder.js';
 import type { SessionManager } from './manager.js';
 import type { RecycleBinManager } from './recycle-bin-manager.js';
 import { getSessionTempRoot, isSessionTempDirInUse, sessionTempPath } from './session-temp-dir.js';
@@ -29,6 +30,8 @@ export interface SessionTempCleanupOptions {
   /** What was read at start-up; without it there is no sweep. */
   startup?: SessionTempStartup | null;
   retryDelaysMs?: readonly number[];
+  /** Where a folder goes that is due and still cannot be deleted after the retries (docs/trash-folder.md). */
+  trash?: Pick<TrashFolder, 'move'>;
 }
 
 type Claim = { trash: string } | 'nothing' | 'refused' | 'busy';
@@ -158,6 +161,8 @@ export class SessionTempCleanup {
       return lastError === undefined;
     });
     if (done) return;
+    const root = this.disposed ? null : realRoot();
+    if (root && this.options.trash && 'to' in await this.options.trash.move(join(root, name), 'session temp')) return;
     this.lockedTrash.add(name);
     logger.info(`[SessionTemp] ${name} is not fully deleted; left for a later try: ${lastError ?? 'Helm is closing'}`);
   }

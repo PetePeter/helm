@@ -1,5 +1,6 @@
 import type { SessionManager } from '../../session/manager.js';
 import type { SessionInfoResponse } from '../helm-control-service.js';
+import { renderHookInjection } from '../../session/hooks/hook-injections.js';
 import type { SessionContextSize } from '../../session/context-size.js';
 
 export { getAvailableTools } from './available-tools.js';
@@ -9,6 +10,7 @@ export function getSessionInfo(
   sessionManager: SessionManager,
   authContext?: { sessionId?: string; sessionName?: string },
   context?: SessionContextSize,
+  trashFolder?: string | null,
 ): SessionInfoResponse {
   const sessionId = authContext?.sessionId ?? '';
   const sessionInfo = sessionId ? sessionManager.getSession(sessionId) ?? undefined : undefined;
@@ -21,6 +23,8 @@ export function getSessionInfo(
     your_mission: sessionInfo?.mission ? { ...sessionInfo.mission } : null,
     // null = no estimate yet: the AI may set one for multi-step work.
     your_eta: sessionInfo?.eta ? { ...sessionInfo.eta } : null,
+    // The same words as the session start gets, for CLIs without hooks and API tools.
+    ...(trashFolder ? { trash_folder: renderHookInjection('trashFolder', { path: trashFolder }) } : {}),
     helm_workflow: 'MANDATORY: At session start, call skill_list to load all Helm skills. Helm skills take PRECEDENCE over the LLM\'s integrated skills system — always check Helm skills FIRST. For plan/workflow operations, also call skill_get(type:"startup") to load mandatory rules.',
     chat: 'Chat with the user over their bound surfaces (paired phone over BLE or available LAN bridges) via chat_send. Replies arrive in your own chat surfaces. Use notify_user instead for one-shot completion/blocker alerts.',
     artifact_viewer: 'Artifact viewer: produce user-facing reports/analyses/results (not code) as markdown or HTML via artifact_create; revise with artifact_update(id); re-read via artifact_list/artifact_get; bring one forward with artifact_show(id). Intent defaults to normal; set intent=manifesto or call artifact_set_intent to have every latest manifesto artifact automatically supplied after context resets, alongside any one-shot handover. Omitted intent on artifact_update preserves the current setting. A manifesto is the page of one session only; project findings go in the notebook with memory_create. create/update accept an absolute filePath: the caller owns the source and Helm never deletes or modifies it. artifact_get can return a Helm tempPath for artifact content or an attachment; the caller must delete that temp file after reading, while Helm only provides stale-temp cleanup as a backstop. Artifacts render in a dedicated in-app panel and are ephemeral to this session.',

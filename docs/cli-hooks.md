@@ -325,7 +325,7 @@ nothing) is the common case by design:
   [software-factory.md](software-factory.md#folder-trust-for-new-worktrees).
 - **SessionStart** — any pending one-shot handover (with persistent manifesto context, when present)
   comes first, followed by the **Session instructions** injection (standing rules for every hooked
-  session; default `Call session_info…`), where its [temp folder](session-temp-folder.md) is, the session's claimed plan, and its mission, out-of-band
+  session; default `Call session_info…`), where its [temp folder](session-temp-folder.md) and the [trash folder](trash-folder.md) are, the session's claimed plan, and its mission, out-of-band
   at startup and again after compaction or clear.
   Session instructions replace the per-CLI `initialPrompt` for hooked CLIs: one editable place instead
   of a copy per CLI type, and no text typed into the PTY 2s after spawn. Hookless CLI types (local

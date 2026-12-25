@@ -393,11 +393,21 @@ export function quarantineRoot(repoDir: string): string {
   return `${worktreeRoot(repoDir)}-quarantine`;
 }
 
+/** Move a leftover directory to the quarantine root. Throws while a process holds it. */
+export function quarantineDir(repoDir: string, dir: string, now: Date = new Date()): string {
+  const to = join(quarantineRoot(repoDir), `${basename(dir)}-${now.toISOString().replace(/[:.]/g, '-')}`);
+  mkdirSync(dirname(to), { recursive: true });
+  renameSync(dir, to);
+  return to;
+}
+
 export interface WorktreeReconcile {
   /** Empty leftovers deleted. */
   removed: string[];
   /** Leftovers with content moved to the quarantine root (`files`: top-level entries kept). */
   quarantined: { from: string; to: string; files: string[] }[];
+  /** Leftovers known to be safe to delete, moved by `moveDue`. Absent when there were none. */
+  trashed?: { from: string; to: string }[];
   /** Leftovers a process still holds; the caller may retry shortly. */
   held: string[];
 }
@@ -407,15 +417,16 @@ export interface WorktreeReconcile {
  * does not list, and that no live session works in (`inUse`), is an orphan (UAT U20, and the
  * non-empty leftovers a merge or crash strands). An EMPTY orphan is deleted; one with content is
  * MOVED to the quarantine root, never deleted, so retained evidence survives for the user to review.
+ * `moveDue` is asked first: it moves a leftover that is known to be safe to delete to the user's trash
+ * folder and returns where, returns null for any other, and throws while it cannot be moved.
  * Registered worktrees and in-use directories are never touched. Must run inside the repo lock.
  */
-export async function reconcileWorktreeDirs(repoDir: string, options: { inUse?: (dir: string) => boolean; now?: () => Date } = {}): Promise<WorktreeReconcile> {
+export async function reconcileWorktreeDirs(repoDir: string, options: { inUse?: (dir: string) => boolean; now?: () => Date; moveDue?: (dir: string) => Promise<string | null> } = {}): Promise<WorktreeReconcile> {
   const root = worktreeRoot(repoDir);
   const result: WorktreeReconcile = { removed: [], quarantined: [], held: [] };
   if (!existsSync(root)) return result;
   await pruneWorktrees(repoDir).catch(() => undefined); // registrations whose directory is gone
   const registered = new Set(await registeredWorktrees(repoDir));
-  const stamp = (options.now?.() ?? new Date()).toISOString().replace(/[:.]/g, '-');
   for (const entry of readdirSync(root, { withFileTypes: true })) {
     const dir = join(root, entry.name);
     if (!entry.isDirectory() || registered.has(normalize(dir)) || options.inUse?.(dir)) continue;
@@ -427,10 +438,9 @@ export async function reconcileWorktreeDirs(repoDir: string, options: { inUse?: 
         continue;
       }
       if (linkedToLiveAdmin(dir)) continue; // git still knows it under another spelling of the path: never move it
-      const to = join(quarantineRoot(repoDir), `${entry.name}-${stamp}`);
-      mkdirSync(dirname(to), { recursive: true });
-      renameSync(dir, to);
-      result.quarantined.push({ from: dir, to, files });
+      const trashed = await options.moveDue?.(dir);
+      if (trashed) (result.trashed ??= []).push({ from: dir, to: trashed });
+      else result.quarantined.push({ from: dir, to: quarantineDir(repoDir, dir, options.now?.()), files });
     } catch {
       if (existsSync(dir)) result.held.push(dir); // still held by a process that is exiting
     }
