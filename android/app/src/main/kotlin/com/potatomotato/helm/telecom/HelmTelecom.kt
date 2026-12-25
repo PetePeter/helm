@@ -3,7 +3,9 @@ package com.potatomotato.helm.telecom
 import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.content.Context
+import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.telecom.PhoneAccount
 import android.telecom.PhoneAccountHandle
@@ -22,7 +24,9 @@ import com.potatomotato.helm.voice.CallRefusal
  * is arbitrated by the system. The audio stays ours (VoiceCallService).
  *
  * There is no call outside Telecom: one it refuses does not happen, so mute and
- * hang-up from the car never meet a call they cannot reach.
+ * hang-up from the car never meet a call they cannot reach. The one exception is
+ * a device without phone hardware, whose account Telecom never takes: its calls
+ * are [DirectCalls]. [HelmCalls] decides that from the device, never from a refusal.
  */
 object HelmTelecom {
     private const val TAG = "HelmTelecom"
@@ -59,6 +63,21 @@ object HelmTelecom {
         )
         return handle
     }
+
+    /** Registers Helm's account and asks whether Telecom took it; null where Android cannot say. */
+    fun registered(context: Context): Boolean? {
+        // Newer Android has no Telecom service at all on some devices.
+        val telecom = context.getSystemService(TelecomManager::class.java) ?: return false
+        return try {
+            isRegistered(telecom, account(context, telecom))
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "Telecom took no account: ${error.javaClass.simpleName}")
+            false
+        }
+    }
+
+    private fun isRegistered(telecom: TelecomManager, account: PhoneAccountHandle): Boolean? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) account in telecom.ownSelfManagedPhoneAccounts else null
 
     private fun address(sessionId: String): Uri = Uri.fromParts(SCHEME, sessionId, null)
 
@@ -104,7 +123,10 @@ object HelmTelecom {
             val telecom = context.getSystemService(TelecomManager::class.java)
             val account = account(context, telecom)
             if (busy || !telecom.isOutgoingCallPermitted(account)) {
-                CallRefusal.Busy
+                telecomRefusal(
+                    ownCall = busy,
+                    otherCall = context.getSystemService(AudioManager::class.java).inSomeCall,
+                )
             } else {
                 pending = answer
                 telecom.placeCall(

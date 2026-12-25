@@ -23,7 +23,7 @@ import com.potatomotato.helm.ui.operator.OperatorKey
 import com.potatomotato.helm.MainActivity
 import com.potatomotato.helm.R
 import com.potatomotato.helm.link.HelmPairing
-import com.potatomotato.helm.telecom.HelmTelecom
+import com.potatomotato.helm.telecom.HelmCalls
 import com.potatomotato.helm.log.HelmLog
 import com.potatomotato.helm.notify.PttPrompt
 import kotlinx.coroutines.CoroutineScope
@@ -40,17 +40,24 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
+/** What the user is told when a call was refused. */
+internal val CallRefusal.messageRes: Int
+    get() = when (this) {
+        CallRefusal.Busy -> R.string.call_refused_busy
+        CallRefusal.Unavailable -> R.string.call_refused_unavailable
+    }
+
 /**
  * VoiceCallService — holds a "Call Helm" call through screen-off.
  *
  * A `microphone` foreground service, because a call that dies when the screen
  * sleeps is not a call. The audio side is the phone-call shape: the mode is
- * MODE_IN_COMMUNICATION for the call's lifetime (and restored after), focus is
- * Telecom's (the call is a Telecom call), and Telecom owns the route. The
+ * MODE_IN_COMMUNICATION for the call's lifetime (and restored after); focus and
+ * route belong to the call system ([HelmCalls]): Telecom, or DirectCalls on a tablet. The
  * microphone is [VoskCallMic], one stream open for the whole call.
  *
  * Wiring only. What the call does is [CallController]; the active route comes
- * from Telecom; what counts as a reply is [CallFeed].
+ * from the call system; what counts as a reply is [CallFeed].
  */
 class VoiceCallService : Service() {
 
@@ -149,6 +156,7 @@ class VoiceCallService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var audio: AudioManager
+    private val calls by lazy { HelmCalls.of(this) }
     /** The live call, or null. */
     private var controller: CallController? = null
 
@@ -197,7 +205,7 @@ class VoiceCallService : Service() {
     /** Keep the call on [wantedRoute]: the user's pick, else the sensor's. */
     private fun followRoute() {
         if (!active) return
-        wantedRoute(chosenRoute, near, routes)?.takeIf { it != route }?.let(HelmTelecom::setAudioRoute)
+        wantedRoute(chosenRoute, near, routes)?.takeIf { it != route }?.let(calls::setAudioRoute)
     }
 
     /** Tapping the picked route again hands it back to automatic. */
@@ -252,6 +260,8 @@ class VoiceCallService : Service() {
                 startForegroundWith(target)
             } catch (refused: SecurityException) {
                 HelmLog.w(HelmLog.UI, "call refused: Helm not in the foreground (${refused.message})")
+                // An answered ring is a system call already, and no call of ours will end it.
+                if (call == null && intent.getStringExtra(EXTRA_OPENING) != null) calls.end()
                 if (call == null) stopSelf()
                 return START_NOT_STICKY
             }
@@ -337,8 +347,8 @@ class VoiceCallService : Service() {
                 call.hangUp()
             }
         }
-        HelmTelecom.onAudioState = call::syncMute
-        HelmTelecom.onRouteState = { current, available ->
+        calls.onAudioState = call::syncMute
+        calls.onRouteState = { current, available ->
             route = current
             routes = available
             publish()
@@ -366,15 +376,17 @@ class VoiceCallService : Service() {
     private fun line(target: String) = object : CallLine {
         override fun place(answer: (ready: Boolean) -> Unit): CallRefusal? {
             val name = HelmPairing.client.sessions.state.find(target)?.name.orEmpty()
-            return HelmTelecom.place(this@VoiceCallService, target, name) { created ->
+            return calls.place(target, name) { created ->
                 if (created) takeAudio()
                 answer(created)
             }
         }
 
-        override fun active() = HelmTelecom.active()
+        override fun active() {
+            calls.active()
+        }
 
-        override fun end() = HelmTelecom.end()
+        override fun end() = calls.end()
     }
 
     private val micSwitch = object : MicSwitch {
@@ -436,8 +448,8 @@ class VoiceCallService : Service() {
     }
 
     private fun endCurrent() {
-        HelmTelecom.onAudioState = null
-        HelmTelecom.onRouteState = null
+        calls.onAudioState = null
+        calls.onRouteState = null
         job?.cancel()
         job = null
         feedJob?.cancel()
@@ -453,7 +465,7 @@ class VoiceCallService : Service() {
     }
 
     /**
-     * The call's audio mode. Telecom owns routing and focus for the call, so
+     * The call's audio mode. The call system owns routing and focus, so
      * this service does not request a second focus. A phone call
      * taking over reaches us as Telecom ending ours (HelmConnection.onDisconnect).
      */
@@ -461,7 +473,7 @@ class VoiceCallService : Service() {
         active = true
         savedMode = audio.mode
         audio.mode = AudioManager.MODE_IN_COMMUNICATION
-        HelmTelecom.publishAudioRoute()
+        calls.publishAudioRoute()
     }
 
     /**
@@ -490,12 +502,6 @@ class VoiceCallService : Service() {
         val target = targetId ?: return
         _call.value = Call(target, state, route, routes, routeAuto = chosenRoute == null)
     }
-
-    private val CallRefusal.messageRes: Int
-        get() = when (this) {
-            CallRefusal.Busy -> R.string.call_refused_busy
-            CallRefusal.Unavailable -> R.string.call_refused_unavailable
-        }
 
     private fun startForegroundWith(target: String?) {
         val name = target?.let { HelmPairing.client.sessions.state.find(it)?.name ?: it }.orEmpty()

@@ -305,13 +305,42 @@ Why each rule exists:
   can never flip it. Nothing is sent while muted, a muted user never interrupts,
   and the switch is handed back as it was found when the call ends. A headset
   that mutes inside itself tells the phone nothing: Helm just hears silence.
-- **Every call is a system call** (`CallLine` → `HelmTelecom`). A call the user
+- **On a phone, every call is a system call** (`CallLine` → `HelmCalls` → `HelmTelecom`). A call the user
   starts is placed with Telecom first and opens the mic only once Telecom has
   created it; a refusal (`CallRefusal.Busy` — another call is up — or
   `Unavailable`) ends it before any audio is taken, with a toast saying why.
+  Telecom only says "no", also for an account it never took, so `telecomRefusal`
+  says "another call" only when there is one.
   There is no call outside Telecom, so the car's mute and hang-up always reach it.
+  The one exception is a device without phone hardware, next section.
 - **Send failures are spoken** ("That did not send.") and the call keeps going.
 - **A mic that cannot run** (no recorder, no model) ends the call with an error.
+
+## Calls without phone hardware — `DirectCalls`
+
+A Wi-Fi tablet must be able to call too, but Android's Telecom ignores the phone
+account of a device that is not voice capable (seen on Android 10), and refuses
+every call after that. There, and only there, Helm holds the call itself.
+
+- **Chosen by the device, never by a refusal** (`HelmCalls`, `callsUseTelecom`),
+  once per app run. Voice capable: always Telecom. Not voice capable: Telecom only
+  if Android 13+ confirms that it registered Helm's account. A phone's real "busy"
+  can therefore never become a call the car cannot reach.
+- **What `DirectCalls` does in Telecom's place:** one call at a time; the ring
+  notification with its 30 s limit, Answer and Decline; audio focus; the route.
+  Another app's call (the audio mode is not normal) is `Busy`, a refused focus
+  `Unavailable`, also when a ring is answered: then the ring is over and no
+  microphone opens.
+- **Route** (`TabletCallAudio`): Bluetooth, then a wired headset, then the speaker;
+  a headset connected mid-call takes the call. The earpiece is never offered: some
+  tablets report one they do not have, and the call would be silent.
+- **Losing the audio focus for good ends the call.** A passing loss (another app's
+  ring) does not.
+- **A lost link ends the call** once it has been down for 30 s. Only here; on a
+  phone a call outlives a lost link, and a failed send is spoken.
+- **Everything is given back in `end()`**, whichever way the call ends.
+- **Not there:** headset and car buttons do not answer, mute or hang up. They
+  reach a call through Telecom.
 
 ## The call mic — `VoskCallMic`
 
@@ -340,10 +369,10 @@ lifetime it:
 
 - sets `AudioManager.MODE_IN_COMMUNICATION` and restores the previous mode on end
   (only if the call actually began — a service that never began touches nothing);
-- requests no audio focus of its own: every call is a Telecom call, Telecom
+- requests no audio focus of its own: on a phone every call is a Telecom call, Telecom
   holds the call focus for it, and a second request for the same call is always
   refused. A GSM call taking over ends ours through Telecom
-  (`HelmConnection.onDisconnect`);
+  (`HelmConnection.onDisconnect`). Without phone hardware `DirectCalls` holds focus and route;
 - requests routes through its self-managed Telecom `Connection` (legacy route
   API through Android 13, call endpoints on Android 14+), and marks only the
   route Telecom confirms as active. The recorder and voice share that route;
@@ -634,7 +663,10 @@ sequenceDiagram
   MainActivity accept path. The system call ends with ours and times out with
   the notification (30 s, missed). A ring Telecom refuses (a phone call is up,
   no permission) does not ring: it lands as an ordinary alert, and being
-  unanswered it still gets Helm's one retry.
+  unanswered it still gets Helm's one retry. A ring answered without the microphone
+  permission opens the thread and ends the call (`answerRing`): no call service
+  starts then, and a call left up would make every later one "busy". A tablet
+  without phone hardware rings through `DirectCalls`, with the same notification.
 - **Opens speaking.** Within a breath of Answer the phone says "Hi, it's Helm.
   I have a message about <reason>. Is now a good time?" (`RingGreeting`, spoken
   via `CallController.start(opening)` with the mic already open). The user's

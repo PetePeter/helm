@@ -1,10 +1,11 @@
 package com.potatomotato.helm.voice
 
 /**
- * Android's call system (Telecom), as one call needs it. Every Helm call is
- * registered there, so the car, a headset and the system treat it as a call:
- * they can hang it up and mute it, and a real phone call is arbitrated against
- * it. A port, so [CallController]'s rules run in a JVM test.
+ * Android's call system (Telecom), as one call needs it. Every Helm call on a
+ * phone is registered there, so the car, a headset and the system treat it as a
+ * call: they can hang it up and mute it, and a real phone call is arbitrated
+ * against it. A tablet without phone hardware has telecom/DirectCalls instead.
+ * A port, so [CallController]'s rules run in a JVM test.
  */
 interface CallLine {
     /**

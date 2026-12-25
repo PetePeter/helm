@@ -12,7 +12,7 @@ import android.media.RingtoneManager
 import android.util.Log
 import com.potatomotato.helm.MainActivity
 import com.potatomotato.helm.R
-import com.potatomotato.helm.telecom.HelmTelecom
+import com.potatomotato.helm.telecom.HelmCalls
 import com.potatomotato.helm.voice.VoiceCallService
 import com.potatomotato.helm.wire.MobileRecord
 
@@ -20,9 +20,9 @@ import com.potatomotato.helm.wire.MobileRecord
  * A session calling the user: a `kind: "ring"` chat record raised as an
  * incoming call rather than a shade row.
  *
- * The ring is a Telecom call ([HelmTelecom]) so the car and headset can answer
- * it; this CALL notification is its incoming UI. A ring Telecom refuses does
- * not ring. It stops on its own after [RING_TIMEOUT_MS].
+ * The ring is a Telecom call (on a tablet Helm's own, see [HelmCalls]) so the car
+ * and headset can answer it; this CALL notification is its incoming UI. A ring
+ * that is refused does not ring. It stops on its own after [RING_TIMEOUT_MS].
  *
  * Accept opens [MainActivity] with [EXTRA_ACCEPT_SESSION]; starting the
  * microphone service from a visible activity is always permitted, from a
@@ -58,7 +58,7 @@ class IncomingRing(private val context: Context) {
     fun ring(record: MobileRecord.Chat, refused: () -> Unit): Boolean {
         if (record.sessionId.isBlank()) return true
         if (VoiceCallService.call.value != null) return false
-        return HelmTelecom.offer(context, record.sessionId, record.sessionName, record.text, refused)
+        return HelmCalls.of(context).offer(record.sessionId, record.sessionName, record.text, refused)
     }
 
     /** The incoming-call UI: Telecom asks for it (self-managed calls draw their own). */
@@ -129,7 +129,7 @@ class IncomingRing(private val context: Context) {
 
         private const val CHANNEL_ID = "helm_ring"
         private const val NOTIFICATION_ID = 3
-        private const val RING_TIMEOUT_MS = 30_000L
+        internal const val RING_TIMEOUT_MS = 30_000L
         private const val RING_ACTION = "com.potatomotato.helm.action.RING"
         private const val REQUEST_OPEN = 7101
         private const val REQUEST_FULL_SCREEN = 7102
@@ -144,6 +144,6 @@ class RingDeclineReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         IncomingRing.dismiss(context)
         // A real incoming call must be told too, or the car keeps ringing.
-        HelmTelecom.reject()
+        HelmCalls.of(context).reject()
     }
 }
