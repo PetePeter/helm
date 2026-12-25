@@ -196,13 +196,15 @@ export function setupPtyHandlers(
       }
       if (inputOrigin === 'user') {
         unsentInput.typed(sessionId, data);
-        // Return to the desktop channel when the user types in terminal.
         const session = sessionManager.getSession(sessionId);
-        if (session?.interactionChannel === 'remote') {
+        // A terminal that got the focus or answered a query is not the user typing.
+        const typedByUser = !isTerminalReport(data);
+        // Return to the desktop channel when the user types in terminal.
+        if (session?.interactionChannel === 'remote' && typedByUser) {
           sessionManager.updateSession(sessionId, { interactionChannel: 'desktop' });
         }
-        // The user typing into an operator-started session takes it over; a terminal that got the focus does not.
-        if (session?.reportsTo && !isTerminalReport(data)) sessionManager.updateSession(sessionId, { reportsTo: undefined });
+        // The user typing into an operator-started session takes it over.
+        if (session?.reportsTo && typedByUser) sessionManager.updateSession(sessionId, { reportsTo: undefined });
         // Enter submits a prompt: a hookless session's timer restarts here.
         // A frozen session dropped the keys, so no prompt was submitted.
         if (session && !session.frozen && data.includes('\r')) {

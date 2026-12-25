@@ -127,6 +127,31 @@ describe('pty:write input origin', () => {
     expect(onPtyInput).toHaveBeenCalledWith('s1', 'typed');
   });
 
+  // Regression: clicking a terminal took a conversation held on the phone back to the desktop.
+  it.each([
+    ['a focus report', '\x1b[I'],
+    ['a mouse report', '\x1b[<0;12;5M'],
+    ['a colour answer', '\x1b]11;rgb:1e1e/1e1e/1e1e\x07'],
+  ])('keeps remote affinity for %s the terminal sends by itself', async (_name, data) => {
+    const { ptyManager, sessionManager } = setup();
+
+    await handlers.get('pty:write')?.({}, 's1', data);
+
+    expect(ptyManager.write).toHaveBeenCalledWith('s1', data, 'input');
+    expect(sessionManager.getSession('s1').interactionChannel).toBe('remote');
+  });
+
+  it.each([
+    ['a paste', '\x1b[200~pasted\x1b[201~'],
+    ['a key next to a report', '\x1b[Ia'],
+  ])('clears remote affinity for %s', async (_name, data) => {
+    const { sessionManager } = setup();
+
+    await handlers.get('pty:write')?.({}, 's1', data);
+
+    expect(sessionManager.getSession('s1').interactionChannel).toBe('desktop');
+  });
+
   it('Enter typed by the user restarts the session timer; plain typing and programmatic writes do not', async () => {
     const { sessionManager } = setup();
     const stamped = () => sessionManager.updateSession.mock.calls.filter(([, patch]) => 'lastPromptAt' in patch);

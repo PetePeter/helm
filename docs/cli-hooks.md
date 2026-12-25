@@ -918,7 +918,8 @@ reset to shipped defaults.
 A phone message over BLE/LAN sets the target session's `interactionChannel`
 to `'remote'` in `mobile-chat-bridge.ts` (`markChannelAffinity`), only on the
 transition. G2's "deny while the user is away from the desk" policy keys on
-that value.
+that value. Typing or pasting in the desktop terminal sets it back to
+`'desktop'`; a terminal's own reports, such as the one for a click, do not.
 
 ## Modules
 

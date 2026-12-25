@@ -307,7 +307,8 @@ that is the accepted cost of not silently losing the head of a message to a fres
 Bytes that originate in main — MCP, pattern-matcher send-text — must move the dots too
 (invariant 8). Scroll writes pass `'scroll'` and are exempt: a scrollback redraw is not new work.
 The IPC handler keeps only the user-origin concerns, the `interactionChannel`
-switch and the `onPtyInput` hook.
+switch and the `onPtyInput` hook. What a terminal sends by itself (focus and mouse reports, query
+answers; `isTerminalReport`) does not switch the channel.
 
 **Verification.** After delivery, `verifyDeliveryAfterDelay` polls the terminal tail's `lastOutputAt`.
 One advance means the CLI emitted something (usually the echo); a second advance means it moved past
