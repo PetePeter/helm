@@ -79,6 +79,7 @@ describe('cliThreadId persistence', () => {
 });
 
 describe('{cliThreadId} resume resolution', () => {
+  let dir: string;
   let sessionManager: InstanceType<typeof SessionManager>;
   let rawCommands: Array<string | undefined>;
   const ptyManager = {
@@ -99,12 +100,16 @@ describe('{cliThreadId} resume resolution', () => {
   };
 
   beforeEach(() => {
+    // A real temp path: when Vitest is started with a lower-case drive letter the persistence mock
+    // does not apply, and the manager really writes this file.
+    dir = mkdtempSync(join(tmpdir(), 'helm-thread-'));
     persisted = [];
     rawCommands = [];
     const projectStore = new ProjectStore();
     projectStore.resolveForPath(process.cwd());
-    sessionManager = new SessionManager({ userProfileId: '1', sessionsFile: 'unused-in-memory-sessions.yaml', projectStore });
+    sessionManager = new SessionManager({ userProfileId: '1', sessionsFile: join(dir, 'sessions.yaml'), projectStore });
   });
+  afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
 
   const resume = (resumeThreadId?: string): string | undefined => {
     spawnConfiguredSession({
