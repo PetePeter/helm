@@ -254,6 +254,18 @@ describe('what the item tells', () => {
     useLlmNotificationsStore().dismissSession('w3');
   });
 
+  it('names the worker at an open prompt, only while it is open', async () => {
+    const blocked = (blockedOn?: 'choice-prompt') => {
+      state.sessions = state.sessions.map(session => session.id === 'w2' ? { ...session, blockedOn } : session);
+    };
+    blocked('choice-prompt');
+    wrapper = mountList();
+    expect(wrapper.findAll('.huddle-card__alert').map(alert => alert.text())).toEqual(['⏳ Waiting: Name w2']);
+    blocked();
+    await wrapper.setProps({ groups: sessionsState.groups } as never);
+    expect(wrapper.findAll('.huddle-card__alert')).toEqual([]);
+  });
+
   it('tells workers with Helm\'s own long names apart', () => {
     state.sessions = state.sessions.map(session => session.id === 'w1' ? { ...session, name: 'P-7 Fix the link' }
       : session.id === 'w2' ? { ...session, name: 'P-7 Fix the link (huddle 2)' } : session);

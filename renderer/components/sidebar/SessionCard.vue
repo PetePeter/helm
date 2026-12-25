@@ -64,7 +64,7 @@ export interface SessionCardSession {
   remote?: { peerId: string; sessionId: string };
   locked?: boolean;
   /** The CLI waits on a startup choice: the row reads Waiting whatever its pipeline state. */
-  blockedOn?: 'startup-prompt';
+  blockedOn?: 'startup-prompt' | 'choice-prompt';
   /** No input reaches it; drives the ❄ toggle's on state and the hatched row. */
   frozen?: boolean;
   /** Epoch ms of the last prompt (timer tooltip, cache fade). */

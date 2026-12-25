@@ -42,6 +42,7 @@ import type { PlanStatus, PlanTransition } from '../types/plan.js';
 import { EtaTracker } from '../session/eta-tracker.js';
 import { PatternMatcher } from '../session/pattern-matcher.js';
 import { StartupPromptWatcher } from '../session/startup-prompt-watcher.js';
+import { ChoicePromptWatcher, writeStartupMark } from '../session/choice-prompt-watcher.js';
 import { awaitsHookReady } from '../session/hooks/hooked-sessions.js';
 import { launchesPlainShell } from '../session/startup-prompt-gate.js';
 import { MqttTriggerManager } from '../session/mqtt-trigger-manager.js';
@@ -306,7 +307,7 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
   const startupPromptWatcher = new StartupPromptWatcher({
     // `startupPrompts: []` is the user's off switch; a CLI type without rules is still watched.
     getPrompts: cliType => configLoader.getCliTypeEntry(cliType)?.startupPrompts?.length === 0 ? null : configLoader.getStartupPrompts(cliType),
-    updateSession: (sessionId, updates) => sessionManager.updateSession(sessionId, updates),
+    updateSession: (sessionId, updates) => writeStartupMark(sessionManager, sessionId, updates.blockedOn),
     readScreen: sessionId => ptyManager.getTerminalViewport(sessionId),
     hasCliExited: sessionId => ptyManager.hasCliLeftShell(sessionId),
     awaitsReady: (sessionId) => {
@@ -319,6 +320,11 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
       return !!(session && configLoader.getCliTypeEntry(session.cliType)?.provider) || !launchesPlainShell(ptyManager.getLaunchCommand(sessionId));
     },
     isPasteEnabled: sessionId => ptyManager.isBracketedPasteEnabled(sessionId),
+  });
+  const choicePromptWatcher = new ChoicePromptWatcher({
+    sessions: sessionManager,
+    readScreen: sessionId => ptyManager.getTerminalViewport(sessionId),
+    hasCliExited: sessionId => ptyManager.hasCliLeftShell(sessionId),
   });
 
   return {
@@ -359,6 +365,7 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     planHistory,
     patternMatcher,
     startupPromptWatcher,
+    choicePromptWatcher,
     dispose: () => {
       scheduledTaskManager.stop();
       mqttTriggerManager.stop();
@@ -369,6 +376,7 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
       sessionManager.off('sessions:restored', startReturningNotes);
       patternMatcher.dispose();
       startupPromptWatcher.dispose();
+      choicePromptWatcher.dispose();
       timeTracker.flush();
       planNotes.dispose();
       planChat.dispose();

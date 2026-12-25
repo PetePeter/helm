@@ -33,6 +33,7 @@ import type { TodoManager } from './todo-manager.js';
 import type { UserTaskManager } from './user-task-manager.js';
 import type { PatternMatcher } from './pattern-matcher.js';
 import type { StartupPromptWatcher } from './startup-prompt-watcher.js';
+import type { ChoicePromptWatcher } from './choice-prompt-watcher.js';
 
 /** One user's long-lived, profile-owned manager container. */
 export interface ProfileRuntime {
@@ -73,5 +74,6 @@ export interface ProfileRuntime {
   readonly planHistory: PlanHistory;
   readonly patternMatcher: PatternMatcher;
   readonly startupPromptWatcher: StartupPromptWatcher;
+  readonly choicePromptWatcher: ChoicePromptWatcher;
   dispose(): void;
 }

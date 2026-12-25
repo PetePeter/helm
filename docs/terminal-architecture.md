@@ -376,6 +376,15 @@ up or dropped is posted once to the session's chat with its full text. A session
 with the recipient, the reason and the start of the text; a dropped notice is only logged. When the prompt opens between the text and its Enter, and stays open to the limit, the text
 is left in the input box and the error says so. API tools are not checked: they ask nothing on screen.
 
+**Shown as waiting.** `ChoicePromptWatcher` (`src/session/choice-prompt-watcher.ts`) marks such a session
+`blockedOn: 'choice-prompt'`, which the session list, a huddle's item and chat, and the phone show as waiting. It is
+display only: deliveries go by the screen and by `'startup-prompt'`, never by this value. It reads the screen after
+output, at most once a second per session, or four times while it is marked (about 0.1 ms each at 120x40, 0.3 ms at
+220x90), and not at all while the session is silent. The mark is set when two reads a second apart show the same options, and ends after two reads
+250 ms apart without a prompt, so a half-drawn frame changes nothing. A start-up mark wins, and neither watcher clears
+the other's. Freezing, restarting or closing the session ends the mark; after a thaw the screen is read again. A CLI
+killed at its prompt prints nothing, so its mark stays until the next output.
+
 Known limits: a question without an option list, or with text below its key hints, is not recognised.
 A numbered draft in the input box can look like a prompt, which is why every wait has a limit. A screen
 that cannot be read counts as no prompt. A key that opens a prompt itself can still be followed by the implied Enter,

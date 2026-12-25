@@ -69,9 +69,9 @@ describe('SessionList navigation anchors', () => {
   });
 });
 
-describe('SessionCard on a startup choice', () => {
-  it('reads Waiting while the CLI waits for an answer, although its pipeline state is idle', async () => {
-    const session = { id: 's1', name: 'worker', cliType: 'claude-code', blockedOn: 'startup-prompt' };
+describe('SessionCard on an open choice', () => {
+  it.each(['startup-prompt', 'choice-prompt'])('reads Waiting at a %s, although its pipeline state is idle', async (blockedOn) => {
+    const session = { id: 's1', name: 'worker', cliType: 'claude-code', blockedOn };
     const w = mount(SessionCard, { props: cardProps({ session }) });
     expect(w.find('[title="⏳ Waiting"]').exists()).toBe(true);
     await w.setProps({ session: { ...session, blockedOn: undefined } } as never);

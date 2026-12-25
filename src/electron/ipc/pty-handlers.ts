@@ -291,6 +291,7 @@ export function setupPtyHandlers(
       if (cliType) sessionPatternMatcher.processOutput(sessionId, cliType, data);
     }
     owner?.startupPromptWatcher.processOutput(sessionId, data);
+    owner?.choicePromptWatcher.processOutput(sessionId);
     trackTerminalTitle(ownerManager, sessionId, data);
 
     // Forward to renderer for xterm.js rendering

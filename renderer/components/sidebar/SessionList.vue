@@ -63,7 +63,7 @@ interface SessionListGroupSession {
   lastActiveAt?: number;
   createdByPeerId?: string;
   locked?: boolean;
-  blockedOn?: 'startup-prompt';
+  blockedOn?: 'startup-prompt' | 'choice-prompt';
   frozen?: boolean;
   lastPromptAt?: number;
   keepWarm?: boolean;

@@ -65,7 +65,7 @@ describe('pattern schedule events', () => {
     const stateDetector = Object.assign(new EventEmitter(), { markActive: vi.fn() });
     const registry = new ProfileRuntimeRegistry([{
       userProfileId: 'admin', sessionManager, patternMatcher,
-      startupPromptWatcher: { processOutput: vi.fn(), removeSession: vi.fn() }, timeTracker: { noteAiActivity: vi.fn() },
+      startupPromptWatcher: { processOutput: vi.fn(), removeSession: vi.fn() }, choicePromptWatcher: { processOutput: vi.fn() }, timeTracker: { noteAiActivity: vi.fn() },
     } as any], () => 'admin');
     setupPtyHandlers(ptyManager as any, stateDetector as any, sessionManager as any, new EventEmitter() as any, windowManager, undefined, undefined, undefined, patternMatcher as any, undefined, undefined, registry as any);
 
@@ -88,7 +88,7 @@ describe('pattern schedule events', () => {
     const stateDetector = Object.assign(new EventEmitter(), { markActive: vi.fn(), processOutput: vi.fn(), isHooked: () => false });
     const registry = new ProfileRuntimeRegistry([{
       userProfileId: 'admin', sessionManager, patternMatcher,
-      startupPromptWatcher: { processOutput: vi.fn(), removeSession: vi.fn() }, timeTracker: { noteAiActivity: vi.fn() },
+      startupPromptWatcher: { processOutput: vi.fn(), removeSession: vi.fn() }, choicePromptWatcher: { processOutput: vi.fn() }, timeTracker: { noteAiActivity: vi.fn() },
     } as any], () => 'admin');
     setupPtyHandlers(ptyManager as any, stateDetector as any, sessionManager as any, new EventEmitter() as any, windowManager, undefined, undefined, undefined, patternMatcher as any, undefined, undefined, registry as any);
 

@@ -143,7 +143,7 @@ fun SessionRow(
                     }
                     Text(
                         text = SessionRowText.detailLine(
-                            status = SessionRowText.subLine(
+                            status = if (session.awaitsAnswer) stringResource(R.string.plan_member_awaits_answer) else SessionRowText.subLine(
                                 activity = session.activity,
                                 cliTypeName = session.cliTypeName,
                                 // The age has its own column; repeating it here said it twice.
@@ -153,7 +153,7 @@ fun SessionRow(
                             branch = session.gitBranch?.let { stringResource(R.string.sessions_git_branch, it) },
                             mission = session.mission,
                         ),
-                        color = HelmColors.Faint,
+                        color = if (session.awaitsAnswer) HelmColors.CacheWarn else HelmColors.Faint,
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

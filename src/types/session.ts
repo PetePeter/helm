@@ -99,8 +99,11 @@ export interface SessionInfo {
   lastActiveAt?: number;
   /** Current activity dot level. Ephemeral — NOT persisted; kept in sync by the pty activity-change listener. */
   activityLevel?: ActivityLevel;
-  /** Runtime-only (never saved): the CLI sits on a startup choice, known or not, that someone must answer. */
-  blockedOn?: 'startup-prompt';
+  /**
+   * Runtime-only (never saved): the CLI sits on a choice someone must answer. 'startup-prompt' (known or not) also
+   * holds deliveries; 'choice-prompt', a prompt in the middle of work, is for display only.
+   */
+  blockedOn?: 'startup-prompt' | 'choice-prompt';
   /** BrowserWindow ID of the grid window that holds this session's terminal. Undefined means the main window. */
   windowId?: number;
   /** Whether the user last interacted remotely or at the desktop. Ephemeral — not persisted. */

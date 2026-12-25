@@ -75,6 +75,7 @@ class SessionRepositoryTest {
 
         assertEquals(listOf(SessionAlert.AwaitsAnswer, SessionAlert.Frozen), alerts(""""state":"waiting","frozen":true"""))
         assertEquals(listOf(SessionAlert.AwaitsAnswer), alerts(""""blockedOn":"startup-prompt""""))
+        assertEquals(listOf(SessionAlert.AwaitsAnswer), alerts(""""blockedOn":"choice-prompt""""))
         assertEquals(listOf(SessionAlert.OutOfQuota), alerts(spent))
         assertEquals(emptyList<SessionAlert>(), alerts(spent.replace("2000", "900").replace("500", "400")))
     }

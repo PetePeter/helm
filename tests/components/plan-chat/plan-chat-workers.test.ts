@@ -71,6 +71,19 @@ describe('workers in the conversation', () => {
     state.artifactCounts.clear();
   });
 
+  it('shows a worker at an open permission prompt as waiting, only while it is open', async () => {
+    await open();
+    const block = async (blockedOn?: 'choice-prompt') => {
+      state.sessions = state.sessions.map(session => session.id === 'b' ? { ...session, blockedOn } : session);
+      await flushPromises();
+    };
+    await block('choice-prompt');
+    expect(box('Beta').text()).toContain('⏳ Waiting');
+    expect(box('Alpha').text()).not.toContain('Waiting');
+    await block();
+    expect(box('Beta').text()).not.toContain('Waiting');
+  });
+
   it('shows which worker waits and which has messages of its own; answers on screen are read', async () => {
     state.sessionStates.set('b', 'waiting');
     await open();

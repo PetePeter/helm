@@ -398,13 +398,13 @@ describe('HelmSessionService session_list does not read transcripts on the call 
   });
 });
 
-describe('HelmSessionService startup choice', () => {
-  it('says while a session waits on one, and drops the field once it is answered', () => {
+describe('HelmSessionService open choice', () => {
+  it.each(['startup-prompt', 'choice-prompt'] as const)('says while a session waits on a %s, and drops the field once it is answered', (blockedOn) => {
     const sessions = new SessionManager();
     sessions.addSession({ id: 's1', name: 'A', cliType: 'claude-code', processId: 1 });
     const service = new HelmSessionService(sessions, makePtyManager() as any, makeConfigLoader() as any, makePlanManager() as any);
-    sessions.updateSession('s1', { blockedOn: 'startup-prompt' });
-    expect(service.getSession('s1')).toMatchObject({ blockedOn: 'startup-prompt' });
+    sessions.updateSession('s1', { blockedOn });
+    expect(service.getSession('s1')).toMatchObject({ blockedOn });
     sessions.updateSession('s1', { blockedOn: undefined });
     expect(service.getSession('s1')).not.toHaveProperty('blockedOn');
   });

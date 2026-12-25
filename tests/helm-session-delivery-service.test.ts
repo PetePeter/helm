@@ -456,6 +456,17 @@ describe('HelmSessionDeliveryService', () => {
       return deps;
     }
 
+    it("delivers to one marked 'choice-prompt' as to an unmarked one: only the screen decides there", async () => {
+      const sentWith = async (blockedOn?: string) => {
+        const { service, receiver, ptyManager } = makeDeps({ receiverSession: { ...makeSession({ name: 'worker-1' }), blockedOn } as ReturnType<typeof makeSession> });
+        const result = await service.sendTextToSession(receiver.id, 'start on P-1', from);
+        return { result, sent: ptyManager.deliverText.mock.calls.map((call: unknown[]) => String(call[1]).replace(/"timestamp":"[^"]*"/, '')) };
+      };
+      const marked = await sentWith('choice-prompt');
+      expect(marked.sent[0]).toContain('start on P-1');
+      expect(marked).toEqual(await sentWith());
+    });
+
     it('refuses a message: its Enter would answer the folder-trust prompt with "No, exit"', async () => {
       const { service, receiver, ptyManager } = onTrustPrompt();
       await expect(service.sendTextToSession(receiver.id, 'start on P-1', from)).rejects.toThrow(/worker-1 is showing a startup prompt.*answered first/);
