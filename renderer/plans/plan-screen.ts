@@ -1,4 +1,4 @@
-import { markRaw, reactive, watch } from 'vue';
+import { markRaw, reactive, toRaw, watch } from 'vue';
 import type { PlanDependency, PlanItem, PlanSequence } from '../../src/types/plan.js';
 import type { LayoutNode, LayoutResult } from './plan-layout.js';
 import { computeLayout } from './plan-layout.js';
@@ -177,34 +177,23 @@ function getSelectedItem(): PlanItem | null {
     : null;
 }
 
-function matchesFilters(item: PlanItem): boolean {
-  const { filters, attachmentHasAny } = planScreenState;
-
-  const typeKey: TypeFilterKey = item.type ?? 'untyped';
-  if (!matchesTriStateGroup(filters.types, typeKey)) return false;
-  if (!matchesTriStateGroup(filters.statuses, item.status)) return false;
-
-  const hasAtt = attachmentHasAny[item.id] ?? false;
-  if (!matchesTriStateGroup(filters.hasAttachment, hasAtt ? 'yes' : 'no')) return false;
-
-
-  return matchesTextFilter(item);
-}
-
-function matchesTextFilter(item: PlanItem): boolean {
+/**
+ * The plans the filters let through, and only the links between them. Runs over
+ * every plan on each reload, so it reads the filters off their raw objects: one
+ * reactive read per plan and filter costs more than the layout itself.
+ */
+function computeFilteredLayout(): LayoutResult {
+  const { types, statuses, hasAttachment } = toRaw(planScreenState.filters);
+  const attachments = toRaw(planScreenState.attachmentHasAny);
   const needle = planScreenState.textFilter.trim().toLowerCase();
-  if (!needle) return true;
-  return item.title.toLowerCase().includes(needle)
-    || (item.humanId?.toLowerCase().includes(needle) ?? false);
-}
-
-function getFilteredItems(): PlanItem[] {
-  return planScreenState.items.filter(matchesFilters);
-}
-
-function getFilteredDeps(allDeps: PlanDependency[]): PlanDependency[] {
-  const filteredIds = new Set(getFilteredItems().map(i => i.id));
-  return allDeps.filter(dep => filteredIds.has(dep.fromId) && filteredIds.has(dep.toId));
+  const matches = (item: PlanItem): boolean =>
+    matchesTriStateGroup(toRaw(types), item.type ?? 'untyped')
+    && matchesTriStateGroup(toRaw(statuses), item.status)
+    && matchesTriStateGroup(toRaw(hasAttachment), attachments[item.id] ? 'yes' : 'no')
+    && (!needle || item.title.toLowerCase().includes(needle) || (item.humanId?.toLowerCase().includes(needle) ?? false));
+  const items = planScreenState.items.filter(matches);
+  const ids = new Set(items.map((item) => item.id));
+  return computeLayout(items, planScreenState.deps.filter((dep) => ids.has(dep.fromId) && ids.has(dep.toId)));
 }
 
 export function computeConnectedPlanIds(rootId: string | null, deps: PlanDependency[]): Set<string> {
@@ -282,9 +271,7 @@ function setPlanData(
   planScreenState.deps = markRaw(deps);
   planScreenState.sequences = markRaw(sequences);
   refreshRelatedFocus();
-  const filteredItems = getFilteredItems();
-  const filteredDeps = getFilteredDeps(deps);
-  planScreenState.layout = computeLayout(filteredItems, filteredDeps);
+  planScreenState.layout = computeFilteredLayout();
 }
 
 function clearNotice(): void {
@@ -1096,9 +1083,7 @@ export function toggleHasAttachmentFilter(value: 'yes' | 'no'): void {
 }
 
 function refreshLayout(): void {
-  const filteredItems = getFilteredItems();
-  const filteredDeps = getFilteredDeps(planScreenState.deps);
-  planScreenState.layout = computeLayout(filteredItems, filteredDeps);
+  planScreenState.layout = computeFilteredLayout();
   syncSelection();
 }
 

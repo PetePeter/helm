@@ -6,6 +6,7 @@
 import { mount, flushPromises } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import PlanScreen from '../renderer/components/panels/PlanScreen.vue';
+import { planListState } from '../renderer/plans/plan-list-state.js';
 import type { PlanItem, PlanSequence } from '../src/types/plan.js';
 
 const item: PlanItem = {
@@ -48,6 +49,7 @@ function mountScreen(overrides?: Record<string, unknown>) {
 describe('PlanScreen sequence UX', () => {
   beforeEach(() => {
     (window as any).gamepadCli = {};
+    Object.assign(planListState, { dirPath: item.dirPath, view: 'canvas' });
   });
 
   it('emits assignSequence(null) when unlink icon is clicked', async () => {

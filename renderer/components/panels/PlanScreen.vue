@@ -136,13 +136,19 @@ const panStart = ref({ x: 0, y: 0, vbx: 0, vby: 0 });
 // Without ResizeObserver (jsdom) the pane is taken as a fixed 800x600.
 const paneObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(([entry]) => {
   const next = { w: entry.contentRect.width, h: entry.contentRect.height };
-  viewBox.value = resizeViewBox(viewBox.value, paneSize.value, next);
+  viewBox.value = resizeViewBox(viewBox.value, shownSize, next);
+  if (next.w && next.h) shownSize = next;
   paneSize.value = next;
 });
+// The last real size: the pane may be resized while the canvas is off screen.
+// Another folder's first view replaces the whole viewBox, so this never shapes it.
+let shownSize: PaneSize = { w: 0, h: 0 };
 const paneSize = ref<PaneSize>(paneObserver ? { w: 0, h: 0 } : { w: 800, h: 600 });
 watch(svgRef, (svg, old) => {
   if (old) paneObserver?.unobserve(old);
   if (svg) paneObserver?.observe(svg);
+  // Off screen the canvas has no size: its view is set and saved only while it is shown.
+  else if (paneObserver) paneSize.value = { w: 0, h: 0 };
 });
 
 function viewportKey(dirPath: string): string {
@@ -627,7 +633,7 @@ const sortedDirectories = computed(() => sortByName(props.directories ?? []));
     />
     <PlanArchiveView v-if="isArchiveView" :dir-path="dirPath" />
     <div
-      v-show="isCanvasView"
+      v-if="isCanvasView"
       ref="wrapperRef"
       class="plan-canvas"
       tabindex="0"

@@ -8,10 +8,11 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import type { PlanDependency, PlanItem, PlanSequence } from '../../../src/types/plan.js';
 import PlanListRow from './PlanListRow.vue';
+import { keepEqual } from '../../utils/keep-equal.js';
 import { usePanelResize } from '../../composables/usePanelResize.js';
 import { getPlanStatusColor } from '../../state-colors.js';
 import {
-  buildPlanGraph, chainOf, layoutFocus, sequenceOf, sequenceFoldKey, FOCUS_NODE_W, FOCUS_NODE_H, type SequenceInfo,
+  buildPlanGraph, buildPlanRow, chainOf, layoutFocus, sequenceOf, sequenceFoldKey, FOCUS_NODE_W, FOCUS_NODE_H, type PlanRow, type SequenceInfo,
 } from '../../plans/plan-list-model.js';
 import {
   expandAll, foldAll, listRows, navigatePlanList, planListState, setPlanListOption, toggleFold, type PlanListSource,
@@ -70,6 +71,21 @@ function rowClass(id: string): Record<string, boolean> {
   };
 }
 
+/**
+ * What each plan row draws, by plan id. Every reload brings new plan objects, so
+ * a row keeps its previous object while its content is equal: one changed plan
+ * redraws its own row and the rows naming it, not the whole list.
+ */
+const planRows = computed<Map<string, PlanRow>>((previous) => {
+  const next = new Map<string, PlanRow>();
+  for (const row of [...rows.value.outline, ...rows.value.status]) {
+    if (row.kind !== 'plan') continue;
+    const { id } = row.item;
+    next.set(id, buildPlanRow(graph.value, row, { rowClass: rowClass(id), selected: id === props.selectedId }));
+  }
+  return keepEqual(previous, next);
+});
+
 const seqOf = (id: string) => sequenceOf(graph.value, id);
 const labelOf = (id: string) => graph.value.byId.get(id)?.humanId ?? '';
 
@@ -77,6 +93,9 @@ function selectPlan(id: string): void {
   planListState.selectedSequenceId = null;
   emit('nodeClick', id);
 }
+// Named, not inline: an inline handler is a new prop for every row on every redraw.
+function editPlan(id: string): void { emit('editNode', id); }
+function togglePlanFold(id: string): void { toggleFold(id); }
 function selectSequence(id: string | undefined): void {
   if (!id) return;
   planListState.selectedSequenceId = planListState.selectedSequenceId === id ? null : id;
@@ -169,19 +188,9 @@ const focusedPlan = computed(() => props.selectedId ? graph.value.byId.get(props
             </div>
             <PlanListRow
               v-else
-              :item="row.item" :graph="graph" :row-class="rowClass(row.item.id)" :selected="row.item.id === selectedId"
-              :depth="row.depth" :expanded="row.foldable ? !row.folded : undefined"
-              @select="selectPlan" @edit="(id) => emit('editNode', id)"
-            >
-              <template #lead>
-                <button v-if="row.foldable" class="pl-fold" :aria-label="row.folded ? 'Unfold' : 'Fold'" @click.stop="toggleFold(row.key)">{{ row.folded ? '▸' : '▾' }}</button>
-                <span v-else class="pl-fold pl-fold--blank"></span>
-              </template>
-              <template #extra>
-                <span v-if="row.alsoAfter.length" class="pl-also">also after {{ row.alsoAfter.map(labelOf).join(', ') }}</span>
-                <span v-if="row.folded" class="pl-count">{{ row.hidden }} hidden · {{ row.hiddenOpen }} open<span v-if="row.holdsSelection" class="pl-inside"> ◆ selection inside</span></span>
-              </template>
-            </PlanListRow>
+              :row="planRows.get(row.key)!"
+              @select="selectPlan" @edit="editPlan" @toggle-fold="togglePlanFold"
+            />
           </template>
         </template>
 
@@ -193,9 +202,8 @@ const focusedPlan = computed(() => props.selectedId ? graph.value.byId.get(props
             </div>
             <PlanListRow
               v-else
-              :item="row.item" :graph="graph" :row-class="rowClass(row.item.id)" :selected="row.item.id === selectedId"
-              sequence-pill
-              @select="selectPlan" @edit="(id) => emit('editNode', id)"
+              :row="planRows.get(row.key)!"
+              @select="selectPlan" @edit="editPlan"
             />
           </template>
         </template>
@@ -270,10 +278,11 @@ const focusedPlan = computed(() => props.selectedId ? graph.value.byId.get(props
 .pl-seq__title { font-weight: 600; white-space: nowrap; }
 .pl-seq__mission { flex: 1; color: var(--text-secondary); font-size: var(--font-size-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pl-group { padding: 5px var(--spacing-sm); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-secondary); background: var(--bg-secondary); border-bottom: 1px solid var(--border); cursor: pointer; position: sticky; top: 0; z-index: 1; }
-.pl-fold { width: 16px; flex: none; background: none; border: 0; color: var(--text-secondary); cursor: pointer; padding: 0; }
-.pl-fold:hover { color: var(--accent); }
-.pl-also, .pl-count { font-size: 11px; color: var(--text-secondary); flex: none; }
-.pl-inside { color: var(--accent); font-size: 11px; flex: none; }
+/* The rows (PlanListRow) and the sequence headers share these. */
+.pl-list :deep(.pl-fold) { width: 16px; flex: none; background: none; border: 0; color: var(--text-secondary); cursor: pointer; padding: 0; }
+.pl-list :deep(.pl-fold:hover) { color: var(--accent); }
+.pl-list :deep(.pl-also), .pl-list :deep(.pl-count) { font-size: 11px; color: var(--text-secondary); flex: none; }
+.pl-list :deep(.pl-inside) { color: var(--accent); font-size: 11px; flex: none; }
 .pl-prog { width: 70px; height: 5px; background: var(--bg-tertiary); border-radius: 3px; overflow: hidden; flex: none; }
 .pl-prog i { display: block; height: 100%; }
 .pl-pill { font-size: 11px; padding: 1px 7px; border-radius: 9px; border: 1px solid; flex: none; white-space: nowrap; }

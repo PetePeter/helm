@@ -25,6 +25,7 @@ vi.mock('../../../renderer/state-colors.js', () => ({
 import ItemEditor from '../../../renderer/components/panels/ItemEditor.vue';
 import PromptTextarea from '../../../renderer/components/common/PromptTextarea.vue';
 import PlanScreen from '../../../renderer/components/panels/PlanScreen.vue';
+import { planListState } from '../../../renderer/plans/plan-list-state.js';
 import SequencePanel from '../../../renderer/components/panels/SequencePanel.vue';
 
 // ---------------------------------------------------------------------------
@@ -276,6 +277,9 @@ describe('PlanScreen', () => {
     selectedId: null as string | null,
     notice: '',
   };
+
+  // The Delete cases press the key on the canvas, which is only drawn in canvas view.
+  beforeEach(() => { Object.assign(planListState, { dirPath: baseProps.dirPath, view: 'canvas' }); });
 
   it('emits deleteNode on Delete for a single selected plan', async () => {
     const w = mount(PlanScreen, { props: { ...baseProps, selectedId: 'n1' } });

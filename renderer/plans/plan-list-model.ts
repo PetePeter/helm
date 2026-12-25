@@ -158,6 +158,57 @@ export function buildOutline(
   return rows;
 }
 
+/** A blocker shown on a plan's row. `crossSequence` names the blocker's sequence when it is another one (Outline). */
+export interface BlockerChip {
+  id: string; label: string; title: string; done: boolean; crossSequence: { title: string; color: string } | null;
+}
+
+/** Everything one plan row draws except its live team names, so equal rows look the same. */
+export interface PlanRow {
+  item: PlanItem;
+  rowClass: Record<string, boolean>;
+  selected: boolean;
+  sequence: SequenceInfo | null;
+  chips: BlockerChip[];
+  /** How many plans wait on this one. */
+  unblocks: number;
+  /** Tree position in the Outline; null in Status mode, which shows the sequence as a pill instead. */
+  outline: {
+    depth: number; foldable: boolean; folded: boolean; hidden: number; hiddenOpen: number; holdsSelection: boolean;
+    /** Further blockers in the same sequence, as labels. */
+    alsoAfter: string;
+  } | null;
+}
+
+export function buildPlanRow(
+  graph: PlanGraph,
+  row: { item: PlanItem } | Extract<OutlineRow, { kind: 'plan' }>,
+  look: { rowClass: Record<string, boolean>; selected: boolean },
+): PlanRow {
+  const { item } = row;
+  const sequence = sequenceOf(graph, item.id);
+  const outline = 'depth' in row ? row : null;
+  return {
+    item, ...look, sequence,
+    chips: (graph.after.get(item.id) ?? []).map((id) => {
+      const blocker = graph.byId.get(id)!;
+      const theirs = sequenceOf(graph, id);
+      return {
+        id, label: blocker.humanId ?? id.slice(0, 6), title: blocker.title, done: blocker.status === 'done',
+        crossSequence: outline && theirs?.id !== sequence?.id
+          ? { title: theirs?.title ?? 'no sequence', color: theirs?.color ?? 'var(--text-secondary)' }
+          : null,
+      };
+    }),
+    unblocks: graph.before.get(item.id)?.length ?? 0,
+    outline: outline && {
+      depth: outline.depth, foldable: outline.foldable, folded: outline.folded, hidden: outline.hidden,
+      hiddenOpen: outline.hiddenOpen, holdsSelection: outline.holdsSelection,
+      alsoAfter: outline.alsoAfter.map((id) => graph.byId.get(id)?.humanId ?? '').join(', '),
+    },
+  };
+}
+
 /** Every fold key that can fold: sequence boxes and plans with children. */
 export function allFoldKeys(rows: OutlineRow[]): string[] {
   return rows.filter(row => row.kind === 'sequence' || row.foldable).map(row => row.key);

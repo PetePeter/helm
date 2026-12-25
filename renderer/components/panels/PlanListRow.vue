@@ -2,71 +2,52 @@
 /**
  * One plan row of the planner list, shared by Outline and Status modes:
  * sequence bar, status dot, id, title, blocked reason, blocker chips and the
- * unblocks count. Mode-specific bits (fold arrow, "also after", sequence pill)
- * come in through the `lead` / `extra` slots and `sequencePill`.
+ * unblocks count. Takes everything in one `row` object and no slots: the list
+ * passes the same object again while nothing in it changed, and only then can
+ * Vue skip the row. Team names are read live by the badge.
  */
-import { computed } from 'vue';
-import type { PlanItem } from '../../../src/types/plan.js';
 import PlanTeamBadge from '../common/PlanTeamBadge.vue';
 import { getDisplayTitle } from '../../types.js';
 import { PLAN_SIZE_EFFORT } from '../../../src/types/plan.js';
 import { getPlanStatusColor } from '../../state-colors.js';
-import { sequenceOf, type PlanGraph } from '../../plans/plan-list-model.js';
+import type { PlanRow } from '../../plans/plan-list-model.js';
 
-const props = defineProps<{
-  item: PlanItem;
-  graph: PlanGraph;
-  rowClass: Record<string, boolean>;
-  selected: boolean;
-  /** Indent in tree levels (Outline). */
-  depth?: number;
-  /** Show the sequence as a pill (Status) instead of naming it on cross-sequence chips (Outline). */
-  sequencePill?: boolean;
-  expanded?: boolean;
-}>();
-const emit = defineEmits<{ select: [id: string]; edit: [id: string] }>();
-
-const sequence = computed(() => sequenceOf(props.graph, props.item.id));
-const chips = computed(() => (props.graph.after.get(props.item.id) ?? []).map((id) => {
-  const blocker = props.graph.byId.get(id)!;
-  const theirs = sequenceOf(props.graph, id);
-  return {
-    id, label: blocker.humanId ?? id.slice(0, 6), title: blocker.title, done: blocker.status === 'done',
-    // Name the other sequence when the dependency leaves this one.
-    crossSequence: !props.sequencePill && theirs?.id !== sequence.value?.id
-      ? (theirs ?? { title: 'no sequence', color: 'var(--text-secondary)' })
-      : null,
-  };
-}));
-const unblocks = computed(() => props.graph.before.get(props.item.id)?.length ?? 0);
+defineProps<{ row: PlanRow }>();
+const emit = defineEmits<{ select: [id: string]; edit: [id: string]; toggleFold: [id: string] }>();
 </script>
 
 <template>
   <div
     class="pl-row"
-    :class="rowClass"
-    :style="depth ? { paddingLeft: `calc(var(--spacing-sm) + ${depth * 20}px)` } : undefined"
+    :class="row.rowClass"
+    :style="row.outline?.depth ? { paddingLeft: `calc(var(--spacing-sm) + ${row.outline.depth * 20}px)` } : undefined"
     role="treeitem"
-    :aria-selected="selected"
-    :aria-expanded="expanded"
-    :data-plan-id="item.id"
-    @click="emit('select', item.id)"
-    @dblclick="emit('edit', item.id)"
+    :aria-selected="row.selected"
+    :aria-expanded="row.outline?.foldable ? !row.outline.folded : undefined"
+    :data-plan-id="row.item.id"
+    @click="emit('select', row.item.id)"
+    @dblclick="emit('edit', row.item.id)"
   >
-    <span v-if="sequence" class="pl-row__seqbar" :style="{ background: sequence.color }"></span>
-    <slot name="lead" />
-    <span class="pl-dot" :style="{ background: getPlanStatusColor(item.status) }"></span>
-    <span class="pl-id">{{ item.humanId }}</span>
-    <span v-if="item.size" class="pl-size" :title="`Size ${item.size}: ${PLAN_SIZE_EFFORT[item.size]}`">{{ item.size }}</span>
-    <span class="pl-title">{{ getDisplayTitle(item.title, item.type) }}</span>
-    <span v-if="item.status === 'blocked' && item.stateInfo" class="pl-why">— {{ item.stateInfo }}</span>
-    <PlanTeamBadge :plan="item" class="pl-team" />
-    <span v-if="sequencePill && sequence" class="pl-pill" :style="{ color: sequence.color, borderColor: sequence.color }">{{ sequence.title }}</span>
-    <slot name="extra" />
-    <span v-for="chip in chips" :key="chip.id" class="pl-dep" :class="chip.done ? 'pl-dep--done' : 'pl-dep--open'" :title="`Waits on ${chip.title}`">
+    <span v-if="row.sequence" class="pl-row__seqbar" :style="{ background: row.sequence.color }"></span>
+    <template v-if="row.outline">
+      <button v-if="row.outline.foldable" class="pl-fold" :aria-label="row.outline.folded ? 'Unfold' : 'Fold'" @click.stop="emit('toggleFold', row.item.id)">{{ row.outline.folded ? '▸' : '▾' }}</button>
+      <span v-else class="pl-fold pl-fold--blank"></span>
+    </template>
+    <span class="pl-dot" :style="{ background: getPlanStatusColor(row.item.status) }"></span>
+    <span class="pl-id">{{ row.item.humanId }}</span>
+    <span v-if="row.item.size" class="pl-size" :title="`Size ${row.item.size}: ${PLAN_SIZE_EFFORT[row.item.size]}`">{{ row.item.size }}</span>
+    <span class="pl-title">{{ getDisplayTitle(row.item.title, row.item.type) }}</span>
+    <span v-if="row.item.status === 'blocked' && row.item.stateInfo" class="pl-why">— {{ row.item.stateInfo }}</span>
+    <PlanTeamBadge :plan="row.item" class="pl-team" />
+    <span v-if="!row.outline && row.sequence" class="pl-pill" :style="{ color: row.sequence.color, borderColor: row.sequence.color }">{{ row.sequence.title }}</span>
+    <template v-if="row.outline">
+      <span v-if="row.outline.alsoAfter" class="pl-also">also after {{ row.outline.alsoAfter }}</span>
+      <span v-if="row.outline.folded" class="pl-count">{{ row.outline.hidden }} hidden · {{ row.outline.hiddenOpen }} open<span v-if="row.outline.holdsSelection" class="pl-inside"> ◆ selection inside</span></span>
+    </template>
+    <span v-for="chip in row.chips" :key="chip.id" class="pl-dep" :class="chip.done ? 'pl-dep--done' : 'pl-dep--open'" :title="`Waits on ${chip.title}`">
       ⟵ {{ chip.label }}<template v-if="chip.crossSequence"> · <span :style="{ color: chip.crossSequence.color }">{{ chip.crossSequence.title }}</span></template>
     </span>
-    <span v-if="unblocks" class="pl-dep" title="Plans this unblocks">→ {{ unblocks }}</span>
+    <span v-if="row.unblocks" class="pl-dep" title="Plans this unblocks">→ {{ row.unblocks }}</span>
   </div>
 </template>
 
