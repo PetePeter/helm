@@ -19,6 +19,7 @@ import { TerminalReplayBuffer } from './terminal-replay-buffer.js';
 import { TerminalOutputBuffer, type TerminalOutputMode, type TerminalTail } from './terminal-output-buffer.js';
 import { TerminalScreenBuffer, type TerminalScreenTail } from './terminal-screen-buffer.js';
 import { FreshPtyTrees } from './pty-tree-end.js';
+import { endOrphansOnClose } from './pty-orphans.js';
 import { guardPidKill } from './pty-safe-kill.js';
 import { ParentProbe } from './process-parents.js';
 import { launchesPlainShell } from './startup-prompt-gate.js';
@@ -175,8 +176,10 @@ export class PtyManager extends EventEmitter {
       this.factory = {
         spawn: (file, args, opts) => {
           const pty = esmRequire('node-pty');
+          const from = Date.now();
           const terminal = pty.spawn(file, args, opts);
           guardPidKill(terminal);
+          endOrphansOnClose(terminal, { from, to: Date.now() }, () => this.shuttingDown);
           return terminal;
         },
       };

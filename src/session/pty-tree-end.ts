@@ -13,7 +13,7 @@ const FRESH_MS = 60_000;
 /** Below the 10 s a restart waits for the old terminal's exit (session-restart.ts). */
 const HELPER_TIMEOUT_MS = 6_000;
 /** Slack between this process's clock reading and the start time Windows records. */
-const CLOCK_SLACK_MS = 50;
+export const CLOCK_SLACK_MS = 50;
 
 /** When the shell was created, in epoch ms: with its pid, this identifies it. */
 export interface BirthWindow { from: number; to: number }
@@ -71,19 +71,24 @@ for ($pass = 0; $pass -lt 6; $pass++) {
 `;
 }
 
-/** End every process below this shell. Rejects, having ended nothing, when the shell cannot be identified. */
-export function endDescendants(shellPid: number, born: BirthWindow): Promise<TreeEndResult> {
+/** Run a helper script that prints the pids it ended and could not end. */
+export function runEndHelper(script: string, timeoutMs: number): Promise<TreeEndResult> {
   return new Promise((resolve, reject) => {
-    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', helperScript(shellPid, born)],
-      { timeout: HELPER_TIMEOUT_MS, windowsHide: true }, (error, stdout, stderr) => {
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
+      { timeout: timeoutMs, windowsHide: true }, (error, stdout, stderr) => {
         if (error) {
-          reject(new Error(error.killed ? `timed out after ${HELPER_TIMEOUT_MS} ms` : stderr.trim() || error.message));
+          reject(new Error(error.killed ? `timed out after ${timeoutMs} ms` : stderr.trim() || error.message));
           return;
         }
         const pids = (label: string) => (new RegExp(`^${label}=(.*)$`, 'm').exec(stdout)?.[1] ?? '').split(',').map(Number).filter(Boolean);
         resolve({ ended: pids('ended'), failed: pids('failed') });
       });
   });
+}
+
+/** End every process below this shell. Rejects, having ended nothing, when the shell cannot be identified. */
+export function endDescendants(shellPid: number, born: BirthWindow): Promise<TreeEndResult> {
+  return runEndHelper(helperScript(shellPid, born), HELPER_TIMEOUT_MS);
 }
 
 /** The terminals Helm typed a command into, from their start to their end. */
@@ -128,7 +133,9 @@ export class FreshPtyTrees {
   kill(pty: PtyProcess): void {
     if (this.ending.has(pty)) return;
     const state = this.watched.get(pty);
-    if (!state?.typed || Date.now() - state.born.to > FRESH_MS) {
+    // Below a shell that has ended nothing can be verified; pty-orphans.ts takes over on the close.
+    const shellEnded = (pty as { _agent?: { exitCode?: number } })._agent?.exitCode !== undefined;
+    if (!state?.typed || shellEnded || Date.now() - state.born.to > FRESH_MS) {
       pty.kill();
       return;
     }

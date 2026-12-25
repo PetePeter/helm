@@ -451,6 +451,23 @@ from 5 s to a few ms, not to zero: the handle closes just before the exit is rep
 end before the kill. Without a list the closed console ends its processes itself; Windows gives each one that
 ignores the close about 5 s.
 
+### When the shell ended first
+
+If only the shell ends (a crash, the task manager), node-pty forgets the console and closing the terminal no longer
+reaches the CLI. A quiet terminal then closes by itself after about 1 s; one whose CLI keeps printing stays until the
+user closes it. On that close `endOrphansOnClose` (`src/session/pty-orphans.ts`, Windows only) runs a helper that ends
+what is left on the console, within a few seconds:
+
+- The console host is found through a process the shell started during its own lifetime. It must be Helm's own child
+  and as old as the shell. Without that proof nothing is ended.
+- **Limit:** that process must still be running. If a launcher has exited and only the CLI it started is left
+  (`cmd /c start "" /b node cli.js`), the CLI lives on. Helm's own launches do not look like that: `claude` and
+  `opencode` run directly under the shell, and the npm launchers of `codex` and `copilot` stay until their CLI ends.
+- Windows is asked which console host each process has. Only a match is ended, through a handle, never by a bare pid.
+- Programs with their own console or none live on. One left in the same console ends with it, as in a normal close;
+  that includes one left behind by typing `exit`.
+- At app quit the helper does not run: Windows closes the consoles of a process that ends.
+
 ## Closing the terminals at quit
 
 node-pty 1.1.0 crashes the process when a terminal exits while Node shuts down, or, without the
@@ -472,6 +489,7 @@ A restart and an update quit through the same cleanup.
 |--------|------|------|
 | PtyManager | `src/session/pty-manager.ts` | Spawns node-pty processes (cmd.exe), routes stdin/stdout, handles resize/kill. `deliverText()` is the single programmatic delivery path — framing via `BracketedPasteTracker`, suffix as a separate write after the settle delay, no IPC involved. `write()` marks session activity for every caller. `beginShutdown()` latches app quit: PTY exits after it still free local bookkeeping but no longer emit `exit`, so a quitting app never looks like a wave of closed sessions |
 | BracketedPasteTracker | `src/session/bracketed-paste-tracker.ts` | Per-session DEC 2004 state scanned incrementally from PTY output — the main process's source of truth for framing. `waitUntilEnabled()` spends the readiness budget for a just-spawned CLI and bails out if the PTY dies. Cleared on exit/kill/killAll so a reused session id starts disabled |
+| PTY orphans | `src/session/pty-orphans.ts` | Ends what is left on a terminal's console when its shell ended before the terminal was closed. See [When the shell ended first](#when-the-shell-ended-first) |
 | StateDetector | `src/session/state-detector.ts` | Tracks PTY I/O activity (active/inactive/idle levels via `activity-change` events). `processOutput()` handles PTY stdout (activity only). `markActive()` handles PTY stdin (activity only, no keyword scan). `markResizing(sessionId)` handles resize — sets per-session flag that makes `processOutput()` skip activity promotion for 1s; prevents false green dots from tab-switch redraws. `markRestored(sessionId)` handles session restore — suppresses activity promotion for 3s grace period; prevents shell startup output from promoting restored sessions to green |
 | TerminalOutputBuffer | `src/session/terminal-output-buffer.ts` | Per-session raw and ANSI-stripped line tails (500 lines) behind `session_read_terminal` and remote snapshots. A cursor-addressed TUI (Codex/Ratatui) repaints without newlines, so its "partial line" would grow for the whole turn and be re-split on every chunk; the partial is capped at `PARTIAL_LINE_MAX_CHARS` (`src/utils/partial-line.ts`, 64K chars), keeping its end. A cut inside an escape sequence (a CSI, or an OSC/DCS string such as a long hyperlink or OSC 52 clipboard payload) drops the rest of that sequence, so a replay never prints a stub; a cut in plain text keeps everything. Modes set in the dropped head (`?1049`/`?47`/`?1047` alternate screen, `?25` cursor hidden, `?2004` bracketed paste; `src/utils/terminal-modes.ts`) are re-emitted at the start of the raw partial, so an attach replay of a never-newline TUI still enters the alternate screen. The renderer's `PtyOutputBuffer` applies the same cap. Keyword detection is unaffected: state, pattern and startup-prompt matching run on each chunk, not on these buffers. |
 | TerminalReplayBuffer | `src/session/terminal-replay-buffer.ts` | The raw PTY stream per session, replayed by `terminal:attach` when a terminal is rebuilt in another window (a session moving to or from a [grid window](grid-window.md)). Bounded at 2M characters per session (the figure the renderer's hidden-output queue uses; roughly 15-25k lines, more than the 10k-line xterm scrollback it feeds): the oldest chunks go first, the head is trimmed to a whole line, and the private modes the dropped text set (alternate screen, hidden cursor, bracketed paste) are carried forward. The replay is written through `TerminalView.writeReplay`, which drops xterm's answers to any queries inside it (`renderer/terminal/replay-gate.ts`). |
