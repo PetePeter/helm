@@ -39,13 +39,16 @@ const RETRY_DELAYS_MS = [500, 2_000, 10_000, 30_000];
 
 export class SessionTempCleanup {
   private disposed = false;
+  /** Still in use after all retries: session ids, and folders already renamed to trash. */
+  private readonly lockedSessions = new Set<string>();
+  private readonly lockedTrash = new Set<string>();
   private readonly waiting = new Map<ReturnType<typeof setTimeout>, () => void>();
 
   constructor(private readonly options: SessionTempCleanupOptions) {}
 
   /**
    * Delete the session's folder if nothing needs it any more. The first attempt runs before this
-   * returns. Never rejects; what stays locked is left for the next start-up sweep.
+   * returns. Never rejects; what stays locked is left for retryLocked() and the next start-up sweep.
    */
   async remove(sessionId: string, finishedPurgeOf?: string): Promise<void> {
     try {
@@ -55,10 +58,27 @@ export class SessionTempCleanup {
         return claim !== 'busy';
       });
       if (typeof claim === 'object') await this.removeTrash((claim as { trash: string }).trash);
-      else if (claim === 'busy') logger.info(`[SessionTemp] ${sessionId} is still in use; left for the next start`);
+      else if (claim === 'busy') {
+        this.lockedSessions.add(sessionId);
+        logger.info(`[SessionTemp] ${sessionId} is still in use; left for a later try`);
+      }
     } catch (error) {
       logger.warn(`[SessionTemp] Could not delete the folder of ${sessionId}: ${error}`);
     }
+  }
+
+  /** Try again what was locked, with every check made anew. Call now and then while Helm runs. Never rejects. */
+  async retryLocked(): Promise<void> {
+    if (this.disposed || this.lockedSessions.size + this.lockedTrash.size === 0 || isOtherHelmRunning()) return;
+    const sessionIds = [...this.lockedSessions];
+    const trash = [...this.lockedTrash];
+    // What is still locked puts itself back.
+    this.lockedSessions.clear();
+    this.lockedTrash.clear();
+    await Promise.all([
+      ...sessionIds.map(id => this.remove(id)),
+      ...trash.map(name => this.removeTrash(name).catch(error => logger.warn(`[SessionTemp] Could not delete ${name}: ${error}`))),
+    ]);
   }
 
   /**
@@ -137,7 +157,9 @@ export class SessionTempCleanup {
       lastError = await this.removeTree(join(root, name));
       return lastError === undefined;
     });
-    if (!done) logger.info(`[SessionTemp] ${name} is not fully deleted; left for the next start: ${lastError ?? 'Helm is closing'}`);
+    if (done) return;
+    this.lockedTrash.add(name);
+    logger.info(`[SessionTemp] ${name} is not fully deleted; left for a later try: ${lastError ?? 'Helm is closing'}`);
   }
 
   /** Remove `path`, whose parent is a checked real folder. Returns the first problem; one locked file does not stop the rest. */

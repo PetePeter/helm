@@ -48,6 +48,12 @@ export class RecycleBinPurgeQueue {
     });
   }
 
+  /** Give jobs that failed in this run another try. */
+  retryFailed(): void {
+    this.attempted.clear();
+    this.wake();
+  }
+
   dispose(): void {
     this.disposed = true;
     this.started = false;
@@ -62,7 +68,7 @@ export class RecycleBinPurgeQueue {
       this.store.completePurge(job.entry.id);
     } catch (error) {
       this.attempted.add(job.entry.id);
-      logger.error(`[recycleBin] Purge failed for ${job.entry.sessionId}; retained for next startup: ${error}`);
+      logger.error(`[recycleBin] Purge failed for ${job.entry.sessionId}; retained for a later try: ${error}`);
     }
     return true;
   }

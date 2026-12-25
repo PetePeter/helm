@@ -12,6 +12,7 @@ import { ConfigLoader } from '../src/config/loader.js';
 import { createProfileRuntime } from '../src/electron/profile-runtime-factory.js';
 import { cleanupRemovedProfileSession } from '../src/electron/profile-session-cleanup.js';
 import { RecycleBinPurgeMaintenance } from '../src/electron/recycle-bin-purge-maintenance.js';
+import { MobileChatJournal } from '../src/mobile/mobile-chat-journal.js';
 import { spawnConfiguredSession } from '../src/session/configured-session-spawn.js';
 import { SessionManager } from '../src/session/manager.js';
 import type { ProfileRuntime } from '../src/session/profile-runtime.js';
@@ -99,8 +100,8 @@ const session = (id: string, extra: Partial<SessionInfo> = {}): SessionInfo =>
   ({ id, name: id, cliType: 'claude', processId: 1, workingDir: appData, cliSessionName: `resume-${id}`, ...extra });
 
 /** Wires close and purge the way handlers.ts does. */
-function wire(profiles: ProfileRuntime[], cleanup = makeCleanup(profiles)) {
-  const maintenance = new RecycleBinPurgeMaintenance({ sessionTemp: cleanup });
+function wire(profiles: ProfileRuntime[], cleanup = makeCleanup(profiles), options: { chatJournal?: MobileChatJournal; otherHelmAtStart?: boolean } = {}) {
+  const maintenance = new RecycleBinPurgeMaintenance({ sessionTemp: cleanup, ...options });
   for (const runtime of profiles) {
     maintenance.add(runtime);
     runtime.sessionManager.on('session:removed', event =>
@@ -201,6 +202,238 @@ describe('close and recycle bin', () => {
     await cleanup.remove('live');
     await cleanup.remove('binned');
     expect(exists('live') && exists('binned')).toBe(true);
+  });
+});
+
+describe('while Helm keeps running', () => {
+  const HOUR = 60 * 60_000;
+  /** Only the hourly timer is fake: the folders are removed with real file calls and real short retries. */
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    vi.spyOn(Date, 'now').mockImplementation(() => now); // the time a session closes
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+  const hourPasses = () => { now += HOUR; vi.advanceTimersByTime(HOUR); };
+  const closeIntoBin = (profile: ProfileRuntime, id: string) => {
+    start(profile, id);
+    profile.sessionManager.removeSession(id);
+  };
+
+  it('clears every profile within an hour of expiry, once, with the folder but not the memories', async () => {
+    const profiles = [makeProfile('1'), makeProfile('2')];
+    const cleared: string[] = [];
+    const memoriesPurged = vi.fn();
+    for (const profile of profiles) {
+      profile.artifactManager.clearSession = (id: string) => { cleared.push(id); };
+      profile.memoryManager.purgeSession = memoriesPurged;
+    }
+    wire(profiles);
+    closeIntoBin(profiles[0], 'one');
+    closeIntoBin(profiles[1], 'two');
+    now += RECYCLE_BIN_WINDOW_MS - 2 * HOUR;
+    closeIntoBin(profiles[0], 'recent');
+    hourPasses();
+    await settle();
+    expect(['one', 'two', 'recent'].map(exists)).toEqual([true, true, true]);
+
+    now += 1;
+    hourPasses();
+    await gone('one');
+    await gone('two');
+    hourPasses();
+    await settle();
+    expect(cleared.sort()).toEqual(['one', 'two']);
+    expect(exists('recent')).toBe(true);
+    expect(profiles[0].recycleBinManager.list().map(entry => entry.sessionId)).toEqual(['recent']);
+    expect(profiles.flatMap(profile => profile.recycleBinManager.pendingPurgeJobs())).toEqual([]);
+    expect(memoriesPurged).not.toHaveBeenCalled();
+  });
+
+  it('never touches a restored session, asleep or not, whose older bin entry expires', async () => {
+    const profile = makeProfile('1');
+    const cleared = vi.fn();
+    profile.artifactManager.clearSession = cleared;
+    wire([profile]);
+    for (const [id, extra] of [['awake', {}], ['asleep', { frozen: true }]] as const) {
+      closeIntoBin(profile, id);
+      profile.sessionManager.addSession(session(id, extra));
+    }
+    now += RECYCLE_BIN_WINDOW_MS;
+    hourPasses();
+    await vi.waitFor(() => expect(profile.recycleBinManager.retainedSessionIds().size).toBe(0), { timeout: 4_000 });
+    await settle();
+    expect(exists('awake') && exists('asleep')).toBe(true);
+    expect(cleared).not.toHaveBeenCalled();
+  });
+
+  it('keeps the data while a newer bin entry can still restore the session', async () => {
+    const profile = makeProfile('1');
+    const cleared = vi.fn();
+    profile.artifactManager.clearSession = cleared;
+    wire([profile]);
+    closeIntoBin(profile, 'one');
+    now += RECYCLE_BIN_WINDOW_MS;
+    closeIntoBin(profile, 'one');
+    hourPasses();
+    await settle();
+    expect(profile.recycleBinManager.count()).toBe(1);
+    expect(exists('one')).toBe(true);
+    expect(cleared).not.toHaveBeenCalled();
+  });
+
+  it('waits for a restore under way, and clears the entry after it fails', async () => {
+    const profile = makeProfile('1');
+    wire([profile]);
+    closeIntoBin(profile, 'one');
+    const bin = profile.recycleBinManager;
+    const { id } = bin.beginRestore(bin.list()[0].id)!;
+    now += RECYCLE_BIN_WINDOW_MS;
+    hourPasses();
+    await settle();
+    expect(exists('one')).toBe(true);
+    bin.releaseRestore(id);
+    await gone('one');
+  });
+
+  it('tries a failed purge again at the next hour', async () => {
+    const profile = makeProfile('1');
+    let fail = true;
+    profile.artifactManager.clearSession = () => { if (fail) throw new Error('disk full'); };
+    wire([profile]);
+    closeIntoBin(profile, 'one');
+    now += RECYCLE_BIN_WINDOW_MS;
+    hourPasses();
+    await settle();
+    expect(exists('one')).toBe(true);
+    expect(profile.recycleBinManager.pendingPurgeJobs()).toHaveLength(1);
+    fail = false;
+    hourPasses();
+    await gone('one');
+    expect(profile.recycleBinManager.pendingPurgeJobs()).toEqual([]);
+  });
+
+  it('stops for a removed profile, and for all when Helm quits', async () => {
+    const [removed, stays] = [makeProfile('1'), makeProfile('2')];
+    const { maintenance } = wire([removed, stays]);
+    closeIntoBin(removed, 'removed');
+    closeIntoBin(stays, 'stays');
+    maintenance.remove('1');
+    now += RECYCLE_BIN_WINDOW_MS;
+    hourPasses();
+    await gone('stays');
+    expect(exists('removed')).toBe(true);
+    expect(removed.recycleBinManager.retainedSessionIds().size).toBe(1);
+    maintenance.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  onWindows('removes a folder that was in use at a later hour', async () => {
+    const profile = makeProfile('1');
+    wire([profile]);
+    closeIntoBin(profile, 'one');
+    const file = join(sessionTempPath('one')!, 'sub', 'file.txt');
+    const handle = openSync(file, 'r');
+    try {
+      now += RECYCLE_BIN_WINDOW_MS;
+      hourPasses();
+      await settle();
+      hourPasses();
+      await settle();
+      expect(readFileSync(file, 'utf8')).toBe('scratch');
+    } finally {
+      closeSync(handle);
+    }
+    hourPasses();
+    await gone('one');
+  });
+
+  it('checks everything again before a later try: a session that came back keeps its folder', async () => {
+    const profile = makeProfile('1');
+    wire([profile]);
+    closeIntoBin(profile, 'one');
+    ptyIds.add('one');
+    now += RECYCLE_BIN_WINDOW_MS;
+    hourPasses();
+    await settle();
+    profile.sessionManager.addSession(session('one'));
+    ptyIds.clear();
+    hourPasses();
+    await settle();
+    expect(readFileSync(join(sessionTempPath('one')!, 'sub', 'file.txt'), 'utf8')).toBe('scratch');
+  });
+
+  it('a later try does not follow a link put in place of the folder', async () => {
+    const profile = makeProfile('1');
+    wire([profile]);
+    closeIntoBin(profile, 'one');
+    ptyIds.add('one');
+    now += RECYCLE_BIN_WINDOW_MS;
+    hourPasses();
+    await settle();
+    ptyIds.clear();
+    renameSync(sessionTempPath('one')!, join(appData, 'moved'));
+    symlinkSync(outside, sessionTempPath('one')!, 'junction');
+    hourPasses();
+    await gone('one');
+    outsideIsIntact();
+  });
+
+  it('does nothing once another Helm was seen, also after that one is gone', async () => {
+    const profile = makeProfile('1');
+    const cleared = vi.fn();
+    profile.artifactManager.clearSession = cleared;
+    wire([profile]);
+    closeIntoBin(profile, 'one');
+    now += RECYCLE_BIN_WINDOW_MS;
+    const otherHelm = join(getSessionTempRoot(), `.helm-${process.ppid}`);
+    writeFileSync(otherHelm, '');
+    hourPasses();
+    await settle();
+    // The other Helm may have restored it: only its lists say so, not this one's.
+    rmSync(otherHelm);
+    hourPasses();
+    await settle();
+    expect(cleared).not.toHaveBeenCalled();
+    expect(exists('one')).toBe(true);
+    expect(profile.recycleBinManager.retainedSessionIds()).toEqual(new Set(['one']));
+  });
+
+  it.each([['complete files', true], ['a keep list it cannot read', false]])('does nothing when another Helm was there at the start and left before the first check: %s', async (_what, complete) => {
+    const profile = makeProfile('1');
+    writeMissingSessionFiles(profile.configDir);
+    makeFolder('any');
+    if (!complete) writeFileSync(join(getSessionTempRoot(), '.keep.json'), '{ broken');
+    const otherHelm = join(getSessionTempRoot(), `.helm-${process.ppid}`);
+    writeFileSync(otherHelm, '');
+    const startup = prepareSessionTempStartup(() => ['1']);
+    rmSync(otherHelm);
+    const cleared = vi.fn();
+    profile.artifactManager.clearSession = cleared;
+    wire([profile], undefined, { otherHelmAtStart: startup.otherHelm });
+    closeIntoBin(profile, 'one');
+    now += RECYCLE_BIN_WINDOW_MS;
+    hourPasses();
+    await settle();
+    expect(cleared).not.toHaveBeenCalled();
+    expect(exists('one')).toBe(true);
+    expect(profile.recycleBinManager.retainedSessionIds()).toEqual(new Set(['one']));
+  });
+
+  it('keeps the shared chat of a session another profile still has, live or in its bin', async () => {
+    const [one, two] = [makeProfile('1'), makeProfile('2')];
+    const journal = new MobileChatJournal();
+    for (const sessionId of ['live', 'binned', 'last']) journal.append({ sessionId, sessionName: sessionId, text: sessionId, at: now });
+    wire([one, two], undefined, { chatJournal: journal });
+    for (const id of ['live', 'binned', 'last']) closeIntoBin(one, id);
+    now += RECYCLE_BIN_WINDOW_MS;
+    two.sessionManager.addSession(session('live'));
+    closeIntoBin(two, 'binned');
+    hourPasses();
+    await vi.waitFor(() => expect(one.recycleBinManager.retainedSessionIds().size).toBe(0), { timeout: 4_000 });
+    expect(journal.since(0).map(entry => entry.record.text)).toEqual(['live', 'binned']);
   });
 });
 

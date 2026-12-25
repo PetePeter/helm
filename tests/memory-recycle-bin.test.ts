@@ -34,6 +34,7 @@ function makeRecycleBin(entries: Array<{ id: string; sessionId: string }>) {
     const index = pending.findIndex(job => job.entry.id === id);
     if (index >= 0) pending.splice(index, 1);
   });
+  recycleBin.retainsSession = () => false;
   recycleBin.pending = pending;
   return recycleBin;
 }
@@ -51,6 +52,7 @@ function setupMaintenance(recycleBin: EventEmitter & Record<string, any>, servic
   maintenance.add({
     userProfileId: 'test-profile',
     recycleBinManager: recycleBin,
+    sessionManager: { getAllSessions: () => [] },
     memoryManager: services.memoryManager,
     artifactManager: services.artifactManager,
     artifactTempRegistry: services.tempRegistry,

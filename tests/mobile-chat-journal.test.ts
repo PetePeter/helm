@@ -101,6 +101,25 @@ describe('MobileChatJournal retention', () => {
     expect(() => journal.pruneSession('s1', true)).toThrow(/persist/i);
   });
 
+  it('a retry after a failed prune still removes the chat from disk', () => {
+    let disk = '';
+    let full = false;
+    const journal = new MobileChatJournal({ persist: (state) => {
+      if (full) return false;
+      disk = JSON.stringify(state);
+      return true;
+    } });
+    journal.append(record('gone', 0));
+    full = true;
+    expect(() => journal.pruneSession('s1', true)).toThrow(/persist/i);
+    full = false;
+    journal.pruneSession('s1', true);
+
+    const reloaded = new MobileChatJournal();
+    reloaded.hydrate(JSON.parse(disk));
+    expect(reloaded.since(0)).toEqual([]);
+  });
+
   it('drops the oldest past the hard safety cap', () => {
     const journal = new MobileChatJournal({ maxEntries: 3 });
     for (let index = 0; index < 5; index += 1) journal.append(record(`m${index}`, index));

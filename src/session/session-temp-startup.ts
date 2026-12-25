@@ -29,6 +29,8 @@ type FileState = 'complete' | 'missing' | 'damaged';
 export interface SessionTempStartup {
   /** Why this run must not sweep; null when it may. */
   blocked: string | null;
+  /** Another Helm was using the same data before this one read its lists. */
+  otherHelm: boolean;
   /** Config folders without a session list or bin. The sweep writes empty ones, after the sessions are restored. */
   missingFilesIn: readonly string[];
   /** Every registered profile and every folder under Helm/profiles. */
@@ -47,7 +49,7 @@ export function prepareSessionTempStartup(registeredProfileIds: () => readonly s
   try {
     return prepare(registeredProfileIds());
   } catch (error) {
-    return blockedBy(`the start-up check failed: ${error}`);
+    return blockedBy(`the start-up check failed: ${error}`, isOtherHelmRunning());
   }
 }
 
@@ -85,9 +87,10 @@ function prepare(registeredProfileIds: readonly string[]): SessionTempStartup {
   }
   const blocked = otherHelm ? 'another Helm is running' : problems.length > 0 ? problems.join('; ') : null;
   // Only reached once the folders are on the keep list: from the next start on, these files count as complete.
-  if (blocked) return { ...blockedBy(blocked), profileIds, missingFilesIn: otherHelm ? [] : missing };
+  if (blocked) return { ...blockedBy(blocked, otherHelm), profileIds, missingFilesIn: otherHelm ? [] : missing };
   return {
     blocked: null,
+    otherHelm: false,
     missingFilesIn: [],
     profileIds,
     orphans: folders.filter(name => !known.has(name.toLowerCase()) && !keep.has(name.toLowerCase())),
@@ -95,9 +98,9 @@ function prepare(registeredProfileIds: readonly string[]): SessionTempStartup {
   };
 }
 
-function blockedBy(reason: string): SessionTempStartup {
+function blockedBy(reason: string, otherHelm: boolean): SessionTempStartup {
   logger.warn(`[SessionTemp] No start-up sweep this time: ${reason}`);
-  return { blocked: reason, missingFilesIn: [], profileIds: new Set(), orphans: [], trash: [] };
+  return { blocked: reason, otherHelm, missingFilesIn: [], profileIds: new Set(), orphans: [], trash: [] };
 }
 
 function listProfileFolders(profilesDir: string): string[] {

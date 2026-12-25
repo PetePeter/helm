@@ -81,6 +81,7 @@ function setupMaintenance(bin: InstanceType<typeof RecycleBinManager>, registry:
   maintenance.add({
     userProfileId: 'test-profile',
     recycleBinManager: bin,
+    sessionManager: { getAllSessions: () => [] },
     memoryManager: { purgeSession: () => undefined },
     artifactManager: new ArtifactManager(() => {}),
     artifactTempRegistry: registry,

@@ -661,7 +661,11 @@ export function registerIPCHandlers(
     hasPty: sessionId => ptyManager.has(sessionId),
     startup: options.sessionTempStartup,
   });
-  const recycleBinPurgeMaintenance = new RecycleBinPurgeMaintenance({ chatJournal: mobileChatJournal, sessionTemp: sessionTempCleanup });
+  const recycleBinPurgeMaintenance = new RecycleBinPurgeMaintenance({
+    chatJournal: mobileChatJournal,
+    sessionTemp: sessionTempCleanup,
+    otherHelmAtStart: options.sessionTempStartup?.otherHelm,
+  });
   for (const runtime of registry.all()) recycleBinPurgeMaintenance.add(runtime);
   const restoreRecycleBinEntry = createProfileRecycleBinRestorer({
     registry,

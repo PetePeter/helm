@@ -17,7 +17,7 @@ Ephemeral sessions (no `cliSessionName`) have nothing to come back to, so they a
 **never** recorded — a bin full of unrestorable rows is worse than no bin.
 
 The visible list is limited to the 3-day window. Expired entries remain in the
-persisted state until startup maintenance has queued their cleanup. Startup
+persisted state until maintenance has queued their cleanup: at startup, and every hour while Helm runs. Startup
 orphan retention includes every persisted bin entry and pending purge job, so
 recoverable data stays protected until its owning profile queue cleans it.
 
@@ -164,7 +164,7 @@ The session's [draft](draft.md) follows the same table: kept while the
 session is in the bin, deleted on Forget, Empty and expiry, reclaimed at startup.
 
 The session's [temp folder](session-temp-folder.md) does too, with stricter checks. It is deleted last, and a locked one
-does not keep the purge job open: the next start-up sweep removes it.
+does not keep the purge job open: Helm tries it again every hour, and at the next start.
 
 Runtime expiry uses the same durable queue as Forget and Empty, so preserved data
 is eventually reclaimed even if the app exits while a purge is pending.
@@ -186,9 +186,25 @@ is eventually reclaimed even if the app exits while a purge is pending.
 Forget, Empty, and expiry move entries into `pendingPurges` and update the visible
 list before cleanup begins. The queue processes one session on each
 `setImmediate` turn. A successful cleanup removes its job; a failed cleanup is
-logged and stays pending for the next startup, without another attempt in the
-same process. Startup expiry pruning and queue draining begin after the main
-window first shows.
+logged and stays pending for the next hourly check or the next startup. Startup
+expiry pruning and queue draining begin after the main window first shows.
+
+`RecycleBinPurgeMaintenance` runs one hourly timer for all profiles. It queues entries
+that expired since, retries failed jobs, and retries temp folders that were in use. A
+removed profile leaves the check, and quitting Helm stops the timer.
+
+Once Helm sees another Helm on the same data, at start or in an hourly check, the hourly check stays off until this Helm
+restarts: the other one may have restored a session that this one still lists as closed.
+It looks only once an hour, so it misses a second Helm that came and went in between.
+
+Two things a purge leaves alone:
+
+- **Data still in use.** If the session is open again, or has another bin entry, its
+  artifacts, draft, todos and chat journal stay. The last entry to go clears them.
+  All profiles share the chat journal, so it also stays while another profile has the session.
+- **Memories, on expiry.** Only Forget and Empty delete the session's memories that
+  belong to no project. After an expiry they go at a later startup, with other orphans.
+  Project memories are never deleted by a purge.
 
 Each concrete profile runtime owns a queue bound to its own managers. All queues
 start after the main window first shows; a profile created later starts its queue
@@ -198,7 +214,7 @@ Per-session store cleanup remains synchronous. The queue yields between sessions
 to avoid one N-session loop monopolizing the main process. The recycle-bin YAML
 write also remains synchronous and atomic because the durable job record is small.
 Cleanup persistence sinks report failure to the worker, which keeps the durable
-job for the next startup.
+job for a later try.
 
 Profile deletion is blocked while any session remains retained in that profile's
 recycle-bin state, including expired rows whose prune save failed and queued purge

@@ -7,12 +7,13 @@ function makeRuntime(profileId: string, purged: Array<[string, string]>): Profil
   return {
     userProfileId: profileId,
     recycleBinManager: new RecycleBinManager(),
+    sessionManager: { getAllSessions: () => [] },
     memoryManager: { purgeSession: (id: string) => { purged.push([profileId, id]); } },
     artifactManager: { clearSession: () => undefined },
     artifactTempRegistry: { pathsFor: () => [], drain: () => undefined },
     draftManager: { clearSession: () => undefined },
     todoManager: { clearSession: () => undefined },
-  } as ProfileRuntime;
+  } as unknown as ProfileRuntime;
 }
 
 function makeEntry(sessionId: string) {

@@ -57,7 +57,7 @@ and reviewers get it the same way. The text is the **Session temp folder** injec
 
 The folder is then renamed to `.trash-<uuid>` in the same step, so no session can start in between, and removed in the
 background. Links and junctions are removed themselves, never followed. While a process has a file open, Windows refuses
-the rename and the folder stays whole. Helm tries again for about 40 seconds, then leaves it for the next sweep. It never
+the rename and the folder stays whole. Helm tries again for about 40 seconds, then again every hour while it runs (not once it has seen another Helm on the same data), and at the next start. It never
 stops a process for it, and the purge of the session's other data does not wait.
 
 ### The start-up sweep
@@ -98,7 +98,7 @@ Helm's own files in the root start with a dot, which a session id cannot:
 
 - `src/session/session-temp-dir.ts` owns the root. `sessionTempPath(id)` gives the path or null, `ensureSessionTempDir(id)`
   creates the folder, `sessionTempEnv(dir)` gives the variables.
-- `src/session/session-temp-cleanup.ts` is the only code that deletes these folders: `remove(id)` and `sweep()`.
+- `src/session/session-temp-cleanup.ts` is the only code that deletes these folders: `remove(id)`, `retryLocked()` and `sweep()`.
 - `src/session/session-temp-startup.ts` reads what the sweep relies on, and owns the keep list and the process files.
 - `src/session/configured-session-spawn.ts` calls `ensureSessionTempDir`; every local session starts there.
 - `src/utils/env-merge.ts` joins environments. Windows ignores the case of variable names, so `Temp` and `TEMP`, or `Path`

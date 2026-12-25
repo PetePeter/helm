@@ -162,20 +162,16 @@ export class MobileChatJournal {
   /**
    * A session left for good (recycle-bin purge, or a close that never went to
    * the bin): its conversation is not coming back either, so the entries go
-   * now. Returns how many were dropped.
+   * now. Returns how many were dropped. With `reportFailure` a failed save
+   * throws and drops nothing, so a later try still finds what to remove.
    */
   pruneSession(sessionId: string, reportFailure = false): number {
-    const before = this.entries.length;
-    this.entries = this.entries.filter(entry => entry.record.sessionId !== sessionId);
-    const dropped = before - this.entries.length;
-    if (dropped > 0) {
-      if (reportFailure) {
-        const saved = this.persist?.({ epoch: this.currentEpoch, nextSeq: this.nextSeq, entries: this.entries });
-        if (saved === false) throw new Error('Failed to persist the pruned mobile chat journal');
-      } else {
-        this.save();
-      }
-    }
+    const kept = this.entries.filter(entry => entry.record.sessionId !== sessionId);
+    const dropped = this.entries.length - kept.length;
+    if (dropped === 0) return 0;
+    const saved = this.persist?.({ epoch: this.currentEpoch, nextSeq: this.nextSeq, entries: kept });
+    if (reportFailure && saved === false) throw new Error('Failed to persist the pruned mobile chat journal');
+    this.entries = kept;
     return dropped;
   }
 

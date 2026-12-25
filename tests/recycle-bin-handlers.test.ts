@@ -79,6 +79,7 @@ function setupPurgeMaintenance(
   maintenance.add({
     userProfileId: 'test-profile',
     recycleBinManager: bin,
+    sessionManager: { getAllSessions: () => [] },
     memoryManager: { purgeSession: () => undefined },
     artifactManager: artifacts,
     artifactTempRegistry: new ArtifactTempRegistry(),
