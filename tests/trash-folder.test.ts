@@ -101,6 +101,30 @@ describe('moving on the same drive', () => {
     expect(readdirSync(trashDir)).toHaveLength(2);
   });
 
+  it('puts the links back when the move is refused', async () => {
+    const item = makeItem();
+    const held: TrashFolderDeps['rename'] = async () => { throw Object.assign(new Error('held'), { code: 'EPERM' }); };
+    expect(await make({ rename: held }).move(item, 'x')).toEqual({ failed: 'held' });
+    expect(existsSync(join(item, 'node_modules', 'precious.txt'))).toBe(true);
+    outsideIsIntact();
+  });
+
+  onWindows('does not move an item with a link that cannot be removed, and names it', async () => {
+    const item = makeItem();
+    const link = join(item, 'node_modules');
+    const icacls = (...args: string[]) => execFileSync('icacls', args, { stdio: 'ignore' });
+    icacls(link, '/deny', '*S-1-1-0:(DE)', '/L');
+    icacls(item, '/deny', '*S-1-1-0:(DC)');
+    try {
+      expect(await make().move(item, 'x')).toEqual({ failed: expect.stringContaining(link) });
+      expect(readdirSync(trashDir)).toEqual([]);
+      outsideIsIntact();
+    } finally {
+      icacls(item, '/remove:d', '*S-1-1-0');
+      icacls(link, '/remove:d', '*S-1-1-0', '/L');
+    }
+  });
+
   it.each([['the same drive', false], ['another drive', true]])('refuses an item that is itself a link (%s), and leaves links in its target alone', async (_name, far) => {
     const target = makeItem('target');
     const item = join(root, 'work', 'link');
@@ -183,6 +207,14 @@ describe('when the folder cannot be used', () => {
 });
 
 describe('moving to another drive', () => {
+  it('leaves the target of a link that is made while the item is copied alone', async () => {
+    const item = makeItem();
+    const afterCopy = async () => symlinkSync(outside, join(item, 'late'), 'junction');
+    expect(await make({ rename: otherDrive, afterCopy }).move(item, 'x')).toHaveProperty('to');
+    expect(existsSync(item)).toBe(false);
+    outsideIsIntact();
+  });
+
   it('copies, checks, then deletes the source; links are neither copied nor followed', async () => {
     const item = makeItem();
     const result = await make({ rename: otherDrive }).move(item, 'x');

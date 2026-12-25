@@ -7,10 +7,12 @@
  * names reach git only after the caller validated them.
  */
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { resolveThroughLinks } from '../utils/sandbox-path-guard.mjs';
+import { logger } from '../utils/logger.js';
 import { lockingProcesses } from './file-locks.js';
+import { cutLinks, messageOf, removeTree, withoutLinks } from './folder-tools.js';
 
 const GIT_TIMEOUT_MS = 60_000;
 
@@ -124,15 +126,16 @@ function normalize(path: string): string {
   return process.platform === 'win32' ? resolve(path).toLowerCase() : resolveThroughLinks(path);
 }
 
-/** Registered worktrees as git reports them: path and branch (absent when detached). */
-export async function listWorktrees(repoDir: string): Promise<Array<{ path: string; branch?: string }>> {
+/** Registered worktrees as git reports them: path, branch (absent when detached) and whether `git worktree lock` holds it. */
+export async function listWorktrees(repoDir: string): Promise<Array<{ path: string; branch?: string; locked?: true }>> {
   const listing = await git(repoDir, ['worktree', 'list', '--porcelain']);
   return listing.split(/\r?\n\r?\n/).map(block => {
     const lines = block.split(/\r?\n/);
     const path = lines.find(line => line.startsWith('worktree '))?.slice('worktree '.length).trim();
     const ref = lines.find(line => line.startsWith('branch '))?.slice('branch '.length).trim();
-    return path ? { path, ...(ref ? { branch: ref.replace(/^refs\/heads\//, '') } : {}) } : null;
-  }).filter((entry): entry is { path: string; branch?: string } => entry !== null);
+    const locked = lines.some(line => /^locked( |$)/.test(line));
+    return path ? { path, ...(ref ? { branch: ref.replace(/^refs\/heads\//, '') } : {}), ...(locked ? { locked: true as const } : {}) } : null;
+  }).filter((entry): entry is { path: string; branch?: string; locked?: true } => entry !== null);
 }
 
 /** Every local branch name. */
@@ -193,8 +196,50 @@ export async function createWorktree(options: { repoDir: string; baseBranch: str
   return { reused: false };
 }
 
+/**
+ * `git worktree remove`, with the links in the worktree cut first: git deletes through a junction and
+ * empties what it points to, such as the main checkout's node_modules (P-3397). A worktree git refuses
+ * to remove keeps its links.
+ */
 export async function removeWorktree(repoDir: string, path: string, options: { force?: boolean } = {}): Promise<void> {
-  await git(repoDir, ['worktree', 'remove', ...(options.force ? ['--force'] : []), path]);
+  const remove = async () => { await git(repoDir, ['worktree', 'remove', ...(options.force ? ['--force'] : []), path]); };
+  if (!existsSync(path)) return remove();
+  if ((await listWorktrees(repoDir)).some(w => w.locked && normalize(w.path) === normalize(path))) throw new Error(`"${path}" is locked (git worktree lock)`);
+  const refusal = options.force ? null : await plainRemovalRefusal(path);
+  if (refusal) throw new Error(`"${path}" ${refusal}`);
+  // Git deregisters a worktree once it has begun to delete it: what is left then is no place for links.
+  const refused = () => worktreeRegistered(repoDir, path).catch(() => true);
+  await withoutLinks(path, links => (options.force ? remove() : withCutLinksMarked(path, links, remove, refused)), refused);
+}
+
+/** Why git would refuse to remove this worktree without --force, or null. */
+async function plainRemovalRefusal(dir: string): Promise<string | null> {
+  if ((await git(dir, ['status', '--porcelain', '--untracked-files=normal'])).trim()) return 'contains modified or untracked files';
+  return (await trackedPaths(dir, '160000')).some(rel => existsSync(join(dir, rel, '.git'))) ? 'contains submodules' : null;
+}
+
+/**
+ * To git a committed link that was cut is a deleted file, over which it refuses a plain removal. Mark
+ * exactly those as not checked out (skip-worktree), so that git still judges everything else itself.
+ */
+async function withCutLinksMarked(dir: string, cut: string[], remove: () => Promise<void>, refused: () => Promise<boolean>): Promise<void> {
+  const committed = cut.length ? new Set(await trackedPaths(dir, '120000')) : new Set<string>();
+  const marked = cut.map(link => relative(dir, link).replace(/\\/g, '/')).filter(rel => committed.has(rel));
+  if (marked.length) await git(dir, ['update-index', '--skip-worktree', '--', ...marked]);
+  try {
+    await remove();
+  } catch (error) {
+    if (marked.length && await refused()) {
+      await git(dir, ['update-index', '--no-skip-worktree', '--', ...marked])
+        .catch(failure => logger.warn(`[Factory] ${dir}: could not take back the skip-worktree mark of ${describePaths(marked)}: ${messageOf(failure)}`));
+    }
+    throw error;
+  }
+}
+
+/** Paths in the index with this file mode: 120000 for a link, 160000 for a submodule. */
+async function trackedPaths(dir: string, mode: string): Promise<string[]> {
+  return (await git(dir, ['ls-files', '-s', '-z'])).split('\0').filter(line => line.startsWith(`${mode} `)).map(line => line.slice(line.indexOf('\t') + 1));
 }
 
 /**
@@ -222,7 +267,10 @@ export async function removeWorktreeWhenFree(repoDir: string, path: string, opti
         // Deregistered but not deleted: what is left is the forced removal's to finish.
         if (!options.force || await worktreeRegistered(repoDir, path)) throw error;
       }
-      if (options.force && existsSync(path)) rmSync(path, { recursive: true, force: true });
+      if (options.force && existsSync(path)) {
+        await cutLinks(path);
+        await removeTree(path); // not rmSync: in Electron that deletes through a junction
+      }
       // git leaves the directory behind when a process held it, and prune never deletes one: an
       // EMPTY leftover goes here (rmdir refuses anything with content), so its name is reusable (UAT U25).
       if (existsSync(path) && readdirSync(path).length === 0) rmdirSync(path);
@@ -393,11 +441,17 @@ export function quarantineRoot(repoDir: string): string {
   return `${worktreeRoot(repoDir)}-quarantine`;
 }
 
-/** Move a leftover directory to the quarantine root. Throws while a process holds it. */
-export function quarantineDir(repoDir: string, dir: string, now: Date = new Date()): string {
+/**
+ * Move a leftover directory to the quarantine root, without its links: whoever deletes it later must not
+ * delete through one. Throws while a process holds it or a link in it cannot be removed.
+ */
+export async function quarantineDir(repoDir: string, dir: string, now: Date = new Date()): Promise<string> {
   const to = join(quarantineRoot(repoDir), `${basename(dir)}-${now.toISOString().replace(/[:.]/g, '-')}`);
   mkdirSync(dirname(to), { recursive: true });
-  renameSync(dir, to);
+  await withoutLinks(dir, async links => {
+    renameSync(dir, to);
+    if (links.length) logger.info(`[Factory] Moved ${dir} to the quarantine without its links: ${describePaths(links)}`);
+  });
   return to;
 }
 
@@ -440,9 +494,11 @@ export async function reconcileWorktreeDirs(repoDir: string, options: { inUse?: 
       if (linkedToLiveAdmin(dir)) continue; // git still knows it under another spelling of the path: never move it
       const trashed = await options.moveDue?.(dir);
       if (trashed) (result.trashed ??= []).push({ from: dir, to: trashed });
-      else result.quarantined.push({ from: dir, to: quarantineDir(repoDir, dir, options.now?.()), files });
-    } catch {
-      if (existsSync(dir)) result.held.push(dir); // still held by a process that is exiting
+      else result.quarantined.push({ from: dir, to: await quarantineDir(repoDir, dir, options.now?.()), files });
+    } catch (error) {
+      if (!existsSync(dir)) continue;
+      result.held.push(dir); // mostly a process that is still exiting
+      logger.warn(`[Factory] Leftover ${dir} stays for now: ${messageOf(error)}`);
     }
   }
   return result;

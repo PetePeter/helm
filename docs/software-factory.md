@@ -681,6 +681,13 @@ manager has no branch: the refusal names `factory_remove_sequence` or `session_c
   is recorded (`factoryMergedSha`), so a retry after a half-done cleanup still finishes.
 - **Untracked is not work**: untracked files in the child's worktree (a test run's `__pycache__`)
   never block a merge; they are listed in an `untracked files` step as a note.
+- **Links are cut first**: before Helm deletes a worktree or moves one to the quarantine or the trash
+  folder, it removes every junction and symlink in it, at any depth, each the link itself. Without that,
+  `git worktree remove` (with or without `--force`) and Electron's `rmSync` empty the folder a junction
+  points to, such as the main checkout's `node_modules`. If a link cannot be removed, or a folder in the
+  worktree is a mounted volume, no file is deleted or moved, and the step or the log says why. When the
+  removal or move is then refused, the links are put back. A link made while git is already deleting is
+  not caught: the session is closed first for that reason.
 - **Forced removal only when nothing is lost**: once the branch has landed and the
   worktree has no tracked changes, the worktree is removed with `git worktree remove --force`, so
   untracked and ignored leftovers go with it; the `remove worktree` step lists what was dropped

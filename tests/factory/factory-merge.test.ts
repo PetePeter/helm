@@ -1,6 +1,6 @@
 /** factory_merge and the close gate, against real temp git repositories. */
 import { describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { callMcpTool, type McpToolDispatcherDeps } from '../../src/mcp/tools/dispatcher.js';
 import { HARD_DENY_TOOLS } from '../../src/mcp/peer/inbound-call-gate.js';
@@ -57,6 +57,20 @@ describe('factory_merge: a worker into its sequence manager', () => {
     expect(sm.sessionId).toBeDefined();
     expect(HARD_DENY_TOOLS.has('factory_merge')).toBe(true);
     void h;
+  });
+
+  it('leaves the folder a node_modules link in the worktree points to alone (P-3397)', async () => {
+    const { h, sm, worker, merge } = await team();
+    const dir = worker.worktree!.path;
+    commit(dir, '.gitignore', 'node_modules\n');
+    const real = join(h.workDir, 'node_modules');
+    mkdirSync(real);
+    writeFileSync(join(real, 'pkg.js'), 'x');
+    symlinkSync(real, join(dir, 'node_modules'), 'junction');
+    const result = await merge(sm.sessionId, worker.sessionId);
+    expect(result.steps.find(s => s.step === 'remove worktree')).toMatchObject({ ok: true });
+    expect(existsSync(dir)).toBe(false);
+    expect(readdirSync(real)).toEqual(['pkg.js']);
   });
 
   it('merges past untracked and ignored leftovers, notes them, and force-removes the merged worktree (UAT U6/U7)', async () => {

@@ -3,9 +3,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { holdDir } from './hold-dir.js';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
   git, branchExists, createWorktree, currentBranch, deleteMergedBranch, hasTrackedChanges, isAncestor, untrackedPaths, mergeBranch,
   pushTargetBranch, pushTargetUrl, quarantineRoot, reconcileWorktreeDirs, removeWorktree, removeWorktreeWhenFree, worktreePathFor, worktreeRegistered,
@@ -355,5 +356,208 @@ describe('removeWorktreeWhenFree on a leftover directory git no longer lists (UA
     expect(await reconcileWorktreeDirs(repo)).toEqual({ removed: [], quarantined: [], held: [] });
     await expect(removeWorktreeWhenFree(repo, path.toLowerCase(), { tries: 1 })).resolves.toBe('removed');
     expect(existsSync(path)).toBe(false);
+  });
+});
+
+/** A real directory symlink needs a privilege on Windows that a junction does not. */
+const canSymlink = (() => {
+  const dir = mkdtempSync(join(tmpdir(), 'helm-symlink-probe-'));
+  try {
+    symlinkSync(dir, join(dir, 'link'), 'dir');
+    unlinkSync(join(dir, 'link'));
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+})();
+
+/** The path of the Electron binary, or null where it was not downloaded. */
+const electronBinary = (() => {
+  try {
+    const path = createRequire(import.meta.url)('electron') as unknown;
+    return typeof path === 'string' && existsSync(path) ? path : null;
+  } catch {
+    return null;
+  }
+})();
+
+describe('links in a worktree (P-3397: a removal emptied the real node_modules)', () => {
+  let target: string;
+  let path: string;
+
+  const targetIsWhole = () => expect(readdirSync(target, { recursive: true }).map(String).sort()).toEqual(['.bin', join('.bin', 'run'), 'pkg', join('pkg', 'index.js')]);
+  /** At the root and nested, as a monorepo has them. */
+  const linkIn = (dir: string) => {
+    mkdirSync(join(dir, 'packages', 'one'), { recursive: true });
+    for (const link of [join(dir, 'node_modules'), join(dir, 'packages', 'one', 'node_modules')]) symlinkSync(target, link, 'junction');
+  };
+
+  beforeEach(async () => {
+    target = join(root, 'target');
+    for (const file of [['pkg', 'index.js'], ['.bin', 'run']]) {
+      mkdirSync(join(target, file[0]), { recursive: true });
+      writeFileSync(join(target, ...file), 'real');
+    }
+    // No trailing slash: on POSIX the link is a file to git.
+    commitFile(repo, '.gitignore', 'node_modules\n');
+    path = worktreePathFor(repo, 'P-0009-linked');
+    await createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-0009-linked', path });
+  });
+
+  it.each([true, false])('removes the worktree and leaves what its links point to alone (force: %s)', async (force) => {
+    linkIn(path);
+    await expect(removeWorktreeWhenFree(repo, path, { force, tries: 1 })).resolves.toBe('removed');
+    expect(existsSync(path)).toBe(false);
+    targetIsWhole();
+  });
+
+  it.runIf(process.platform === 'win32')('leaves the target alone while a process holds the worktree, and on the retry that finishes it', async () => {
+    linkIn(path);
+    const holder = holdDir(join(path, 'packages'));
+    try {
+      await holder.held;
+      await expect(removeWorktreeWhenFree(repo, path, { force: true, tries: 1 })).rejects.toThrow();
+      targetIsWhole();
+    } finally {
+      await holder.release();
+    }
+    await expect(removeWorktreeWhenFree(repo, path, { force: true })).resolves.toBe('removed');
+    targetIsWhole();
+  });
+
+  it('keeps the links of a worktree git would refuse to remove: with work in it, or locked', async () => {
+    linkIn(path);
+    writeFileSync(join(path, 'wip.txt'), 'x');
+    await expect(removeWorktreeWhenFree(repo, path, { tries: 1 })).rejects.toThrow(/modified or untracked/);
+    expect(existsSync(join(path, 'node_modules', 'pkg'))).toBe(true);
+
+    sh(repo, 'worktree', 'lock', '--reason', 'busy', path);
+    await expect(removeWorktreeWhenFree(repo, path, { force: true, tries: 1 })).rejects.toThrow(/locked/);
+    expect(existsSync(join(path, 'node_modules', 'pkg'))).toBe(true);
+    targetIsWhole();
+  });
+
+  it.runIf(process.platform === 'win32')('deletes nothing and names the link when one cannot be removed', async () => {
+    linkIn(path);
+    const parent = join(path, 'packages', 'one');
+    const link = join(parent, 'node_modules');
+    const icacls = (...args: string[]) => execFileSync('icacls', args, { stdio: 'ignore' });
+    icacls(link, '/deny', '*S-1-1-0:(DE)', '/L');
+    icacls(parent, '/deny', '*S-1-1-0:(DC)');
+    try {
+      const failure = await removeWorktreeWhenFree(repo, path, { force: true, tries: 1 }).then(() => null, (error: Error) => error);
+      expect(failure?.message).toContain(link);
+      expect(existsSync(join(path, 'node_modules', 'pkg'))).toBe(true); // cut before the one that failed: put back
+      expect(existsSync(join(path, 'a.txt'))).toBe(true);
+      expect(await worktreeRegistered(repo, path)).toBe(true);
+      targetIsWhole();
+    } finally {
+      icacls(parent, '/remove:d', '*S-1-1-0');
+      icacls(link, '/remove:d', '*S-1-1-0', '/L');
+    }
+  });
+
+  it('leaves a file written after the check to git, which refuses a plain removal; the links come back', async () => {
+    linkIn(path);
+    const late = join(path, 'late.txt');
+    const timer = setInterval(() => {
+      if (existsSync(join(path, 'packages', 'one', 'node_modules'))) return;
+      clearInterval(timer);
+      if (existsSync(path)) writeFileSync(late, 'work');
+    }, 1);
+    try {
+      await expect(removeWorktreeWhenFree(repo, path, { tries: 1 })).rejects.toThrow(/modified or untracked/);
+    } finally {
+      clearInterval(timer);
+    }
+    expect(readFileSync(late, 'utf8')).toBe('work');
+    expect(existsSync(join(path, 'packages', 'one', 'node_modules', 'pkg'))).toBe(true);
+    targetIsWhole();
+  });
+
+  it.runIf(process.platform === 'win32')('puts the links of an orphan back when it cannot be moved', async () => {
+    const orphan = worktreePathFor(repo, 'P-0012-held');
+    linkIn(orphan);
+    const holder = holdDir(join(orphan, 'packages'));
+    try {
+      await holder.held;
+      expect((await reconcileWorktreeDirs(repo)).held).toEqual([orphan]);
+      expect(existsSync(join(orphan, 'node_modules', 'pkg'))).toBe(true);
+    } finally {
+      await holder.release();
+    }
+    targetIsWhole();
+  });
+
+  it('moves an orphan to the quarantine without its links', async () => {
+    const orphan = worktreePathFor(repo, 'P-0010-orphan');
+    mkdirSync(orphan);
+    writeFileSync(join(orphan, 'evidence.txt'), 'keep me');
+    linkIn(orphan);
+    const { quarantined } = await reconcileWorktreeDirs(repo);
+    expect(quarantined.map(q => q.from)).toEqual([orphan]);
+    expect(readdirSync(quarantined[0].to, { recursive: true }).map(String).sort()).toEqual(['evidence.txt', 'packages', join('packages', 'one')]);
+    targetIsWhole();
+  });
+
+  describe('a link that is committed', () => {
+    /** Committed by its mode alone, so it needs no privilege: git checks it out as a plain file where it may not make links. */
+    const commitLink = () => { // not checked out by this: missing, as after a cut
+      writeFileSync(join(root, 'link-text'), '../target');
+      const blob = sh(path, 'hash-object', '-w', join(root, 'link-text'));
+      sh(path, 'update-index', '--add', '--cacheinfo', `120000,${blob},linked`);
+      sh(path, 'commit', '-q', '-m', 'a link');
+    };
+
+    it('and that the user deleted is work: a plain removal is refused', async () => {
+      commitLink();
+      linkIn(path);
+      await expect(removeWorktreeWhenFree(repo, path, { tries: 1 })).rejects.toThrow(/modified or untracked/);
+      expect(existsSync(join(path, 'node_modules', 'pkg'))).toBe(true);
+      targetIsWhole();
+    });
+
+    it('and that Helm cut and marked does not stop a plain removal', async () => {
+      commitLink();
+      sh(path, 'update-index', '--skip-worktree', '--', 'linked');
+      await expect(removeWorktreeWhenFree(repo, path, { tries: 1 })).resolves.toBe('removed');
+    });
+
+    it.runIf(canSymlink)('is cut, and the plain removal goes through', async () => {
+      sh(repo, 'config', 'core.symlinks', 'true');
+      commitLink();
+      symlinkSync(target, join(path, 'elsewhere'), 'dir');
+      sh(path, 'add', 'elsewhere');
+      sh(path, 'commit', '-q', '-m', 'a real link');
+      sh(path, 'checkout', '--', 'linked');
+      await expect(removeWorktreeWhenFree(repo, path, { tries: 1 })).resolves.toBe('removed');
+      targetIsWhole();
+    });
+  });
+
+  // Helm runs in Electron, whose rmSync deletes through a junction where the Node of these tests does not.
+  it.runIf(electronBinary)('leaves the target alone in Electron\'s own Node, also for a leftover git no longer lists', async () => {
+    linkIn(path);
+    const leftover = worktreePathFor(repo, 'P-0011-leftover');
+    linkIn(leftover);
+    const { build } = await import('esbuild');
+    const bundle = join(root, 'factory-git.cjs');
+    await build({
+      stdin: {
+        contents: `import { removeWorktreeWhenFree } from './src/session/factory-git.ts';
+          const [repo, ...paths] = process.argv.slice(2);
+          (async () => { for (const path of paths) console.log(await removeWorktreeWhenFree(repo, path, { force: true, tries: 1 })); })()
+            .then(() => process.exit(0), error => { console.error(error); process.exit(1); });`,
+        resolveDir: resolve(__dirname, '../..'), loader: 'ts',
+      },
+      bundle: true, platform: 'node', format: 'cjs', outfile: bundle, logLevel: 'silent',
+      define: { 'import.meta.url': JSON.stringify('file:///C:/helm-test/factory-git.js') },
+    });
+    const out = execFileSync(electronBinary!, [bundle, repo, path, leftover], { encoding: 'utf8', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', VITEST: '1' } });
+    expect(out.match(/^removed$/gm)).toHaveLength(2);
+    expect([existsSync(path), existsSync(leftover)]).toEqual([false, false]);
+    targetIsWhole();
   });
 });

@@ -402,7 +402,7 @@ export class HelmFactoryService {
     }
     if ('failed' in result) throw new Error(result.failed);
     // The rename proves that nothing holds it and frees its name; a copy that fails leaves it there.
-    const waiting = factoryGit.quarantineDir(projectDir, dir);
+    const waiting = await factoryGit.quarantineDir(projectDir, dir);
     this.trashCopies = this.trashCopies.then(async () => {
       const copied = this.disposed ? { failed: 'Helm is closing' } : await trash.move(waiting, label, { approved });
       if ('to' in copied) return;
@@ -1382,7 +1382,7 @@ export class HelmFactoryService {
         // Git cannot say what is in it any more, and a landed branch says nothing about files never committed.
         const { quarantined } = await this.reconcileRepo(projectDir, projectId);
         const moved = quarantined.find(q => factoryGit.samePath(q.from, dir));
-        if (!moved) throw new Error(`kept: git no longer lists ${dir}, so its files cannot be checked, and it could not be moved to the quarantine (in use, or held by a process)`);
+        if (!moved) throw new Error(`kept: git no longer lists ${dir}, so its files cannot be checked, and it could not be moved to the quarantine (in use, held by a process, or with a link in it that cannot be removed)`);
         return `git no longer lists ${dir}, so its files could not be checked: moved to ${moved.to} (review, then delete)`;
       }
       const approved = registered && existsSync(dir) ? await this.deps.trash?.()?.approve(dir) : null;

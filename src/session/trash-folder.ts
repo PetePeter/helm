@@ -6,14 +6,14 @@
  * is given up on. When in doubt the item stays where it is.
  */
 import { randomUUID } from 'node:crypto';
-import { mkdir, readdir, rename, rm, unlink } from 'node:fs/promises';
+import { mkdir, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { logger } from '../utils/logger.js';
 import { isPathInside } from '../utils/sandbox-path-guard.mjs';
 import {
-  SPARE_BYTES, UNSAFE_CHARS, answeredWithin, assertRealFolder, checkFolder, copyEntries, freeBytes, leadsAway, listTree, messageOf,
-  removeTree, type Entry,
+  SPARE_BYTES, UNSAFE_CHARS, answeredWithin, assertRealFolder, checkFolder, copyEntries, cutLinks, freeBytes, listTree, messageOf,
+  removeTree, withoutLinks, type Entry,
 } from './folder-tools.js';
 
 export interface TrashFolderDeps {
@@ -107,7 +107,8 @@ export class TrashFolder {
 
     const to = join(folder, this.nameFor(label));
     try {
-      await this.rename(item, to);
+      // Whoever empties the trash folder may use a tool that deletes through a link.
+      await withoutLinks(item, () => this.rename(item, to));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EXDEV') return { failed: messageOf(error) };
       if (options.copy === false) return { otherDrive: true };
@@ -119,7 +120,6 @@ export class TrashFolder {
       logger.info(`[Trash] Moved ${item} -> ${to} (another drive)`);
       return { to };
     }
-    await unlinkLinks(to).catch(error => logger.warn(`[Trash] Could not remove every link in ${to}: ${messageOf(error)}`));
     logger.info(`[Trash] Moved ${item} -> ${to}`);
     return { to };
   }
@@ -167,7 +167,7 @@ export class TrashFolder {
       return messageOf(error);
     }
     // The copy is whole from here on, so it stays even if part of the source does.
-    await removeTree(item).catch(error => logger.warn(`[Trash] ${to} is a full copy, but ${item} is not fully deleted: ${messageOf(error)}`));
+    await cutLinks(item).then(() => removeTree(item)).catch(error => logger.warn(`[Trash] ${to} is a full copy, but ${item} is not fully deleted: ${messageOf(error)}`));
     return null;
   }
 
@@ -177,11 +177,3 @@ export class TrashFolder {
 }
 
 const filesOf = (entries: Entry[]) => entries.filter(entry => !entry.dir).map(entry => [entry.rel, `${entry.size} ${entry.mtimeMs}`] as const);
-
-async function unlinkLinks(dir: string): Promise<void> {
-  for (const child of await readdir(dir, { withFileTypes: true })) {
-    const path = join(dir, child.name);
-    if (child.isSymbolicLink()) await unlink(path);
-    else if (child.isDirectory() && !(await leadsAway(path))) await unlinkLinks(path);
-  }
-}

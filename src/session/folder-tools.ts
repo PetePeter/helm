@@ -162,6 +162,83 @@ export async function listTree(root: string, options: { links?: boolean } = {}, 
   return entries;
 }
 
+interface Link {
+  path: string;
+  target: string;
+  toFile: boolean;
+}
+
+/**
+ * Remove every link below `dir` (junctions, symlinks), each the link itself. Call it before anything else may
+ * delete `dir`: `git worktree remove` and, in Electron, `rmSync` empty the folder a junction points to.
+ * All links are found and read before the first is removed. Throws when one cannot be removed, with the others
+ * back in place, or when a folder leads to another volume; the caller must then delete nothing.
+ * Limit: a link made after this, while the caller deletes, is not seen. Close what works in `dir` first.
+ */
+export async function cutLinks(dir: string): Promise<void> {
+  await cut(dir);
+}
+
+/**
+ * Run `action` on `dir` without its links. When it fails they are put back, unless `restoreIf` says no:
+ * for an action that can fail with half of `dir` gone. Any link that could not be put back is named in the error.
+ */
+export async function withoutLinks<T>(dir: string, action: (links: string[]) => Promise<T>, restoreIf: () => Promise<boolean> = async () => true): Promise<T> {
+  const links = await cut(dir);
+  try {
+    return await action(links.map(link => link.path));
+  } catch (error) {
+    if (links.length && await restoreIf()) {
+      const lost = await restore(links);
+      if (lost && error instanceof Error) error.message += lost; // the same error: callers read its code
+    }
+    throw error;
+  }
+}
+
+async function cut(dir: string): Promise<Link[]> {
+  await assertRealFolder(dir);
+  const links: Link[] = [];
+  for (const path of await findLinks(dir)) links.push({ path, target: await readlink(path), toFile: await leadsToFile(path) });
+  for (const [index, { path }] of links.entries()) {
+    try {
+      await unlink(path);
+    } catch (error) {
+      const lost = await restore(links.slice(0, index));
+      throw new Error(`the link ${path} could not be removed, so nothing was deleted: ${messageOf(error)}${lost}`);
+    }
+  }
+  return links;
+}
+
+/** Returns what to add to the error: the links that are gone for good, or nothing. Windows does not tell Node a junction from a symlink, so a folder symlink with a full path comes back as a junction. */
+async function restore(links: Link[]): Promise<string> {
+  const lost: string[] = [];
+  for (const { path, target, toFile } of links) {
+    try {
+      await makeLink(toFile, target, path);
+    } catch (error) {
+      lost.push(`${path} -> ${target} (${messageOf(error)})`);
+    }
+  }
+  return lost.length ? `; these links were removed and could not be put back: ${lost.join(', ')}` : '';
+}
+
+async function findLinks(dir: string): Promise<string[]> {
+  const links: string[] = [];
+  for (const child of await readdir(dir, { withFileTypes: true })) {
+    const path = join(dir, child.name);
+    // The listing calls every reparse point a link, also a mounted volume or a cloud folder; lstat tells them apart.
+    const info = child.isSymbolicLink() ? await lstat(path) : child;
+    if (info.isSymbolicLink()) links.push(path);
+    else if (info.isDirectory()) {
+      if (await leadsAway(path)) throw new Error(`${path} leads to another place and is not a link, so nothing was deleted`);
+      links.push(...await findLinks(path));
+    }
+  }
+  return links;
+}
+
 /** rm removes links themselves, never what they point to; listTree has already refused mounted volumes. */
 export async function removeTree(root: string): Promise<void> {
   await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
@@ -189,7 +266,7 @@ export async function copyEntries(from: string, to: string, entries: readonly En
     const [source, target] = [join(from, entry.rel), join(to, entry.rel)];
     if (entry.link !== undefined) {
       const link = await options.linkTarget?.(entry.link) ?? entry.link;
-      await makeLink(source, link, target);
+      await makeLink(await leadsToFile(source), link, target);
       wanted.push({ ...entry, link });
       continue;
     }
@@ -214,11 +291,12 @@ const treeShape = (list: readonly Entry[]) =>
 export const treeState = (list: readonly Entry[]) => `${treeShape(list)}\n${list.map(entry => entry.mtimeMs).join()}`;
 
 /** A junction needs no rights and can point at a folder that is gone. The other kinds can need them, and then this throws. */
-async function makeLink(source: string, link: string, target: string): Promise<void> {
-  const toFile = await stat(source).then(info => !info.isDirectory(), () => false);
+async function makeLink(toFile: boolean, link: string, target: string): Promise<void> {
   const local = isAbsolute(link) && !isNetworkPath(link);
   await symlink(link, target, toFile ? 'file' : local ? 'junction' : 'dir');
 }
+
+const leadsToFile = (link: string): Promise<boolean> => stat(link).then(info => !info.isDirectory(), () => false);
 
 /** Copy one file; returns the hash of what was read. */
 async function copyFile(from: string, to: string): Promise<string> {
