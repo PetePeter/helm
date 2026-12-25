@@ -280,6 +280,12 @@ Reactive state lives in `renderer/composables/useRecycleBin.ts` — module-singl
 refs shared by the badge and the modal, so the count is never stale relative to the
 list.
 
+### Moving the temp folders
+
+The bin of every profile must be empty, without waiting purges, before the user can choose [another place](session-temp-folder.md#another-place)
+for the session temp folders. A session closed between that choice and the restart is moved with the others, so a restore
+finds its files. When the present place is gone, waiting purges do not block the change and stay queued.
+
 ### Space used by the temp folders
 
 A line under the title gives the size of all [session temp folders](session-temp-folder.md), and the part of sessions in

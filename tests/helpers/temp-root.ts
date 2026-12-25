@@ -17,3 +17,13 @@ import { join } from 'node:path';
 export function makeTempRoot(prefix: string): string {
   return realpathSync(mkdtempSync(join(tmpdir(), prefix)));
 }
+
+/**
+ * The same, but never in the data folder of a Helm: a Helm session's temp folder is in there, and the session
+ * temp setting rightly refuses every folder in it.
+ */
+export function makeTempRootOutsideHelm(prefix: string): string {
+  const inHelm = tmpdir().split(/[\\/]/).some(part => part.toLowerCase() === 'helm');
+  const normal = process.platform === 'win32' ? join(process.env.LOCALAPPDATA ?? '', 'Temp') : '/tmp';
+  return realpathSync.native(mkdtempSync(join(inHelm ? normal : tmpdir(), prefix)));
+}

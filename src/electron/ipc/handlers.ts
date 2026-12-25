@@ -54,7 +54,8 @@ import { setupConfigHandlers } from './config-handlers.js';
 import { setupToolsHandlers } from './tools-handlers.js';
 import { setupKeyboardHandlers } from './keyboard-handlers.js';
 import { setupSystemHandlers, cleanupWorkTempFiles } from './system-handlers.js';
-import { createTrashFolder, setupTrashFolderHandlers } from './trash-folder-handlers.js';
+import { createTrashFolder, projectAndHelmDirs, setupTrashFolderHandlers } from './trash-folder-handlers.js';
+import { setupSessionTempFolderHandlers } from './session-temp-folder-handlers.js';
 import { setupUpdateHandlers } from './update-handlers.js';
 import { setupAdminVoiceSurface } from './voice-handlers.js';
 import { createBroadcastServices, setupBroadcastHandlers } from './broadcast-handlers.js';
@@ -71,6 +72,7 @@ import { escalationOf, resolveRoleContext, roleSourcesOf } from '../../session/h
 import { setupScheduledTaskHandlers } from './scheduled-task-handlers.js';
 import { setupRecycleBinHandlers } from './recycle-bin-handlers.js';
 import { SessionTempCleanup } from '../../session/session-temp-cleanup.js';
+import { cleanOldSessionTempRoots } from '../../session/session-temp-move.js';
 import { findSessionTempDir } from '../../session/session-temp-dir.js';
 import { forgetOwnHelmProcess, writeMissingSessionFiles, type SessionTempStartup } from '../../session/session-temp-startup.js';
 import { RecycleBinPurgeMaintenance } from '../recycle-bin-purge-maintenance.js';
@@ -538,6 +540,13 @@ export function registerIPCHandlers(
   setupKeyboardHandlers(keyboard);
   setupSystemHandlers(dirname ?? process.cwd());
   setupTrashFolderHandlers(configLoader, trashFolder);
+  setupSessionTempFolderHandlers({
+    bins: () => registry.all().map(runtime => runtime.recycleBinManager),
+    protectedDirs: () => {
+      const trash = configLoader.getTrashFolder();
+      return [...projectAndHelmDirs(registry.all().flatMap(runtime => runtime.projectStore.list())), ...(trash ? [trash] : [])];
+    },
+  });
   setupUpdateHandlers({
     tempDir: getTempDir(dirname ?? process.cwd()),
     modeStore: configLoader,
@@ -703,6 +712,7 @@ export function registerIPCHandlers(
   const startMaintenance = () => {
     recycleBinPurgeMaintenance.start();
     void sessionTempCleanup.sweep();
+    void cleanOldSessionTempRoots();
     for (const { service } of profileMcpServiceFactory.all()) service.startFactorySweep();
   };
   setupRuntimeGroupHandlers(runtimeGroupManager, windowManager);

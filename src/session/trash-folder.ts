@@ -5,21 +5,16 @@
  * Nothing here blocks the main process: every disk call is async, and a drive that does not answer
  * is given up on. When in doubt the item stays where it is.
  */
-import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream, createWriteStream } from 'node:fs';
-import { lstat, mkdir, readdir, realpath, rename, rm, statfs, unlink, writeFile } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, parse, resolve } from 'node:path';
-import { Transform } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdir, readdir, rename, rm, unlink } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { logger } from '../utils/logger.js';
 import { isPathInside } from '../utils/sandbox-path-guard.mjs';
-
-const ANSWER_TIMEOUT_MS = 3_000;
-/** Left free on the target after a copy. */
-const SPARE_BYTES = 100 * 1024 * 1024;
-/** Control characters, line separators and the marks that reorder text. */
-const UNSAFE_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+import {
+  SPARE_BYTES, UNSAFE_CHARS, answeredWithin, assertRealFolder, checkFolder, copyEntries, freeBytes, leadsAway, listTree, messageOf,
+  removeTree, type Entry,
+} from './folder-tools.js';
 
 export interface TrashFolderDeps {
   /** The setting as saved; empty or absent means off. */
@@ -49,8 +44,6 @@ export type TrashMove =
 /** The files an item held when it was found safe to delete: path to size and time. */
 export type TrashApproval = ReadonlyMap<string, string>;
 
-interface Entry { rel: string; dir: boolean; size: number; mtimeMs: number }
-
 /** The path as an AI session may read it: one line that cannot leave its quotes. Null when off. */
 export function trashPathForPrompt(path: string | undefined): string | null {
   return path?.replace(UNSAFE_CHARS, '').replace(/"/g, '').trim() || null;
@@ -65,33 +58,9 @@ export class TrashFolder {
   }
 
   /** Check a folder, making it when missing. Returns its normal spelling; throws the reason it cannot be used. */
-  async check(candidate: string): Promise<string> {
-    const given = candidate.trim();
-    if (!given) throw new Error('Choose a folder.');
-    if (given.search(UNSAFE_CHARS) >= 0) throw new Error('The path has characters that are not allowed.');
-    if (!isFullPath(given)) throw new Error('Choose a full path, with its drive.');
-    const path = resolve(given);
-    const { root } = parse(path);
-    if (sameText(stripSlash(path), stripSlash(root))) throw new Error('A whole drive cannot be the trash folder. Choose a folder on it.');
-
-    const real = await this.answered(this.realLocation(path));
-    const others = await Promise.all(this.deps.protectedDirs().map(async dir => ({
-      dir,
-      // A project on a drive that is offline is still compared as it is written.
-      spellings: [resolve(dir), await this.answered(this.realLocation(dir)).catch(() => resolve(dir))],
-    })));
-    for (const { dir, spellings } of others) {
-      if (spellings.some(other => [path, real].some(mine => isPathInside(other, mine) || isPathInside(mine, other)))) {
-        throw new Error(`The trash folder cannot be in, or contain, a project, its worktrees or Helm's own data: ${dir}`);
-      }
-    }
-
-    await this.answered(mkdir(path, { recursive: true }));
-    if (!(await this.answered(lstat(path))).isDirectory()) throw new Error('The trash folder must be a real folder, not a file or a link.');
-    const probe = join(path, `.helm-check-${randomUUID()}`);
-    await this.answered(writeFile(probe, '', { flag: 'wx' }));
-    await this.answered(unlink(probe));
-    return path;
+  check(candidate: string): Promise<string> {
+    const { protectedDirs, timeoutMs, realpath } = this.deps;
+    return checkFolder(candidate, { label: 'trash folder', protectedDirs: protectedDirs(), timeoutMs, realpath });
   }
 
   /**
@@ -186,27 +155,12 @@ export class TrashFolder {
     try {
       const before = await listTree(item);
       const needed = before.reduce((sum, entry) => sum + entry.size, 0);
-      const free = await this.answered((this.deps.freeBytes ?? freeBytes)(dirname(to)));
+      const free = await answeredWithin((this.deps.freeBytes ?? freeBytes)(dirname(to)), this.deps.timeoutMs);
       if (free < needed + SPARE_BYTES) return `not enough free space for the copy (${needed} bytes needed, ${free} free)`;
 
       await mkdir(partial);
       made = true;
-      const hashes = new Map<string, string>();
-      for (const entry of before) {
-        if (entry.dir) await mkdir(join(partial, entry.rel));
-        else hashes.set(entry.rel, await copyFile(join(item, entry.rel), join(partial, entry.rel)));
-      }
-      await this.deps.afterCopy?.(partial);
-
-      const shape = (entries: Entry[]) => entries.map(entry => `${entry.dir ? 'd' : entry.size} ${entry.rel}`).join('\n');
-      const copied = await listTree(partial);
-      if (shape(copied) !== shape(before)) throw new Error('the copy is not complete');
-      for (const [rel, hash] of hashes) {
-        if (await hashFile(join(partial, rel)) !== hash) throw new Error(`the copy of ${rel} is damaged`);
-      }
-      const after = await listTree(item);
-      const times = (entries: Entry[]) => entries.map(entry => entry.mtimeMs).join();
-      if (shape(after) !== shape(before) || times(after) !== times(before)) throw new Error('it changed during the copy');
+      await copyEntries(item, partial, before, { afterCopy: this.deps.afterCopy });
       await this.rename(partial, to);
     } catch (error) {
       if (made) await rm(partial, { recursive: true, force: true }).catch(() => undefined);
@@ -220,78 +174,9 @@ export class TrashFolder {
   private rename(from: string, to: string): Promise<void> {
     return (this.deps.rename ?? rename)(from, to);
   }
-
-  /** Links followed on the part that exists, the rest as written. */
-  private async realLocation(path: string): Promise<string> {
-    const tail: string[] = [];
-    for (let current = resolve(path); ; current = dirname(current)) {
-      try {
-        return join(await (this.deps.realpath ?? realpath)(current), ...tail);
-      } catch {
-        if (dirname(current) === current) return resolve(path);
-        tail.unshift(basename(current));
-      }
-    }
-  }
-
-  private answered<T>(work: Promise<T>): Promise<T> {
-    let timer: ReturnType<typeof setTimeout>;
-    const late = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => reject(new Error('the drive does not answer')), this.deps.timeoutMs ?? ANSWER_TIMEOUT_MS);
-    });
-    return Promise.race([work, late]).finally(() => clearTimeout(timer));
-  }
-}
-
-/** Windows also calls `\x` absolute, which follows the current drive. `\\?\` and `\\.\` would dodge the comparisons. */
-function isFullPath(path: string): boolean {
-  if (process.platform !== 'win32') return isAbsolute(path);
-  return /^[a-z]:[\\/]/i.test(path) || /^[\\/]{2}[^\\/?.][^\\/]*[\\/]+[^\\/]+/.test(path);
-}
-
-const stripSlash = (path: string) => path.replace(/[\\/]+$/, '');
-const sameText = (a: string, b: string) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-async function freeBytes(dir: string): Promise<number> {
-  const { bavail, bsize } = await statfs(dir);
-  return bavail * bsize;
-}
-
-/** Node reports a mounted volume as a plain folder; only its real path gives it away. */
-async function leadsAway(dir: string): Promise<boolean> {
-  const parent = await realpath(dirname(dir));
-  return !sameText(await realpath(dir), join(parent, basename(dir)));
-}
-
-/** Reading a link or a mounted volume shows what it points to, so an item must pass this before any walk. */
-async function assertRealFolder(item: string): Promise<void> {
-  if (!(await lstat(item)).isDirectory()) throw new Error('it is a link or a file, not a folder');
-  if (await leadsAway(item)) throw new Error('it leads to another place');
 }
 
 const filesOf = (entries: Entry[]) => entries.filter(entry => !entry.dir).map(entry => [entry.rel, `${entry.size} ${entry.mtimeMs}`] as const);
-
-/** Every folder and file below `root`, parents first. Links are left out. Throws when a folder leads to another volume. */
-async function listTree(root: string, rel = ''): Promise<Entry[]> {
-  const entries: Entry[] = [];
-  const children = await readdir(join(root, rel), { withFileTypes: true });
-  children.sort((a, b) => (a.name < b.name ? -1 : 1));
-  for (const child of children) {
-    const childRel = join(rel, child.name);
-    const path = join(root, childRel);
-    if (child.isDirectory()) {
-      if (await leadsAway(path)) throw new Error(`${childRel} leads out of the folder`);
-      entries.push({ rel: childRel, dir: true, size: 0, mtimeMs: 0 }, ...await listTree(root, childRel));
-    } else if (child.isFile()) {
-      const info = await lstat(path);
-      entries.push({ rel: childRel, dir: false, size: info.size, mtimeMs: info.mtimeMs });
-    } else if (!child.isSymbolicLink()) {
-      throw new Error(`${childRel} is not a file or folder`);
-    }
-  }
-  return entries;
-}
 
 async function unlinkLinks(dir: string): Promise<void> {
   for (const child of await readdir(dir, { withFileTypes: true })) {
@@ -299,23 +184,4 @@ async function unlinkLinks(dir: string): Promise<void> {
     if (child.isSymbolicLink()) await unlink(path);
     else if (child.isDirectory() && !(await leadsAway(path))) await unlinkLinks(path);
   }
-}
-
-/** rm removes links themselves, never what they point to; listTree has already refused mounted volumes. */
-async function removeTree(root: string): Promise<void> {
-  await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-}
-
-/** Copy one file; returns the hash of what was read. */
-async function copyFile(from: string, to: string): Promise<string> {
-  const hash = createHash('sha256');
-  const tap = new Transform({ transform(chunk, _encoding, done) { hash.update(chunk); done(null, chunk); } });
-  await pipeline(createReadStream(from), tap, createWriteStream(to, { flags: 'wx' }));
-  return hash.digest('hex');
-}
-
-async function hashFile(path: string): Promise<string> {
-  const hash = createHash('sha256');
-  await pipeline(createReadStream(path), hash);
-  return hash.digest('hex');
 }

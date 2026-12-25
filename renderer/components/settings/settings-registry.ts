@@ -30,6 +30,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
   { id: 'mqtt', label: 'MQTT triggers', group: 'Connections', icon: 'radio' },
   { id: 'cli-integrations', label: 'CLI integrations', group: 'Connections', icon: 'hook' },
   { id: 'user-profiles', label: 'Profiles', group: 'System', icon: 'users' },
+  { id: 'session-temp-folder', label: 'Session temp folder', group: 'System', icon: 'folder' },
   { id: 'trash-folder', label: 'Trash folder', group: 'System', icon: 'trash' },
   { id: 'operator', label: 'Operator', group: 'System', icon: 'mic' },
   { id: 'voice', label: 'Voice', group: 'System', icon: 'speaker' },

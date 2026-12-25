@@ -50,7 +50,7 @@ Not covered: a spawn that is rolled back, single temp files, and Helm's own data
 ## Which folder can be chosen
 
 A full path to a real folder that can be written to. It is made when missing. Refused: a whole drive or share, a link,
-and a folder that is in, or contains, a project, its worktrees or Helm's own data, also when reached through a link.
+and a folder that is in, or contains, a project, its worktrees, the session temp folders or Helm's own data, also when reached through a link.
 
 The same check runs again before every move, and gives up on a drive that does not answer within 3 seconds. If the folder cannot
 be used, Helm logs why and does what it does without one. Nothing is checked at start, so a drive that is offline does not slow it.
@@ -68,6 +68,7 @@ so an edited settings file cannot add instructions. A [sandbox](sandbox-mode.md)
 
 ## Code
 
+- `src/session/folder-tools.ts`: the folder check and the verified copy, shared with the [session temp folder](session-temp-folder.md).
 - `src/session/trash-folder.ts`: `check(path)`, `approve(item)` and `move(item, label)`. `approve` notes the files; `move` never rejects; it says where the item is now, or why it stayed.
 - `src/mcp/services/helm-factory-service.ts`: `dueWorktrees` holds the checked worktrees with their files, `moveDue` moves them.
 - `src/session/session-temp-cleanup.ts`: calls `move` after the last retry.

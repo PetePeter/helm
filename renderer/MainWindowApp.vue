@@ -28,6 +28,7 @@ import { useTerminalKeys } from './composables/useTerminalKeys.js';
 import { bindPlanScreenToDir, setPlanDock } from './plans/plan-screen.js';
 import { getActiveSessionDir } from './stores/app.js';
 import { useToast } from './composables/useToast.js';
+import { warnAboutSessionTempFolder } from './session-temp-folder-warning.js';
 import { useSettingsController } from './composables/useSettingsController.js';
 import { useVoiceSettingsController } from './composables/useVoiceSettingsController.js';
 import { useInputRouter } from './composables/useInputRouter.js';
@@ -110,6 +111,7 @@ import ChipbarActionsTab from './components/settings/pages/ChipbarActionsTab.vue
 import McpTab from './components/settings/pages/McpTab.vue';
 import PeersTab from './components/settings/pages/PeersTab.vue';
 import VoiceTab from './components/settings/pages/VoiceTab.vue';
+import SessionTempFolderTab from './components/settings/pages/SessionTempFolderTab.vue';
 import TrashFolderTab from './components/settings/pages/TrashFolderTab.vue';
 import UpdatesTab from './components/settings/pages/UpdatesTab.vue';
 import OperatorTab from './components/settings/pages/OperatorTab.vue';
@@ -962,6 +964,7 @@ onMounted(async () => {
   // Subscribe app-wide, NOT from the Peers tab: an inbound pairing request must
   // raise its dialog even when Settings has never been opened this session.
   peerSessionPanes.start();
+  void warnAboutSessionTempFolder(addToast);
   factoryPane.start();
   void artifactViewer.setActiveSession(state.activeSessionId ?? null);
 
@@ -1267,6 +1270,9 @@ onUnmounted(() => {
               />
               <CliIntegrationsTab
                 v-else-if="activeTab === 'cli-integrations'"
+              />
+              <SessionTempFolderTab
+                v-else-if="activeTab === 'session-temp-folder'"
               />
               <TrashFolderTab
                 v-else-if="activeTab === 'trash-folder'"

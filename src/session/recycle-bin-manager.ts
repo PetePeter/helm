@@ -101,6 +101,11 @@ export class RecycleBinManager extends EventEmitter {
     return this.recoverableEntries().find(e => e.id === id) ?? null;
   }
 
+  /** Whether any entry is left, also one that expired and is not shown any more. Waiting purges do not count. */
+  hasEntries(): boolean {
+    return this.entries.length > 0;
+  }
+
   /** Retain every session whose data is still represented by durable bin state. */
   retainedSessionIds(): Set<string> {
     return new Set([

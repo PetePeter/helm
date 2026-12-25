@@ -2,7 +2,7 @@
  * Session temp folders: the one owner of where a session's scratch files live.
  * See docs/session-temp-folder.md.
  */
-import { lstatSync, mkdirSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { getUserDataDir } from '../utils/app-paths.js';
 import { logger } from '../utils/logger.js';
@@ -17,11 +17,66 @@ const WINDOWS_DEVICE = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
 /** Folders this run gave to a session that has not closed since. One is made before its process or session row exists. */
 const inUse = new Set<string>();
 
+/** Says whose a chosen root is. A dot name, so it is never a session's folder. */
+export const OWNER_FILE = '.owner.json';
+
+export interface RootOwner {
+  /** The Helm that made it, see SessionTempState. */
+  owner: string;
+  /** The copy it was made by. */
+  copy: string;
+}
+
+/** What this start decided (session-temp-move.ts); null is the root in the app-data folder. */
+let selected: { root: string; owner: string } | { unusable: string } | null = null;
+
+export function selectSessionTempRoot(choice: typeof selected): void {
+  selected = choice;
+}
+
+/** Why this run has no root, or null. Session folders are then neither made nor deleted. */
+export function sessionTempRootProblem(): string | null {
+  try {
+    getSessionTempRoot();
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+/** Null when the file is missing or not Helm's. */
+export function parseRootOwner(text: string): RootOwner | null {
+  try {
+    const { owner, copy } = JSON.parse(text) as Partial<RootOwner>;
+    return typeof owner === 'string' && typeof copy === 'string' ? { owner, copy } : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Holds session temp folders, plus Helm's own dot files for cleaning them up. Follows the sandbox, like every app-data path.
- * Throws when the app-data path is not absolute: the root would then follow the working directory, into a repo for instance.
+ * Throws when it cannot be used now. A chosen root is looked at every time: its drive can be gone, or be another disk.
  */
 export function getSessionTempRoot(): string {
+  if (!selected) return defaultSessionTempRoot();
+  if ('unusable' in selected) throw new Error(selected.unusable);
+  const { root, owner } = selected;
+  let found: RootOwner | null = null;
+  try {
+    if (isRealFolder(root)) found = parseRootOwner(readFileSync(join(root, OWNER_FILE), 'utf8'));
+  } catch {
+    // Said below.
+  }
+  if (found?.owner !== owner) throw new Error(`${root} is not there, or is not the folder this Helm made`);
+  return root;
+}
+
+/**
+ * The root in the app-data folder. It also holds the files of running Helms, wherever the sessions' folders are.
+ * Throws when the app-data path is not absolute: the root would then follow the working directory, into a repo for instance.
+ */
+export function defaultSessionTempRoot(): string {
   const root = join(getUserDataDir(), ROOT_NAME);
   if (resolve(root) !== root) throw new Error('the app-data folder is not an absolute path');
   return root;
@@ -29,8 +84,11 @@ export function getSessionTempRoot(): string {
 
 /** The session's folder, whether or not it exists; null for an id that is no safe folder name. Throws like the root. */
 export function sessionTempPath(sessionId: string): string | null {
-  if (!SAFE_SESSION_ID.test(sessionId) || WINDOWS_DEVICE.test(sessionId)) return null;
-  return join(getSessionTempRoot(), sessionId);
+  return isSessionFolderName(sessionId) ? join(getSessionTempRoot(), sessionId) : null;
+}
+
+export function isSessionFolderName(name: string): boolean {
+  return SAFE_SESSION_ID.test(name) && !WINDOWS_DEVICE.test(name);
 }
 
 /** Create the session's folder, or keep the one it has. Null (logged) when it cannot have one; never throws. */
@@ -60,8 +118,7 @@ export function findSessionTempDir(sessionId: string): string | null {
 }
 
 /** Create the root when missing. Throws when a link is in its place. */
-export function ensureSessionTempRoot(): string {
-  const root = getSessionTempRoot();
+export function ensureSessionTempRoot(root = getSessionTempRoot()): string {
   makeRealFolder(root);
   return root;
 }

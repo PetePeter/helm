@@ -4,6 +4,8 @@ Every session has its own temp folder, so its scratch files land in one place in
 
     <appData>/Helm/stmp/<session id>
 
+The user can choose [another place](#another-place) for these folders.
+
 At start Helm creates the folder and points four variables at it: `TEMP`, `TMP`, `TMPDIR` and `HELM_TMP`. Most tools
 use the first three without being told. `HELM_TMP` is Helm's own name for the folder.
 
@@ -34,9 +36,54 @@ and reviewers get it the same way. The text is the **Session temp folder** injec
 - **The id must be a plain name:** letters, digits, `_` and `-`, at most 100, and no Windows device name. A link in
   place of the folder, or of the root, is refused.
 - **The root must be an absolute path.** With a relative app-data path no session gets a folder, and nothing is deleted.
-- **A sandbox keeps its own root**, because the app-data folder is the sandbox's own (see [sandbox-mode.md](sandbox-mode.md)). Its
+- **A sandbox keeps its own root**, because the app-data folder is the sandbox's own, and so is the setting (see [sandbox-mode.md](sandbox-mode.md)). Its
   launcher already starts the app with the sandbox's temp folder, not that of the session it was launched from.
 - **Helm's own temp files** (large texts, artifact copies) are not kept here.
+
+## Another place
+
+**Settings > System > Session temp folder.** One setting for the whole machine; only an admin profile can change it. Helm
+makes its own `stmp` folder in the chosen one (`stmp-2` and so on when the name is taken) and touches nothing else there.
+The change is made at the next start.
+
+**Refused:** while the recycle bin of any profile has entries or waiting purges; a network drive, by address or by letter;
+a whole drive; a link; a folder that is in, or contains, a project, its worktrees, the [trash folder](trash-folder.md) or Helm's own data;
+a folder in a root or in the data of another Helm, such as a sandbox. A chosen root is known by its `.owner.json`. The root in a data
+folder has none, so that folder is known by its name, `Helm`, and the `profiles` in it. All of this is checked at the choice and again
+at the start, except the bins, projects and trash folder: only at the choice.
+
+### The move
+
+It runs before any session can start. A small window shows the progress.
+
+1. Helm copies the folders of all sessions and the keep list to `stmp.partial-<id>`, also on the same drive. Sessions closed
+   into the bin after the choice are included. Links are made again; a link into the old root leads into the new one.
+2. File lists, sizes, links and hashes are compared, and the source must not have changed meanwhile.
+3. The copy gets its name, and the new root is saved in the state file. **That save is the switch.**
+4. Once the window shows, the old folders are deleted, each only when it is still exactly as it was copied. What changed or
+   is in use stays, and so does everything while the new root is away. Helm tries again at every start, and Settings lists the place.
+   An empty folder at the old place is left there, because nothing says whose it is.
+
+If anything fails before the switch, the copy is dropped, the old root stays in use with everything in it, and the user is
+told why. The next start tries again. It also waits while another Helm runs on the same data, and stops when
+one started during the copy: that one uses the old root. Every Helm writes its process file before it reads where the root is, and the
+move looks for one right before the switch. A crash changes nothing: the
+next start removes the unfinished copy, but only when its owner file names this Helm and that copy.
+
+### When the chosen folder is not there
+
+Helm starts and says so. Sessions get the normal temp folder of the PC, and nothing is made, moved or deleted. Helm does not
+fall back to the default root, because a session would then have files in two places. It looks again at the next start.
+
+- `.owner.json` in the root names the Helm that made it. Helm checks it before every use, so another disk with the same
+  drive letter is not taken for the root.
+- If a session list is missing or damaged in such a run, the next start that can reach the folders puts all of them on the keep list.
+- **Continue without the old files** is for a drive that is gone for good. The next start uses the new place without a copy.
+  Nothing is deleted, and Settings keeps showing the old place. The bin must have no entries, but waiting purges do not
+  count, because they could wait for ever. If the drive is back at that start, the files are moved as usual.
+
+The state file is `<appData>/Helm/session-temp.json`. When it is damaged Helm does not know the place, and acts as if the
+folder were not there. Continuing keeps the damaged file under another name and puts every folder in the default root on the keep list.
 
 ## When a folder is deleted
 
@@ -79,12 +126,19 @@ Helm's own files in the root start with a dot, which a session id cannot:
 
 - `.keep.json` is the keep list. The sweep never removes a folder it names; Forget, Empty, expiry and close still do.
   Once the damaged file is repaired, or no longer matters, delete the list to let the sweep clean up.
-- `.helm-<process id>` is an empty file that says a Helm is running. Files of processes that are gone are dropped. A link, a
+- `.owner.json` is only in a chosen root, see above.
+- `.helm-<process id>` is always in `<appData>/Helm/stmp`, wherever the folders are. It is an empty file that says a Helm is running. Files of processes that are gone are dropped. A link, a
   hard link or a file with content under such a name is left alone and counts as a running Helm. If another program now
   has that id, Helm deletes nothing until that program ends.
 
 ## Limits
 
+- **A move changes the path.** A resumed session is told the new one, but a script with the old path in it breaks. Files a session
+  writes to the old path after the move stay there.
+- **A rewrite that shows in neither size nor time is missed.** The clean-up of the old place compares names, sizes and times, not content. A
+  file changed after the copy to the same length and with the same modification time counts as unchanged, and is deleted there.
+- **Another drive can be readable by other users of the PC**, unlike app data. The page says so.
+- **An older Helm does not know a chosen root.** After a downgrade sessions start with empty folders; their files stay in the chosen root.
 - **A lost `sessions.yaml` without a `sessions.yaml.bak` must be put back before the next start.** Plan claims of its sessions survive the start that finds it
   missing. The next start reads the new, empty list and drops them.
 - A session can still write to a fixed path outside this folder.
@@ -99,8 +153,12 @@ Helm's own files in the root start with a dot, which a session id cannot:
 
 - `src/session/session-temp-dir.ts` owns the root. `sessionTempPath(id)` gives the path or null, `ensureSessionTempDir(id)`
   creates the folder, `sessionTempEnv(dir)` gives the variables.
-- `src/session/session-temp-cleanup.ts` is the only code that deletes these folders: `remove(id)`, `retryLocked()` and `sweep()`.
+- `src/session/session-temp-cleanup.ts` is the only code that deletes these folders in the root in use: `remove(id)`, `retryLocked()` and `sweep()`.
 - `src/session/session-temp-startup.ts` reads what the sweep relies on, and owns the keep list and the process files.
+- `src/session/session-temp-state.ts` reads and writes the state file. `session-temp-setting.ts` checks a choice and writes it down.
+- `src/session/session-temp-move.ts` runs first at start: `startSessionTempRoot()` picks the root and moves the folders,
+  `cleanOldSessionTempRoots()` deletes the old ones.
+- `src/session/folder-tools.ts` has the folder check and the verified copy, shared with the trash folder.
 - `src/session/configured-session-spawn.ts` calls `ensureSessionTempDir`; every local session starts there.
 - `src/utils/env-merge.ts` joins environments. Windows ignores the case of variable names, so `Temp` and `TEMP`, or `Path`
   and `PATH`, become one variable and the session's value wins. On other systems they stay separate.

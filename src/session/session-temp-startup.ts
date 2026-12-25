@@ -13,11 +13,12 @@ import { atomicWriteFileSync, isRecord, isString } from './persistence-utils.js'
 import { getProfilePersistencePaths } from './persistence-paths.js';
 import { loadRecycleBinState } from './recycle-bin-persistence.js';
 import { loadSessionsWithStatus } from './session-persistence.js';
-import { ensureSessionTempRoot, getSessionTempRoot, sessionTempPath } from './session-temp-dir.js';
+import { defaultSessionTempRoot, ensureSessionTempRoot, isSessionFolderName, sessionTempRootProblem } from './session-temp-dir.js';
+import { isKeepAllDue, setKeepAllDue } from './session-temp-state.js';
 
 /** Dot names: a session id cannot start with a dot, so these never clash with a session's folder. */
-const KEEP_LIST = '.keep.json';
-const PROCESS_PREFIX = '.helm-';
+export const KEEP_LIST = '.keep.json';
+export const PROCESS_PREFIX = '.helm-';
 /** A folder already claimed for deletion. */
 export const TRASH_NAME = /^\.trash-[0-9a-f-]{36}$/;
 
@@ -54,14 +55,44 @@ export function prepareSessionTempStartup(registeredProfileIds: () => readonly s
 }
 
 function prepare(registeredProfileIds: readonly string[]): SessionTempStartup {
-  const root = ensureSessionTempRoot();
   // First of all, so a second Helm that starts now sees this one.
-  addOwnHelmProcess(root);
+  addOwnHelmProcess();
   const otherHelm = isOtherHelmRunning();
-  const names = readdirSync(root);
-  const folders = names.filter(name => sessionTempPath(name) !== null);
-  const keep = readKeepList(root);
+  const { profileIds, known, problems, missing, keepAll } = readProfiles(registeredProfileIds);
+  const noRoot = sessionTempRootProblem();
+  if (noRoot) {
+    // The folders are out of reach, so the keep list is too. By the next start these files can look complete.
+    if (keepAll) setKeepAllDue(true);
+    return blockedBy(noRoot, otherHelm);
+  }
 
+  const root = ensureSessionTempRoot();
+  const names = readdirSync(root);
+  const folders = names.filter(isSessionFolderName);
+  const keep = readKeepList(root);
+  const keepAllDue = isKeepAllDue();
+  if (keepAll || keepAllDue) {
+    folders.forEach(name => keep.add(name.toLowerCase()));
+    if (folders.length > 0) atomicWriteFileSync(join(root, KEEP_LIST), JSON.stringify({ version: 1, folders: [...keep] }), { durable: true });
+    if (keepAllDue) setKeepAllDue(false);
+  }
+  const blocked = otherHelm ? 'another Helm is running' : problems.length > 0 ? problems.join('; ') : null;
+  // Only reached once the folders are on the keep list: from the next start on, these files count as complete.
+  if (blocked) return { ...blockedBy(blocked, otherHelm), profileIds, missingFilesIn: otherHelm ? [] : missing };
+  return {
+    blocked: null,
+    otherHelm: false,
+    missingFilesIn: [],
+    profileIds,
+    orphans: folders.filter(name => !known.has(name.toLowerCase()) && !keep.has(name.toLowerCase())),
+    trash: names.filter(name => TRASH_NAME.test(name)),
+  };
+}
+
+/** What the session lists and bins of all profiles name, in lower case, and what is wrong with those files. */
+export function readProfiles(registeredProfileIds: readonly string[]): {
+  profileIds: Set<string>; known: Set<string>; problems: string[]; missing: string[]; keepAll: boolean;
+} {
   const profilesDir = join(getUserDataDir(), 'profiles');
   const profileIds = new Set([...listProfileFolders(profilesDir), ...registeredProfileIds]);
   const known = new Set<string>();
@@ -80,22 +111,7 @@ function prepare(registeredProfileIds: readonly string[]): SessionTempStartup {
     if (sessions.state !== 'complete' || bin.state === 'damaged') keepAll = true;
     if (sessions.state === 'missing' || bin.state === 'missing') missing.push(configDir);
   }
-
-  if (keepAll && folders.length > 0) {
-    folders.forEach(name => keep.add(name.toLowerCase()));
-    atomicWriteFileSync(join(root, KEEP_LIST), JSON.stringify({ version: 1, folders: [...keep] }), { durable: true });
-  }
-  const blocked = otherHelm ? 'another Helm is running' : problems.length > 0 ? problems.join('; ') : null;
-  // Only reached once the folders are on the keep list: from the next start on, these files count as complete.
-  if (blocked) return { ...blockedBy(blocked, otherHelm), profileIds, missingFilesIn: otherHelm ? [] : missing };
-  return {
-    blocked: null,
-    otherHelm: false,
-    missingFilesIn: [],
-    profileIds,
-    orphans: folders.filter(name => !known.has(name.toLowerCase()) && !keep.has(name.toLowerCase())),
-    trash: names.filter(name => TRASH_NAME.test(name)),
-  };
+  return { profileIds, known, problems, missing, keepAll };
 }
 
 function blockedBy(reason: string, otherHelm: boolean): SessionTempStartup {
@@ -134,7 +150,9 @@ function isProcessFile(path: string): boolean {
   return info.isFile() && info.size === 0 && info.nlink === 1;
 }
 
-function addOwnHelmProcess(root: string): void {
+/** Say that this Helm runs. Can be called again. */
+export function addOwnHelmProcess(): void {
+  const root = ensureSessionTempRoot(defaultSessionTempRoot());
   const path = join(root, `${PROCESS_PREFIX}${process.pid}`);
   if (!lstatSync(path, { throwIfNoEntry: false })) writeFileSync(path, '', { flag: 'wx' });
   // A crashed Helm with the same process id can have left one; it says the same, so it is taken over as it is.
@@ -143,12 +161,12 @@ function addOwnHelmProcess(root: string): void {
 }
 
 /**
- * Whether another Helm uses this root. Its shells are in no file, so only it knows which folders are
+ * Whether another Helm uses this data. Its shells are in no file, so only it knows which folders are
  * in use. Drops the files of processes that are gone; anything unclear counts as running.
  */
 export function isOtherHelmRunning(): boolean {
   try {
-    const root = getSessionTempRoot();
+    const root = defaultSessionTempRoot();
     // A link leads to someone else's files, so nothing is read or removed there.
     if (!lstatSync(root).isDirectory()) return true;
     let running = false;
@@ -170,7 +188,7 @@ export function forgetOwnHelmProcess(): void {
   if (!hasOwnProcessFile) return;
   hasOwnProcessFile = false;
   try {
-    const root = getSessionTempRoot();
+    const root = defaultSessionTempRoot();
     const path = join(root, `${PROCESS_PREFIX}${process.pid}`);
     if (lstatSync(root).isDirectory() && isProcessFile(path)) unlinkSync(path);
   } catch (error) {

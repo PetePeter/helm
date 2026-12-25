@@ -12,7 +12,7 @@
 | [css-architecture.md](css-architecture.md) | CSS ownership, global exceptions, tokens, primitives, and selection states |
 | [config-boundary.md](config-boundary.md) | Where writable config/logs/temp live, seeding, legacy migration |
 | [trash-folder.md](trash-folder.md) | The one folder, chosen by the user, for what may be deleted but cannot be: what goes in, how it is moved, what sessions are told |
-| [session-temp-folder.md](session-temp-folder.md) | Each session's own temp folder: `TEMP`/`TMP`/`TMPDIR`/`HELM_TMP`, which sessions get it, when it is deleted, rules and limits |
+| [session-temp-folder.md](session-temp-folder.md) | Each session's own temp folder: `TEMP`/`TMP`/`TMPDIR`/`HELM_TMP`, which sessions get it, how to keep them all in another place, when it is deleted, rules and limits |
 | [sandbox-mode.md](sandbox-mode.md) | Sandbox mode — a second, isolated Helm from a build, beside the real install: own paths/lock/MCP/tokens, settings-only seed, scratch project + dir guard, services off, agent driver, emulator phone bridge |
 | [self-update.md](self-update.md) | Launch-time GitHub release check, silent NSIS self-update + relaunch, version picker (incl. downgrade) |
 | [preload-api-boundary.md](preload-api-boundary.md) | IPC/contextBridge boundary rules |

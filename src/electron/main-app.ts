@@ -22,6 +22,8 @@ import { migrateLegacyDraftStore } from '../session/draft-persistence.js';
 import { ConfigLoader } from '../config/loader.js';
 import { logger } from '../utils/logger.js';
 import { UserProfileStore } from '../config/user-profile-store.js';
+import { createSessionTempMoveWindow } from './session-temp-move-window.js';
+import { startSessionTempRoot } from '../session/session-temp-move.js';
 import { prepareSessionTempStartup } from '../session/session-temp-startup.js';
 import { sweepLargeTextTempFiles } from '../session/large-text-temp-file.js';
 import { getRendererHtmlPath, isPackaged, seedConfigIfNeeded, getConfigDir, getProfileConfigDir } from '../utils/app-paths.js';
@@ -382,8 +384,11 @@ app.whenReady().then(async () => {
     return;
   }
 
+  const profileIds = () => ['1', ...new UserProfileStore(globalConfigDir).list().map(profile => profile.id)];
+  const moveWindow = createSessionTempMoveWindow(resolveWindowIconPath(__dirname));
+  await startSessionTempRoot({ profileIds, onProgress: moveWindow.progress });
   // Before anything below can rewrite these files.
-  const sessionTempStartup = prepareSessionTempStartup(() => ['1', ...new UserProfileStore(globalConfigDir).list().map(profile => profile.id)]);
+  const sessionTempStartup = prepareSessionTempStartup(profileIds);
 
   // The verified backup gate precedes this first profile move. Newly moved legacy paths
   // wait for the next version's backup proof.
@@ -472,6 +477,8 @@ app.whenReady().then(async () => {
 
   // Create main window
   createWindow();
+  // Not sooner: Helm quits when its only window closes.
+  moveWindow.close();
 
   // Register main window with WindowManager
   if (mainWindow) {

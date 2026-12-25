@@ -13,6 +13,7 @@ import type { CreateFactoryParams, UpdateFactoryParams } from '../../session/fac
 import type { CloseReadiness } from '../../session/factory-close.js';
 import type { Factory, FactoryStatus, QuotaAccountView, RoleDefinition, RoleEnforcementTable, RoleSessionParams, RoleUsage } from '../../types/factory.js';
 import type { CreateMqttRuleParams, MqttBrokerConfig, MqttRule, MqttSnapshot, MqttTopicInfo, UpdateMqttRuleParams } from '../../types/mqtt-trigger.js';
+import type { SessionTempFolderResult, SessionTempFolderStatus } from '../../types/session-temp-folder.js';
 import type { RecycleBinActionResult, RecycleBinEntry, RecycleBinRestoreResult, SessionTempUsage } from '../../types/recycle-bin.js';
 import type { RuntimeGroup } from '../../types/runtime-group.js';
 import type { ContextMenuAction } from '../../types/context-menu.js';
@@ -493,6 +494,16 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   configClearTrashFolder: (): Promise<{ success: boolean; path: string | null; error?: string }> =>
     ipcRenderer.invoke('config:clearTrashFolder'),
   configOpenTrashFolder: (): Promise<{ success: boolean; error?: string }> => ipcRenderer.invoke('config:openTrashFolder'),
+
+  /** Where the session temp folders are (docs/session-temp-folder.md). The changes are admin only and apply at the next start. */
+  configGetSessionTempFolder: (): Promise<SessionTempFolderStatus> => ipcRenderer.invoke('config:getSessionTempFolder'),
+  configChooseSessionTempFolder: (): Promise<SessionTempFolderResult> => ipcRenderer.invoke('config:chooseSessionTempFolder'),
+  configUseDefaultSessionTempFolder: (): Promise<SessionTempFolderResult> => ipcRenderer.invoke('config:useDefaultSessionTempFolder'),
+  configCancelSessionTempFolder: (): Promise<SessionTempFolderResult> => ipcRenderer.invoke('config:cancelSessionTempFolder'),
+  configContinueWithoutOldSessionTemp: (): Promise<SessionTempFolderResult> => ipcRenderer.invoke('config:continueWithoutOldSessionTemp'),
+  /** Opens the folder in use, or an old one that still holds files. */
+  configOpenSessionTempFolder: (oldRoot?: string): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke('config:openSessionTempFolder', oldRoot),
   configGetEditorPrefs: () => ipcRenderer.invoke('config:getEditorPrefs') as Promise<{
     contextEditorHeight?: number;
     planEditorHeight?: number;
