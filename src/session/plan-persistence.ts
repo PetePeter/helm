@@ -109,13 +109,16 @@ export function decodeFilename(filename: string): { dirPath: string; planId: str
   };
 }
 
-export function savePlanFile(item: PlanItem, plansDir?: string): void {
-  if (!plansDir) return;
+/** Returns false only when the write failed, so the caller can retry it. */
+export function savePlanFile(item: PlanItem, plansDir?: string): boolean {
+  if (!plansDir) return true;
   try {
     const filename = encodeFilename(item.dirPath, item.id);
     atomicWriteFileSync(join(plansDir, filename), JSON.stringify({ ...normalizePlanClaims(item), _fileVersion: FILE_VERSION }, null, 2));
+    return true;
   } catch (err) {
     logger.error(`Failed to save plan file ${item.id}: ${err}`);
+    return false;
   }
 }
 
@@ -140,6 +143,8 @@ export function loadPlanFile(filename: string, plansDir?: string): PlanItem | nu
   }
 }
 
+const FULL_PLAN_ID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
 export function deletePlanFile(planId: string, plansDir?: string): boolean {
   if (!plansDir) return false;
   try {
@@ -153,7 +158,8 @@ export function deletePlanFile(planId: string, plansDir?: string): boolean {
       const matchesFilename = planId === decodedId;
 
       let matchesContent = false;
-      if (!matchesFilename) {
+      // Old files carry a shortened id, so only their content tells. A full id of another plan settles it.
+      if (!matchesFilename && !FULL_PLAN_ID_RE.test(decodedId)) {
         try {
           const raw = JSON.parse(readFileSync(filePath, 'utf8')) as { id?: string };
           matchesContent = raw?.id === planId;

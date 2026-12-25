@@ -63,6 +63,8 @@ export class PlanManager extends EventEmitter {
   private dependencies: PlanDependency[] = [];
   private sequences = new Map<string, PlanSequence>();
   private nextHumanId = 1;
+  /** Plans whose memory state is not on disk yet: a computed flip, or a write that failed. */
+  private readonly unsaved = new Set<string>();
 
   /** Set after construction: the memory store itself needs this manager. */
   private describeNotes?: (plan: PlanItem, readerSessionId: string) => string;
@@ -88,6 +90,7 @@ export class PlanManager extends EventEmitter {
       // Migrate old statuses to new ones
       this.writeClaims(item, normalizePlanClaims(item).sessionClaims ?? []);
       const migrated = this.migrateOldStatus(item.status, item.stateInfo);
+      if (migrated.status !== item.status) this.unsaved.add(item.id);
       item.status = migrated.status;
       if (migrated.stateInfo && !item.stateInfo) {
         item.stateInfo = migrated.stateInfo;
@@ -103,7 +106,7 @@ export class PlanManager extends EventEmitter {
       // Statuses were already migrated in the load pass above; this pass only
       // backfills missing metadata (human IDs, project links, timestamps).
       if (this.ensurePlanMetadata(item)) {
-        savePlanFile(item, this.paths?.plansDir);
+        this.saveItem(item);
         rewritten++;
       }
     }
@@ -111,6 +114,7 @@ export class PlanManager extends EventEmitter {
     const validIds = new Set(this.items.keys());
     const { deps: cleanedDeps } = cleanupOrphanDependencies(validIds, this.paths?.planDependenciesFile);
     this.dependencies = cleanedDeps;
+    this.repairArchivedDependencies();
     let sequencesChanged = false;
     for (const sequence of loadPlanSequences(this.paths?.planSequencesFile)) {
       sequencesChanged = this.ensureSequenceProject(sequence) || sequencesChanged;
@@ -124,6 +128,7 @@ export class PlanManager extends EventEmitter {
     const dirs = new Set<string>();
     for (const item of this.items.values()) dirs.add(item.dirPath);
     for (const dirPath of dirs) this.recomputeStartable(dirPath);
+    this.saveUnsaved();
 
     if (rewritten > 0) {
       logger.info(`[PlanManager] Loaded ${this.items.size} plan(s) from disk, rewrote ${rewritten} with backfilled metadata`);
@@ -132,11 +137,31 @@ export class PlanManager extends EventEmitter {
     }
   }
 
-  /** Save all items for a directory + the dependency list.
-   *  @param options.skipSequences Skip writing sequences file (for dep-only/status-only changes).
+  /**
+   * The only way this class writes a plan file. A failed write stays marked, so the
+   * next saveUnsaved() retries it instead of leaving the change in memory only.
    */
-  private saveDir(dirPath: string, options?: { skipSequences?: boolean }): void {
-    for (const item of this.getForDirectory(dirPath)) savePlanFile(item, this.paths?.plansDir);
+  private saveItem(item: PlanItem): void {
+    if (savePlanFile(item, this.paths?.plansDir) === false) this.unsaved.add(item.id);
+    else this.unsaved.delete(item.id);
+  }
+
+  /** Write every marked plan. A plan deleted for good is skipped, never brought back. */
+  private saveUnsaved(): void {
+    for (const id of [...this.unsaved]) {
+      const item = this.items.get(id);
+      if (item) this.saveItem(item);
+      else this.unsaved.delete(id);
+    }
+  }
+
+  /**
+   * Save a graph change: the marked plans plus the dependency list. Mark (or save) every
+   * plan you change first; the others are deliberately not rewritten (P-3280).
+   * @param options.skipSequences Skip writing sequences file (for dep-only/status-only changes).
+   */
+  private saveChanges(options?: { skipSequences?: boolean }): void {
+    this.saveUnsaved();
     saveDependencies(this.dependencies, this.paths?.planDependenciesFile);
     if (!options?.skipSequences) {
       savePlanSequences([...this.sequences.values()], this.paths?.planSequencesFile);
@@ -192,12 +217,12 @@ export class PlanManager extends EventEmitter {
     };
     this.items.set(item.id, item);
     this.emitTransition(item, null, item.status, now);
-    savePlanFile(item, this.paths?.plansDir);
+    this.unsaved.add(item.id);
 
     // Recompute startable for the new item and any dependents
     // This transitions no-dep items to 'ready' immediately
     this.recomputeStartable(dirPath);
-    savePlanFile(item, this.paths?.plansDir);
+    this.saveUnsaved();
 
     this.emit('plan:changed', dirPath);
     this.emit('plan:created', dirPath);
@@ -228,7 +253,7 @@ export class PlanManager extends EventEmitter {
     else if (updates.task) item.task = mergePlanTask(item.task, updates.task);
     item.updatedAt = Date.now();
 
-    savePlanFile(item, this.paths?.plansDir);
+    this.saveItem(item);
     this.emit('plan:changed', item.dirPath);
     logger.info(`[PlanManager] Updated plan ${id}`);
     return item;
@@ -301,7 +326,7 @@ export class PlanManager extends EventEmitter {
       if (item.sequenceId === id && !item.archivedAt) {
         item.sequenceId = undefined;
         item.updatedAt = now;
-        savePlanFile(item, this.paths?.plansDir);
+        this.saveItem(item);
       }
     }
     savePlanSequences([...this.sequences.values()], this.paths?.planSequencesFile);
@@ -359,7 +384,7 @@ export class PlanManager extends EventEmitter {
       item.sequenceId = undefined;
     }
     item.updatedAt = Date.now();
-    savePlanFile(item, this.paths?.plansDir);
+    this.saveItem(item);
     this.emit('plan:changed', item.dirPath);
     return item;
   }
@@ -383,7 +408,7 @@ export class PlanManager extends EventEmitter {
         item.sequenceId = undefined;
       }
       item.updatedAt = Date.now();
-      savePlanFile(item, this.paths?.plansDir);
+      this.saveItem(item);
       count++;
     }
 
@@ -408,7 +433,7 @@ export class PlanManager extends EventEmitter {
         if (hadPlanClaim) {
           this.clearClaims(item);
           item.updatedAt = Date.now();
-          savePlanFile(item, this.paths?.plansDir);
+          this.saveItem(item);
           this.emit('plan:changed', item.dirPath);
         }
         this.emit('plan:archived', { planId: id, dirPath: item.dirPath, status: item.status });
@@ -422,10 +447,10 @@ export class PlanManager extends EventEmitter {
     item.archivedAt = now;
     item.updatedAt = now;
     if (status !== 'done') this.clearClaims(item);
+    this.unsaved.add(id);
     const rewired = this.detachDependencies(id);
-    savePlanFile(item, this.paths?.plansDir);
     this.recomputeStartable(dirPath);
-    this.saveDir(dirPath);
+    this.saveChanges();
     this.emit('plan:changed', dirPath);
     this.emit('plan:archived', { planId: id, dirPath, status });
     logger.info(`[PlanManager] Archived plan ${id}; rewired ${rewired} dependency link(s)`);
@@ -439,9 +464,10 @@ export class PlanManager extends EventEmitter {
     const dirPath = item.dirPath;
     deletePlanFile(id, this.paths?.plansDir);
     this.items.delete(id);
+    this.unsaved.delete(id);
     const rewired = this.detachDependencies(id);
     this.recomputeStartable(dirPath);
-    this.saveDir(dirPath);
+    this.saveChanges();
     this.emit('plan:changed', dirPath);
     logger.info(`[PlanManager] Removed failed plan creation ${id}; rewired ${rewired} dependency link(s)`);
     return true;
@@ -452,20 +478,39 @@ export class PlanManager extends EventEmitter {
    * dependent so removing a middle node never unblocks its dependents early.
    * Returns the number of rewired edges.
    */
-  private detachDependencies(id: string): number {
+  private detachDependencies(id: string, canLink = (fromId: string, toId: string) => this.canAddDependency(fromId, toId)): number {
     const incoming = this.dependencies.filter(d => d.toId === id);
     const outgoing = this.dependencies.filter(d => d.fromId === id);
     this.dependencies = this.dependencies.filter(d => d.fromId !== id && d.toId !== id);
     let rewired = 0;
     for (const parent of incoming) {
       for (const child of outgoing) {
-        if (this.canAddDependency(parent.fromId, child.toId)) {
+        if (canLink(parent.fromId, child.toId)) {
           this.dependencies.push({ fromId: parent.fromId, toId: child.toId });
           rewired++;
         }
       }
     }
     return rewired;
+  }
+
+  /**
+   * Finish archives that were cut off between the plan file and the dependency file: a
+   * leftover link from an unfinished archived plan would hold its follow-ups forever.
+   * Only links change. Rewiring may pass through another archived plan here, because that
+   * one is detached in the same pass; refusing it would lose the link between live plans.
+   */
+  private repairArchivedDependencies(): void {
+    const linked = new Set(this.dependencies.flatMap(({ fromId, toId }) => [fromId, toId]));
+    let repaired = false;
+    for (const id of linked) {
+      const item = this.items.get(id);
+      if (!item?.archivedAt) continue;
+      const rewired = this.detachDependencies(id, (fromId, toId) => this.canLink(fromId, toId));
+      repaired = true;
+      logger.warn(`[PlanManager] Repaired leftover links of archived plan ${item.humanId ?? id} (${id}); rewired ${rewired} dependency link(s)`);
+    }
+    if (repaired) saveDependencies(this.dependencies, this.paths?.planDependenciesFile);
   }
 
   /** Where the handover text about a plan's own notes comes from (see closed-plan-notes.ts). */
@@ -529,11 +574,11 @@ export class PlanManager extends EventEmitter {
       item.archivedAt = now;
       item.updatedAt = now;
       this.detachDependencies(item.id);
-      savePlanFile(item, this.paths?.plansDir);
+      this.saveItem(item);
       this.emit('plan:archived', { planId: item.id, dirPath, status: item.status });
     }
     this.recomputeStartable(dirPath);
-    this.saveDir(dirPath);
+    this.saveChanges();
     this.emit('plan:changed', dirPath);
     logger.info(`[PlanManager] Archived ${doneItems.length} completed plan(s) in ${dirPath}: ${doneItems.map(i => i.humanId ?? i.id).join(', ')}`);
     return { archived: doneItems, kept };
@@ -559,6 +604,7 @@ export class PlanManager extends EventEmitter {
     for (const planId of planIds) {
       deletePlanFile(planId, this.paths?.plansDir);
       this.items.delete(planId);
+      this.unsaved.delete(planId);
     }
 
     for (const sequenceId of sequenceIds) {
@@ -569,7 +615,7 @@ export class PlanManager extends EventEmitter {
       if (item.sequenceId && sequenceIds.has(item.sequenceId)) {
         item.sequenceId = undefined;
         item.updatedAt = Date.now();
-        savePlanFile(item, this.paths?.plansDir);
+        this.saveItem(item);
       }
     }
 
@@ -685,13 +731,13 @@ export class PlanManager extends EventEmitter {
     if (existing) {
       existing.claimedAt = Date.now();
       this.writeClaims(item, claims);
-      savePlanFile(item, this.paths?.plansDir);
+      this.saveItem(item);
       this.emit('plan:changed', item.dirPath);
       return true;
     }
     claims.push({ sessionId, claimedAt: Date.now() });
     this.writeClaims(item, claims);
-    savePlanFile(item, this.paths?.plansDir);
+    this.saveItem(item);
     this.emit('plan:changed', item.dirPath);
     return true;
   }
@@ -701,7 +747,7 @@ export class PlanManager extends EventEmitter {
     const item = this.items.get(id);
     if (!item || this.claimsOf(item).length < 2) return false;
     item.huddle = { ...huddle };
-    savePlanFile(item, this.paths?.plansDir);
+    this.saveItem(item);
     this.emit('plan:changed', item.dirPath);
     return true;
   }
@@ -714,7 +760,7 @@ export class PlanManager extends EventEmitter {
     const next = claims.filter(claim => claim.sessionId !== sessionId);
     if (next.length === claims.length) return false;
     this.writeClaims(item, next);
-    savePlanFile(item, this.paths?.plansDir);
+    this.saveItem(item);
     this.emit('plan:changed', item.dirPath);
     return true;
   }
@@ -735,7 +781,7 @@ export class PlanManager extends EventEmitter {
     const removed = claims.length - next.length;
     if (!removed) return 0;
     this.writeClaims(item, next);
-    savePlanFile(item, this.paths?.plansDir);
+    this.saveItem(item);
     this.emit('plan:changed', item.dirPath);
     return removed;
   }
@@ -776,7 +822,7 @@ export class PlanManager extends EventEmitter {
       claims[sourceIndex] = { sessionId: targetSessionId, claimedAt: sourceClaim.claimedAt };
     }
     this.writeClaims(item, claims);
-    savePlanFile(item, this.paths?.plansDir);
+    this.saveItem(item);
     this.emit('plan:changed', item.dirPath);
     return transfer;
   }
@@ -799,7 +845,7 @@ export class PlanManager extends EventEmitter {
     restored.push(...current.filter(claim =>
       !originalIds.has(claim.sessionId) && claim.sessionId !== sourceSessionId && claim.sessionId !== targetSessionId));
     this.writeClaims(item, restored);
-    savePlanFile(item, this.paths?.plansDir);
+    this.saveItem(item);
     this.emit('plan:changed', item.dirPath);
     return true;
   }
@@ -813,8 +859,9 @@ export class PlanManager extends EventEmitter {
 
     this.transition(item, 'planning');
     item.stateInfo = undefined;
+    this.unsaved.add(id);
     this.recomputeStartable(item.dirPath);
-    this.saveDir(item.dirPath, { skipSequences: true });
+    this.saveChanges({ skipSequences: true });
     this.emit('plan:changed', item.dirPath);
     return item;
   }
@@ -830,7 +877,7 @@ export class PlanManager extends EventEmitter {
     else delete item.rejectionReason;
     if (item.archivedAt) {
       item.updatedAt = Date.now();
-      savePlanFile(item, this.paths?.plansDir);
+      this.saveItem(item);
       this.emit('plan:changed', item.dirPath);
     }
     if (!this.archivePlan(id)) return null;
@@ -844,7 +891,7 @@ export class PlanManager extends EventEmitter {
     this.dependencies.push({ fromId, toId });
     const from = this.items.get(fromId)!;
     this.recomputeStartable(from.dirPath);
-    this.saveDir(from.dirPath, { skipSequences: true });
+    this.saveChanges({ skipSequences: true });
     this.emit('plan:changed', from.dirPath);
     logger.info(`[PlanManager] Added dependency ${fromId} → ${toId}`);
     return true;
@@ -861,7 +908,7 @@ export class PlanManager extends EventEmitter {
     const dirPath = from?.dirPath ?? this.items.get(toId)?.dirPath;
     if (dirPath) {
       this.recomputeStartable(dirPath);
-      this.saveDir(dirPath, { skipSequences: true });
+      this.saveChanges({ skipSequences: true });
       this.emit('plan:changed', dirPath);
     }
     logger.info(`[PlanManager] Removed dependency ${fromId} → ${toId}`);
@@ -880,7 +927,7 @@ export class PlanManager extends EventEmitter {
     this.transition(item, 'coding');
     item.stateInfo = undefined;
 
-    savePlanFile(item, this.paths?.plansDir);
+    this.saveItem(item);
     this.emit('plan:changed', item.dirPath);
     logger.info(`[PlanManager] Applied plan "${item.title}" (${id})`);
     return item;
@@ -901,9 +948,10 @@ export class PlanManager extends EventEmitter {
     this.transition(item, 'done');
     item.stateInfo = undefined;
     this.clearClaims(item);
+    this.unsaved.add(id);
 
     this.recomputeStartable(item.dirPath);
-    this.saveDir(item.dirPath, { skipSequences: true });
+    this.saveChanges({ skipSequences: true });
     this.emit('plan:changed', item.dirPath);
     this.emit('plan:completed', item, {
       sessionIds: participants,
@@ -926,7 +974,7 @@ export class PlanManager extends EventEmitter {
     if (notes === item.completionNotes) return;
     item.completionNotes = notes;
     item.updatedAt = Date.now();
-    savePlanFile(item, this.paths?.plansDir);
+    this.saveItem(item);
     this.emit('plan:changed', item.dirPath);
   }
 
@@ -942,9 +990,10 @@ export class PlanManager extends EventEmitter {
 
     this.transition(item, allBlockersDone ? 'ready' : 'planning');
     item.stateInfo = undefined;
+    this.unsaved.add(id);
 
     this.recomputeStartable(item.dirPath);
-    this.saveDir(item.dirPath, { skipSequences: true });
+    this.saveChanges({ skipSequences: true });
     this.emit('plan:changed', item.dirPath);
     logger.info(`[PlanManager] Reopened plan "${item.title}" (${id}) → ${item.status}`);
     return item;
@@ -987,7 +1036,7 @@ export class PlanManager extends EventEmitter {
       item.stateInfo = PAUSED_PLAN_STATUSES.has(status as PlanStatus) ? item.stateInfo : undefined;
     }
 
-    savePlanFile(item, this.paths?.plansDir);
+    this.saveItem(item);
 
     this.emit('plan:changed', item.dirPath);
     logger.info(`[PlanManager] Set plan "${item.title}" (${id}) ${prevStatus} → ${status}`);
@@ -1015,6 +1064,7 @@ export class PlanManager extends EventEmitter {
   /** Import all data from persistence. Clears existing data. */
   importAll(data: Record<string, DirectoryPlan>): void {
     this.items.clear();
+    this.unsaved.clear();
     this.dependencies = [];
     this.sequences.clear();
 
@@ -1027,6 +1077,7 @@ export class PlanManager extends EventEmitter {
       for (const item of plan.items) {
         this.ensurePlanMetadata(item);
         this.items.set(item.id, { ...withoutRetiredPlanFlags(item), sequenceId: item.sequenceId && sequenceIds.has(item.sequenceId) ? item.sequenceId : undefined });
+        this.unsaved.add(item.id);
       }
       this.dependencies.push(...plan.dependencies);
     }
@@ -1039,7 +1090,7 @@ export class PlanManager extends EventEmitter {
     for (const dirPath of dirs) {
       this.recomputeStartable(dirPath);
     }
-    savePlanSequences([...this.sequences.values()], this.paths?.planSequencesFile);
+    this.saveChanges();
 
     logger.info(`[PlanManager] Imported plans for ${dirs.size} directory(s)`);
   }
@@ -1074,7 +1125,7 @@ export class PlanManager extends EventEmitter {
     this.ensurePlanMetadata(imported);
 
     this.items.set(imported.id, imported);
-    savePlanFile(imported, this.paths?.plansDir);
+    this.saveItem(imported);
 
     // Validate against the graph as it grows so imported duplicates and cycles are rejected too.
     let addedDependency = false;
@@ -1088,6 +1139,7 @@ export class PlanManager extends EventEmitter {
     }
 
     this.recomputeStartable(imported.dirPath);
+    this.saveUnsaved();
     this.emit('plan:changed', imported.dirPath);
     logger.info(`[PlanManager] Imported plan "${uniqueTitle}" (${imported.id}) into ${imported.dirPath}`);
     return imported;
@@ -1181,17 +1233,23 @@ export class PlanManager extends EventEmitter {
     for (const item of this.items.values()) {
       if (item.sequenceId && !sequenceIds.has(item.sequenceId)) {
         item.sequenceId = undefined;
-        savePlanFile(item, this.paths?.plansDir);
+        this.saveItem(item);
       }
     }
   }
 
   private canAddDependency(fromId: string, toId: string): boolean {
+    if (this.items.get(fromId)?.archivedAt || this.items.get(toId)?.archivedAt) return false;
+    return this.canLink(fromId, toId);
+  }
+
+  /** Graph rules only, whether or not a plan is archived. */
+  private canLink(fromId: string, toId: string): boolean {
     if (fromId === toId) return false;
 
     const from = this.items.get(fromId);
     const to = this.items.get(toId);
-    if (!from || !to || from.archivedAt || to.archivedAt) return false;
+    if (!from || !to) return false;
     if (!this.areInSameProject(from, to)) return false;
     if (this.dependencies.some(d => d.fromId === fromId && d.toId === toId)) return false;
     if (this.wouldCreateCycle(fromId, toId)) return false;
@@ -1302,8 +1360,10 @@ export class PlanManager extends EventEmitter {
       const allDone = blockers.length === 0 || blockers.every(b => b!.status === 'done');
       const next = allDone ? 'ready' : 'planning';
       // A computed flip is history, not an edit: stateUpdatedAt keeps meaning "last set".
-      if (item.status !== next) this.emitTransition(item, item.status, next, Date.now());
+      if (item.status === next) continue;
+      this.emitTransition(item, item.status, next, Date.now());
       item.status = next;
+      this.unsaved.add(item.id);
     }
   }
 

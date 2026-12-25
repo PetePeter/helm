@@ -172,6 +172,19 @@ describe('plan file persistence (real I/O)', () => {
       expect(listPlanFiles(plansDir)).toHaveLength(0);
     });
 
+    it('opens oddly named files, but trusts a name that holds the full id of another plan', () => {
+      fs.mkdirSync(plansDir, { recursive: true });
+      const item = makePlanItem();
+      const body = JSON.stringify({ ...item, _fileVersion: 1 });
+      const otherName = encodeFilename(item.dirPath, 'bbbbbbbb-1234-5678-90ab-cdef12345678');
+      fs.writeFileSync(path.join(plansDir, 'copied by hand.json'), body, 'utf8');
+      // Its content would match, so it only survives when it is not opened.
+      fs.writeFileSync(path.join(plansDir, otherName), body, 'utf8');
+
+      expect(deletePlanFile(item.id, plansDir)).toBe(true);
+      expect(listPlanFiles(plansDir)).toEqual([otherName]);
+    });
+
     it('deletes all stale file variants for the same plan ID', () => {
       fs.mkdirSync(plansDir, { recursive: true });
       const item = makePlanItem();

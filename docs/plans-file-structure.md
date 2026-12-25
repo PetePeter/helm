@@ -119,14 +119,18 @@ It reloads the dependency list, removes any edge where `fromId` or `toId` is not
 
 | Mutation | Save action |
 |---|---|
-| `create` | `savePlanFile(item)` |
-| `update` | `savePlanFile(item)` |
-| `delete` / `archivePlan` | Stamp `archivedAt`, detach and rewire dependencies, then save the archived plan and directory |
-| `hardDeleteForRollback` | `deletePlanFile(id)` + `saveDir(dirPath)` for failed-create rollback only |
-| `addDependency` | `saveDependencies(deps)` + `saveDir(dirPath)` |
-| `removeDependency` | `saveDependencies(deps)` + `saveDir(dirPath)` |
-| `applyItem` | `savePlanFile(item)` |
-| `completeItem` | `saveDir(dirPath)` |
-| `setState` | `saveDir(dirPath)` when transitioning to `planning`/`ready` (may cascade); `savePlanFile(item)` for `coding`/`review`/`blocked` |
+| `create` | the new plan + marked plans |
+| `update`, `applyItem`, `setState`, claims, sequence assignment | that plan only |
+| `delete` / `archivePlan` | Stamp `archivedAt`, detach and rewire dependencies, then `saveChanges()` |
+| `hardDeleteForRollback` | `deletePlanFile(id)` + `saveChanges()`, for failed-create rollback only |
+| `addDependency`, `removeDependency`, `acceptSuggested`, `completeItem`, `reopenItem` | `saveChanges()` |
 
-`saveDir(dirPath)` saves all items in a directory — used when ready-state recomputation may change multiple items' statuses.
+`saveChanges()` writes the **marked** plans, the dependency list and (when relevant) the sequences. It never rewrites the other plans of the project: that blocked Helm for seconds in a project with many plans. A plan is marked when:
+
+- its status was flipped by the ready-state recomputation;
+- the mutation itself marked it;
+- an earlier write of it failed, so the next `saveUnsaved()` retries it.
+
+New code that changes a plan in memory must call `saveItem(item)` or mark it; no later save will pick it up by accident.
+
+A kill between the plan file and the dependency file can leave links on an archived plan. The constructor detaches those links (with the usual rewiring), logs each repair, and never removes a plan.
