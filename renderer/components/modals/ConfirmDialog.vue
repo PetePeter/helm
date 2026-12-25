@@ -24,12 +24,15 @@ const props = withDefaults(defineProps<{
   autoClose?: boolean;
   directionMode?: 'horizontal' | 'any';
   modalClass?: string;
+  /** Draw above every other modal, for a question that can arrive while any of them is open. */
+  onTop?: boolean;
 }>(), {
   cancelActionId: undefined,
   autoClose: true,
   directionMode: 'any',
   modalClass: 'close-confirm-modal',
   selectedIndex: 0,
+  onTop: false,
 });
 
 const emit = defineEmits<{
@@ -140,6 +143,7 @@ defineExpose({ handleButton, syncSelectedIndex, selectedIndex: internalSelectedI
     <div
       v-if="visible"
       class="modal-overlay modal--visible"
+      :class="{ 'confirm-overlay--on-top': onTop }"
       role="dialog"
       :aria-label="ariaLabel"
     >
@@ -165,6 +169,10 @@ defineExpose({ handleButton, syncSelectedIndex, selectedIndex: internalSelectedI
 </template>
 
 <style scoped>
+.confirm-overlay--on-top {
+  z-index: 2000;
+}
+
 .close-confirm-modal {
   max-width: 320px;
   text-align: center;

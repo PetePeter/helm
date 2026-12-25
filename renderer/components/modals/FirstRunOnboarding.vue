@@ -19,6 +19,7 @@ import { toDirection } from '../../utils.js';
 const props = defineProps<{ flow: ReturnType<typeof useFirstRunOnboarding> }>();
 const flow = props.flow;
 const { visible, stage, tools, directories, selectedCli, selectedDirectory, prompt, busy, error, hasTools } = flow;
+const MODAL_ID = 'first-run-onboarding';
 const root = ref<HTMLElement | null>(null);
 const modalStack = useModalStack();
 const { focusIntoModal } = useModalAutofocus(root, '.onboarding-primary');
@@ -78,17 +79,20 @@ function handleButton(button: string): boolean {
   return true;
 }
 
-watch([visible, stage], async ([isVisible, currentStage]) => {
+// A push moves this window to the top of the stack, so while another window covers it
+// (the "Close Helm?" question) a stage change must wait: topId brings it back here.
+watch([visible, stage, modalStack.topId], async ([isVisible, currentStage, topId]) => {
   if (isVisible) {
-    modalStack.push({ id: 'first-run-onboarding', handler: handleButton, interceptKeys: currentStage === 'prompt' ? FORM_KEYS : SELECTION_KEYS });
+    if (modalStack.has(MODAL_ID) && topId !== MODAL_ID) return;
+    modalStack.push({ id: MODAL_ID, handler: handleButton, interceptKeys: currentStage === 'prompt' ? FORM_KEYS : SELECTION_KEYS });
     await nextTick();
-    await focusIntoModal();
+    if (modalStack.topId.value === MODAL_ID) await focusIntoModal();
   } else {
-    modalStack.pop('first-run-onboarding');
+    modalStack.pop(MODAL_ID);
   }
 });
 
-onUnmounted(() => modalStack.pop('first-run-onboarding'));
+onUnmounted(() => modalStack.pop(MODAL_ID));
 </script>
 
 <template>

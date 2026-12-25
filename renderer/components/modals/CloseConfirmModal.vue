@@ -92,6 +92,7 @@ defineExpose({ handleButton, selectedIndex });
     :buttons="buttons"
     cancel-action-id="cancel"
     direction-mode="horizontal"
+    on-top
     @action="onAction"
     @cancel="emit('cancel')"
     @update:visible="emit('update:visible', $event)"

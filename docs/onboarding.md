@@ -29,6 +29,10 @@ Setting topics open existing pages and are grouped under **Agent setup**, **Work
 
 The app checks `onboardingCompleted` during startup. A fresh install defaults it to `false`, so the wizard opens automatically. Starting a session successfully, choosing optional setup, or finishing saves it as `true`. An older settings file without the field is migrated as complete, so an upgrade does not reopen first-run onboarding.
 
+## Closing Helm while it is open
+
+The "Close Helm?" question is drawn above this window and takes mouse, keyboard, and gamepad input. Cancel returns input and focus here.
+
 ## Adding a topic or workspace row
 
 - Add a setting topic to `ONBOARDING_SETTING_GROUPS` in `renderer/onboarding-settings-topics.ts`; use an existing Settings page id for `tabId`.
