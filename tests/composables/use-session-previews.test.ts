@@ -69,6 +69,13 @@ describe('useSessionPreviews after a repaint of a tall window (P-3194)', () => {
     expect(preview(repaint('hello from the cli', row))).toEqual(['hello from the cli']);
   });
 
+  it('shows a quiet line once after a resize repaint, and a line printed twice twice (P-3285)', () => {
+    const resized = (text: string) => repaint(text, () => '\r\n\x1b[K') + '\x1b[2;1H\x1b[?25h';
+    expect(preview('hello\r\n' + resized('hello') + resized('hello'))).toEqual(['hello']);
+    scope?.stop();
+    expect(preview('hello\r\nhello\r\n' + resized('hello\x1b[K\r\nhello'))).toEqual(['hello', 'hello']);
+  });
+
   it('shows nothing for a session that only painted blank rows', () => {
     expect(preview(repaint('', () => '\r\n\x1b[K'))).toEqual([]);
   });

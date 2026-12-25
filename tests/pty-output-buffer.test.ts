@@ -99,3 +99,150 @@ describe('PtyOutputBuffer on real ConPTY output (E8: preview lines glued)', () =
     expect(lines.at(-1)).toBe('X:\\deleteme\\e2e>');
   });
 });
+
+describe('PtyOutputBuffer on a ConPTY resize repaint (P-3285: last line shown twice)', () => {
+  // The shapes below are what node-pty delivered for small programs resized to 120x40.
+  const HIDE = '\x1b[?25l';
+  const SHOW = '\x1b[?25h';
+  const rows = (texts: string[], height = 40) =>
+    Array.from({ length: height }, (_, i) => `${texts[i] ?? ''}\x1b[K`).join('\r\n');
+  const repaint = (texts: string[], cursor: string, height = 40) =>
+    `${HIDE}\x1b[8;${height};120t\x1b[H${rows(texts, height)}\x1b[${cursor}H${SHOW}`;
+
+  let buffer: PtyOutputBuffer;
+  beforeEach(() => { buffer = new PtyOutputBuffer(50); });
+  const shown = () => buffer.getLastLines('s1', 50).filter(line => line.trim() !== '');
+
+  it('stores a quiet line once, however often the terminal is resized', () => {
+    buffer.append('s1', `${HIDE}\x1b[2J\x1b[m\x1b[Hhello\r\n\x1b]0;node.exe\x07${SHOW}`);
+    for (let i = 0; i < 3; i++) buffer.append('s1', repaint(['hello'], '2;1'));
+    expect(shown()).toEqual(['hello']);
+  });
+
+  it('keeps an open prompt open, so typed text still joins it', () => {
+    buffer.append('s1', 'hello\r\n> ');
+    buffer.append('s1', repaint(['hello', '>'], '2;3'));
+    buffer.append('s1', 'dir');
+    expect(shown()).toEqual(['hello', '> dir']);
+  });
+
+  it('starts a new line after the repaint when the cursor went to the start of a row', () => {
+    buffer.append('s1', 'one\r\ntwo');
+    buffer.append('s1', repaint(['one', 'two'], '3;1'));
+    buffer.append('s1', 'three');
+    expect(shown()).toEqual(['one', 'two', 'three']);
+  });
+
+  it('remembers that row start when the show-cursor comes in the next chunk', () => {
+    buffer.append('s1', 'one\r\ntwo');
+    buffer.append('s1', repaint(['one', 'two'], '3;1').slice(0, -SHOW.length));
+    buffer.append('s1', `${SHOW}three`);
+    expect(shown()).toEqual(['one', 'two', 'three']);
+  });
+
+  it('compares a progress line by what its last carriage return left', () => {
+    buffer.append('s1', '10%\r20%');
+    buffer.append('s1', repaint(['20%'], '1;4'));
+    expect(shown()).toHaveLength(1);
+  });
+
+  it('keeps a line the CLI prints twice, before or after a repaint', () => {
+    buffer.append('s1', 'same\r\nsame\r\n');
+    buffer.append('s1', repaint(['same', 'same'], '3;1'));
+    expect(shown()).toEqual(['same', 'same']);
+    buffer.append('s1', 'same\r\n');
+    expect(shown()).toEqual(['same', 'same', 'same']);
+  });
+
+  it('handles text before, between and after two repaints in one chunk', () => {
+    buffer.append('s1',
+      `a\r\n${repaint(['a'], '2;1')}b\r\n${repaint(['a', 'b'], '3;1')}c\r\n`);
+    expect(shown()).toEqual(['a', 'b', 'c']);
+  });
+
+  it('recognises a repaint cut at any point, and never loses text to the cut', () => {
+    const frame = repaint(['one', 'two'], '3;1', 5);
+    for (let cut = 1; cut < frame.length; cut++) {
+      buffer.clear('s1');
+      buffer.append('s1', 'one\r\ntwo\r\n');
+      buffer.append('s1', frame.slice(0, cut));
+      buffer.append('s1', frame.slice(cut));
+      buffer.append('s1', 'three\r\n');
+      const text = shown().join('\n');
+      expect(text.startsWith('one\ntwo'), `cut ${cut}`).toBe(true);
+      expect(text.endsWith('three'), `cut ${cut}`).toBe(true);
+      // A cut between rows, outside any escape sequence, is still one repaint.
+      if (frame.slice(0, cut).endsWith('\r\n')) expect(shown(), `cut ${cut}`).toEqual(['one', 'two', 'three']);
+    }
+  });
+
+  it('does not swallow a repeated line that follows a cut show-cursor', () => {
+    buffer.append('s1', 'x\r\nx\r\nx\r\n');
+    const frame = repaint(['x', 'x'], '3;1', 3);
+    buffer.append('s1', frame.slice(0, -3));
+    buffer.append('s1', frame.slice(-3) + '\r\nx\r\n');
+    buffer.append('s1', SHOW);
+    expect(shown().length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('recognises the repaint of a program that hides its cursor: no show-cursor, only a full-width move', () => {
+    buffer.append('s1', `${HIDE}\x1b[Hx\r\nx\r\nx`);
+    buffer.append('s1', `\x1b[8;40;120t\x1b[H${rows(['x', 'x', 'x'])}\x1b[120C`);
+    expect(shown()).toEqual(['x', 'x', 'x']);
+    buffer.append('s1', '\x1b[4;1Hx');
+    expect(shown()).toEqual(['x', 'x', 'x', 'x']);
+  });
+
+  it('keeps everything when a second cursor home comes before the first repaint ended', () => {
+    buffer.append('s1', 'one\r\ntwo\r\n');
+    buffer.append('s1', `${HIDE}\x1b[Hnew text\r\n${repaint(['one', 'two'], '3;1')}`);
+    expect(shown()).toEqual(['one', 'two', 'new text', 'one', 'two']);
+  });
+
+  it('drops both repaints when the first ran into a second one', () => {
+    buffer.append('s1', 'one\r\ntwo\r\n');
+    buffer.append('s1', `${HIDE}\x1b[H${rows(['one', 'two'])}${repaint(['one', 'two'], '3;1')}`);
+    expect(shown()).toEqual(['one', 'two']);
+  });
+
+  it('keeps a repaint whose text differs from what was stored', () => {
+    buffer.append('s1', 'one\r\ntwo\r\n');
+    buffer.append('s1', repaint(['one', 'two', 'three'], '4;1'));
+    expect(shown()).toEqual(['one', 'two', 'one', 'two', 'three']);
+  });
+
+  it('leaves a jump to another row alone', () => {
+    buffer.append('s1', 'one\r\n');
+    buffer.append('s1', `${HIDE}\x1b[5;1Hone\x1b[K${SHOW}`);
+    expect(shown()).toEqual(['one', 'one']);
+  });
+
+  it('restores the older lines when the repaint is taller than the buffer', () => {
+    const all = Array.from({ length: 48 }, (_, i) => `line ${i}`);
+    buffer.append('s1', all.join('\r\n') + '\r\n');
+    const frame = repaint(all.slice(20), '29;1', 80);
+    buffer.append('s1', frame.slice(0, 200));
+    buffer.append('s1', frame.slice(200));
+    expect(shown()).toEqual(all);
+
+    const tall = Array.from({ length: 70 }, (_, i) => `row ${i}`);
+    buffer.append('s1', tall.join('\r\n') + '\r\n');
+    buffer.append('s1', repaint(tall, '71;1', 80));
+    expect(new Set(shown()).size).toBe(shown().length);
+    expect(shown().at(-1)).toBe('row 69');
+  });
+
+  it('forgets an open repaint on clear', () => {
+    buffer.append('s1', 'old\r\n');
+    buffer.append('s1', `${HIDE}\x1b[H`);
+    buffer.clear('s1');
+    buffer.append('s1', `old\r\n${SHOW}`);
+    buffer.append('s1', 'new\r\n');
+    expect(shown()).toEqual(['old', 'new']);
+  });
+
+  it('shows output at once while a repaint never ends', () => {
+    buffer.append('s1', `old\r\n${HIDE}\x1b[Hfresh`);
+    expect(shown()).toEqual(['old', 'fresh']);
+  });
+});

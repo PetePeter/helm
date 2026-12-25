@@ -36,6 +36,15 @@ graph LR
   ConPTY repaints every row of the screen, blank ones included, so in a tall
   window they would push all text out of its 50 lines and a session with output
   would read "No output yet".
+- **Resize repaints:** the buffer is a log, not a screen, so a repaint would store
+  every row a second time. A repaint starts at a jump to the top row (`ESC[H`) and
+  ends when the cursor is shown (`ESC[?25h`) or, for a program that hides its
+  cursor, at a chunk ending in a full-width move (`ESC[120C`). If its non-blank
+  rows are exactly the lines the buffer ended with, the buffer goes back to what it
+  was, open prompt included. The test is position plus content, not timing, so a
+  line a CLI prints twice still shows twice. There is no fuzzy matching: a repaint
+  that differs (new text in it, a TUI laid out again for the new width) is stored
+  as ordinary output. Nothing is held back while a repaint is open.
 - **Throttle:** buffer updates bump one version counter at most every 250 ms, so
   a burst of `pty:data` re-renders once rather than per chunk.
 - **Late manager:** dock panes mount before `useAppBootstrap` builds the
