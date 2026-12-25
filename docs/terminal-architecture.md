@@ -483,6 +483,27 @@ before Helm quits:
 
 A restart and an update quit through the same cleanup.
 
+### Known crash at quit: Electron 41, not Helm
+
+How to recognise it: a dump with exception `0x80000003` and the text `PostQueuedCompletionStatus: (6)`, and no
+`conpty.node` on the crashing thread. It comes after all saving.
+
+**What Electron says** ([electron#52956](https://github.com/electron/electron/pull/52956), a backport of
+[node#61999](https://github.com/nodejs/node/pull/61999)): at shutdown Node closes the loop for delayed worker tasks,
+a V8 worker thread can still post one, and on Windows libuv then ends the process. Fixed first in Electron
+**42.10.0**, **43.5.0** and **44.1.0**. No 41.x release has the fix.
+
+**What we measured** (2026-12-25, Electron 41.10.4, sandbox with 1 to 7 mock CLIs, same script for both builds):
+
+| Build | Quits | This crash | Crash in `conpty.node` |
+|---|---|---|---|
+| Waits for the terminals at quit | 32 | 0 | 0 |
+| Same code without that wait | 22 | 1 | 2 |
+
+So the wait is not needed for this crash. Whether it makes the crash more or less likely is not known: too few
+cases, and it was seen once in earlier runs with the wait too. Not tested: a fixed Electron version. Remove this
+note after the upgrade.
+
 ## Key Modules
 
 | Module | File | Role |
