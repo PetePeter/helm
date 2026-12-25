@@ -15,7 +15,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ContextInjector, type ContextInjectorDeps } from '../../../src/session/hooks/context-injector';
-import type { HookEvent } from '../../../src/session/hooks/hook-normaliser';
+import { normaliseHookEvent, type HookEvent } from '../../../src/session/hooks/hook-normaliser';
 import type { SessionInfo } from '../../../src/types/session';
 import type { SessionTodo } from '../../../src/types/todo';
 import { TODO_SOURCE_CAP_CHARS } from '../../../src/session/todo-context';
@@ -554,6 +554,123 @@ describe('SubagentStart skill hints', () => {
     expect(context).not.toContain('RED');
     expect(context).not.toContain('PARENT MISSION');
     expect(context).not.toContain('HELM_TODOS');
+  });
+
+  // Real payloads through the real normaliser: the field names are half the feature.
+  describe('per CLI', () => {
+    const CIPHERTEXT = `gAAAAABrKtRWX9KjCJyHdQPyQ9hKwBJQIUsLnXc5qIDVF7fq90-1p4RoALlx${'A_b-'.repeat(20)}==`;
+    const payloadEvent = (cli: HookEvent['cli'], event: string, payload: Record<string, unknown>): HookEvent => ({
+      ...normaliseHookEvent({ cli, event, payload } as never)!,
+      helmSessionId: 's1',
+    });
+    const claudeSpawn = (prompt: string, type?: string) =>
+      payloadEvent('claude', 'PreToolUse', { tool_name: 'Agent', tool_input: { prompt, ...(type && { subagent_type: type }) } });
+    const claudeStart = (type: string) => payloadEvent('claude', 'SubagentStart', { agent_type: type, agent_id: 'a1' });
+    // Codex 0.178 joins the tool's namespace to its name, against its own docs (recorded live).
+    const codexSpawn = (input: Record<string, unknown>, toolName = 'collaborationspawn_agent') =>
+      payloadEvent('codex', 'PreToolUse', { tool_name: toolName, tool_input: input });
+    const codexStart = () => payloadEvent('codex', 'SubagentStart', { agent_type: 'default', agent_id: 'a1' });
+    const copilotSpawn = (prompt: string, type: string) =>
+      payloadEvent('copilot', 'preToolUse', { toolName: 'task', toolArgs: { agent_type: type, description: 'd', mode: 'background', prompt } });
+    const copilotStart = (type: string) => payloadEvent('copilot', 'subagentStart', { agentName: type });
+    const echoInjector = () => makeInjector({ suggest: async (_s, prompt) => `possibly related: ${prompt}` }).injector;
+
+    it('searches by the Codex task name when the message is encrypted', async () => {
+      const injector = echoInjector();
+      await injector.respond(codexSpawn({ task_name: 'review_hook_receiver', message: CIPHERTEXT }));
+      expect((await injector.respond(codexStart()))?.body).toEqual({
+        hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: 'possibly related: review hook receiver' },
+      });
+    });
+
+    it('reads the documented Codex tool name too, and no other collaboration tool', async () => {
+      const injector = echoInjector();
+      await injector.respond(codexSpawn({ message: 'not a spawn' }, 'collaborationwait_agent'));
+      await injector.respond(codexSpawn({ message: 'check the hook receiver' }, 'spawn_agent'));
+      expect(contextOf((await injector.respond(codexStart()))?.body)).toBe('possibly related: check the hook receiver');
+      expect(await injector.respond(codexStart())).toBeNull();
+    });
+
+    it('searches by the Codex message when it is readable', async () => {
+      const injector = echoInjector();
+      await injector.respond(codexSpawn({ task_name: 'review', message: 'check the hook receiver' }));
+      expect(contextOf((await injector.respond(codexStart()))?.body)).toBe('possibly related: check the hook receiver');
+    });
+
+    it('gives an unreadable spawn no pointer, and not the next spawn\'s', async () => {
+      const injector = echoInjector();
+      await injector.respond(codexSpawn({ message: CIPHERTEXT }));
+      await injector.respond(codexSpawn({ message: 'second task' }));
+      expect(await injector.respond(codexStart())).toBeNull();
+      expect(contextOf((await injector.respond(codexStart()))?.body)).toBe('possibly related: second task');
+    });
+
+    it('skips the Copilot general-purpose agent, which never reports a start', async () => {
+      const injector = echoInjector();
+      await injector.respond(copilotSpawn('general work', 'general-purpose'));
+      await injector.respond(copilotSpawn('explore work', 'explore'));
+      expect((await injector.respond(copilotStart('explore')))?.body).toEqual({ additionalContext: 'possibly related: explore work' });
+      expect(await injector.respond(copilotStart('explore'))).toBeNull();
+    });
+
+    it('does not let Copilot general-purpose spawns push a waiting one out of the queue', async () => {
+      const injector = echoInjector();
+      await injector.respond(copilotSpawn('explore work', 'explore'));
+      for (let i = 0; i < 8; i++) await injector.respond(copilotSpawn(`general ${i}`, 'general-purpose'));
+      expect(contextOf((await injector.respond(copilotStart('explore')))?.body)).toBe('possibly related: explore work');
+    });
+
+    it('matches by agent type when the subagents start out of order', async () => {
+      const injector = echoInjector();
+      await injector.respond(claudeSpawn('plan it', 'Plan'));
+      await injector.respond(claudeSpawn('find it', 'Explore'));
+      expect(contextOf((await injector.respond(claudeStart('Explore')))?.body)).toBe('possibly related: find it');
+      expect(contextOf((await injector.respond(claudeStart('Plan')))?.body)).toBe('possibly related: plan it');
+    });
+
+    it('never falls back to a spawn of another known type', async () => {
+      const injector = echoInjector();
+      await injector.respond(claudeSpawn('plan it', 'Plan'));
+      expect(await injector.respond(claudeStart('Explore'))).toBeNull();
+      expect(contextOf((await injector.respond(claudeStart('Plan')))?.body)).toBe('possibly related: plan it');
+    });
+
+    it('matches a spawn without a type to the default type it starts under', async () => {
+      const injector = echoInjector();
+      await injector.respond(claudeSpawn('find it', 'Explore'));
+      await injector.respond(claudeSpawn('general work'));
+      expect(contextOf((await injector.respond(claudeStart('general-purpose')))?.body)).toBe('possibly related: general work');
+      expect(contextOf((await injector.respond(claudeStart('Explore')))?.body)).toBe('possibly related: find it');
+    });
+
+    it('keeps spawn order between a Claude spawn without a type and a general-purpose one', async () => {
+      const injector = echoInjector();
+      await injector.respond(claudeSpawn('first'));
+      await injector.respond(claudeSpawn('second', 'general-purpose'));
+      expect(contextOf((await injector.respond(claudeStart('general-purpose')))?.body)).toBe('possibly related: first');
+      expect(contextOf((await injector.respond(claudeStart('general-purpose')))?.body)).toBe('possibly related: second');
+    });
+
+    it('does not give a Claude spawn without a type to an agent of another type', async () => {
+      const injector = echoInjector();
+      await injector.respond(claudeSpawn('general work'));
+      expect(await injector.respond(claudeStart('Explore'))).toBeNull();
+      expect(contextOf((await injector.respond(claudeStart('general-purpose')))?.body)).toBe('possibly related: general work');
+    });
+
+    it('drops spawns that never started when the user sends a new prompt', async () => {
+      const injector = echoInjector();
+      await injector.respond(claudeSpawn('denied work', 'Explore'));
+      await injector.respond(payloadEvent('claude', 'UserPromptSubmit', { prompt: 'something else' }));
+      expect(await injector.respond(claudeStart('Explore'))).toBeNull();
+    });
+
+    it('keeps waiting spawns when the prompt is a subagent\'s own', async () => {
+      const injector = echoInjector();
+      await injector.respond(claudeSpawn('find it', 'Explore'));
+      await injector.respond(payloadEvent('claude', 'UserPromptSubmit', { prompt: 'sub', agent_id: 'a0' }));
+      expect(contextOf((await injector.respond(claudeStart('Explore')))?.body)).toBe('possibly related: find it');
+    });
   });
 });
 

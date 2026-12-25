@@ -364,7 +364,7 @@ nothing) is the common case by design:
   ids and output noise, so their pointers were almost never fetched.
 - **SubagentStart** — memory recall for a subagent, on all three CLIs. The
   event carries no task text, so the parent's `PreToolUse` for its spawn tool
-  queues the task (FIFO, capped at 8) and the next `SubagentStart` scores the
+  queues the task (capped at 8) and the matching `SubagentStart` scores the
   suggester against it. Only the pointer is injected: the parent writes the
   subagent's task, so mission, todos and context alerts — all parent-scoped —
   are withheld.
@@ -372,13 +372,35 @@ nothing) is the common case by design:
   | CLI | Spawn tool | Task text |
   |-----|-----------|-----------|
   | Claude | `Agent` (`Task` pre-rename) | `prompt` |
-  | Codex | `spawn_agent` | undocumented — first of `prompt`, `message`, `task`, `instructions`, `description` |
-  | Copilot | `task` (`toolArgs`, may be a JSON string) | same fallback list |
+  | Codex | `spawn_agent`, sent as `collaborationspawn_agent` (0.178) | `message`; `task_name` when the message is encrypted |
+  | Copilot | `task` (`toolArgs`, may be a JSON string) | `prompt` |
 
   Codex and Copilot document the event and its `additionalContext` reply but
-  not the spawn tool's argument names, hence the ordered fallback. Copilot's
-  `subagentStart` reports `agentName` (read as the agent type). Codex skips a
-  new hook until it is trusted with `/hooks`.
+  not the spawn tool's argument names. The ones above come from their session
+  logs, so the code tries a short list of names in order. Codex sends
+  `message` to the hook encrypted; Helm then searches with the words of `task_name`,
+  which is a weaker hint. Copilot's `subagentStart` reports `agentName` (read
+  as the agent type). Codex skips a new hook until it is trusted with `/hooks`.
+
+  **Which task belongs to which subagent.** The two events share no id, so
+  Helm matches on the agent type, and gives no pointer when in doubt:
+
+  - A start takes the oldest waiting task of its own type, never a task of
+    another known type. A Claude or Copilot spawn that names no type counts as
+    `general-purpose`. For Copilot that default is an assumption: every call
+    seen in its session logs named a type. If it is wrong, that subagent gets
+    no pointer.
+  - Codex names no type when it spawns, so its starts take the oldest waiting
+    task.
+  - A spawn without readable text still takes its turn, but gives no pointer.
+  - Copilot's built-in `general-purpose` agent sends no `subagentStart`, so its
+    tasks are not queued.
+  - The user's next prompt clears tasks that are still waiting: those spawns
+    were denied or failed.
+  - **Known limit:** two subagents of the same type that start out of order get
+    each other's pointer. For Codex this covers all parallel spawns. A denied
+    spawn can also pass its pointer to the next agent of the same type (in
+    Codex: any next agent) until the user's next prompt.
 
   ```mermaid
   sequenceDiagram

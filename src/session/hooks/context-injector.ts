@@ -18,7 +18,8 @@
  *    The cap is 1 by decision and is NOT configurable.
  * D. SubagentStart — memory recall for the subagent. The event carries no
  *    task text, so the parent's PreToolUse(Agent) prompt is queued and the
- *    next SubagentStart is scored against it. Parent-scoped context (mission,
+ *    next SubagentStart of that agent type is scored against it. In doubt
+ *    there is no pointer: none beats a wrong one. Parent-scoped context (mission,
  *    todos, alerts) is withheld: the parent's prompt already sets the task.
  * E. Plan notes — the list after joining a plan or losing the context, then
  *    news, on SessionStart, prompts and PostToolUse. Never on Stop: a note is
@@ -185,17 +186,47 @@ const TODO_REFRESH_PROMPTS = 10;
 const STOP_BLOCK_LIMIT = 10;
 const STOP_BLOCK_WINDOW_MS = 2 * 60_000;
 /** Each CLI's subagent-spawning tool. Claude: "Task" is Agent's pre-rename
- *  spelling. Codex: spawn_agent. Copilot: task (camelCase hooks). */
+ *  spelling. Codex documents spawn_agent, but 0.178 sends it with the tool's
+ *  namespace joined on. Copilot: task (camelCase hooks). */
 const SUBAGENT_TOOLS: Record<HookEvent['cli'], ReadonlySet<string>> = {
   claude: new Set(['Agent', 'Task']),
-  codex: new Set(['spawn_agent']),
+  codex: new Set(['spawn_agent', 'collaborationspawn_agent']),
   copilot: new Set(['task']),
 };
+/** Copilot's built-in agent that never sends subagentStart: queued, its task
+ *  would wait for an agent that is not coming. */
+const COPILOT_SILENT_AGENT = 'general-purpose';
 /** Argument keys that may carry the subagent's task text, most specific first.
  *  Codex and Copilot do not document theirs, so take the first non-empty one. */
 const SUBAGENT_PROMPT_KEYS = ['prompt', 'message', 'task', 'instructions', 'description'];
+/** Argument keys that name the kind of agent: Claude's, then Copilot's. */
+const SUBAGENT_TYPE_KEYS = ['subagent_type', 'agent_type'];
+/** The type a spawn runs as when it names none. Codex never names one, so its
+ *  spawns stay untyped and are matched by order alone. */
+const DEFAULT_AGENT_TYPE: Record<HookEvent['cli'], string | null> = {
+  claude: 'general-purpose',
+  codex: null,
+  copilot: 'general-purpose',
+};
+/** Codex encrypts spawn_agent's message (a Fernet token): no text to search with. */
+const ENCRYPTED_TEXT = /^gAAAA[\w-]{40,}={0,2}$/;
 /** Queued spawn prompts kept per session — a denied spawn never starts, so bound the leak. */
 const SUBAGENT_PROMPT_QUEUE_CAP = 8;
+
+/** One spawn waiting for its SubagentStart. Without text it still takes its
+ *  turn, so that its start does not use up the next spawn's task. */
+interface QueuedSpawn {
+  text: string | null;
+  agentType: string | null;
+}
+
+function firstText(input: Record<string, unknown>, keys: string[]): string | null {
+  for (const key of keys) {
+    const value = input[key];
+    if (typeof value === 'string' && value.trim() && !ENCRYPTED_TEXT.test(value.trim())) return value;
+  }
+  return null;
+}
 
 function truncate(text: string, cap: number): string {
   return text.length <= cap ? text : text.slice(0, cap - 1) + '…';
@@ -250,8 +281,8 @@ export class ContextInjector {
   private readonly stopTodoEtaNudgedPrompt = new Map<string, number>();
   /** Recent Stop-block times per session, epoch ms — the breaker's window. */
   private readonly stopBlocks = new Map<string, number[]>();
-  /** Parent Agent prompts awaiting their SubagentStart, FIFO per session. */
-  private readonly subagentPrompts = new Map<string, string[]>();
+  /** Spawns awaiting their SubagentStart, oldest first, per session. */
+  private readonly subagentSpawns = new Map<string, QueuedSpawn[]>();
   /** Last context reset (SessionStart compact/clear or PreCompact) per session, epoch ms. */
   private readonly contextResetAt = new Map<string, number>();
   /** Per session: the manifesto versions last seen, and prompts since they changed. */
@@ -344,7 +375,7 @@ export class ContextInjector {
     this.promptGenerations.delete(sessionId);
     this.compactSignalsSeen.delete(sessionId);
     this.expiredCompactResetAt.delete(sessionId);
-    this.subagentPrompts.delete(sessionId);
+    this.subagentSpawns.delete(sessionId);
   }
 
   /** Route one normalised hook event, or null when there is nothing to say. */
@@ -370,7 +401,9 @@ export class ContextInjector {
     }
     if (isCompactionSignal) this.compactSignalsSeen.add(session.id);
 
-    if (event.event === 'PreToolUse') this.queueSubagentPrompt(event, session.id);
+    if (event.event === 'PreToolUse') this.queueSubagentSpawn(event, session.id);
+    // A spawn still waiting at the next prompt was denied or failed.
+    if (event.event === 'UserPromptSubmit' && !event.agentId) this.subagentSpawns.delete(session.id);
     if (event.event === 'SubagentStart') return this.respondSubagentStart(event, session);
 
     let response: InjectorResponse;
@@ -528,23 +561,34 @@ export class ContextInjector {
 
   // -- D. SubagentStart: memory recall from the parent's Agent prompt -------
 
-  private queueSubagentPrompt(event: HookEvent, sessionId: string): void {
+  private queueSubagentSpawn(event: HookEvent, sessionId: string): void {
     if (!event.toolName || !SUBAGENT_TOOLS[event.cli]?.has(event.toolName)) return;
     const input = event.toolInput ?? {};
-    const prompt = SUBAGENT_PROMPT_KEYS.map((key) => input[key]).find(
-      (value): value is string => typeof value === 'string' && !!value.trim(),
-    );
-    if (!prompt) return;
-    const queue = this.subagentPrompts.get(sessionId) ?? [];
-    queue.push(prompt);
+    const agentType = firstText(input, SUBAGENT_TYPE_KEYS) ?? DEFAULT_AGENT_TYPE[event.cli];
+    if (event.cli === 'copilot' && agentType === COPILOT_SILENT_AGENT) return;
+    const text = firstText(input, SUBAGENT_PROMPT_KEYS)
+      ?? firstText(input, ['task_name'])?.replace(/_/g, ' ')
+      ?? null;
+    const queue = this.subagentSpawns.get(sessionId) ?? [];
+    queue.push({ text, agentType });
     if (queue.length > SUBAGENT_PROMPT_QUEUE_CAP) queue.shift();
-    this.subagentPrompts.set(sessionId, queue);
+    this.subagentSpawns.set(sessionId, queue);
+  }
+
+  /**
+   * Take the oldest spawn of the starting agent's type, else the oldest without
+   * a type (Codex only). A spawn of another known type belongs to another agent
+   * and is left waiting.
+   */
+  private takeSubagentSpawn(sessionId: string, agentType: string | undefined): QueuedSpawn | null {
+    const queue = this.subagentSpawns.get(sessionId) ?? [];
+    let index = agentType ? queue.findIndex((spawn) => spawn.agentType === agentType) : -1;
+    if (index < 0) index = queue.findIndex((spawn) => spawn.agentType === null);
+    return index < 0 ? null : queue.splice(index, 1)[0];
   }
 
   private async respondSubagentStart(event: HookEvent, session: SessionInfo): Promise<InjectorResponse> {
-    const queue = this.subagentPrompts.get(session.id);
-    const prompt = queue?.shift();
-    if (queue && queue.length === 0) this.subagentPrompts.delete(session.id);
+    const prompt = this.takeSubagentSpawn(session.id, event.agentType)?.text;
     if (!prompt) return null;
     const projectId = session.workingDir ? this.deps.getProjectIdForDirectory(session.workingDir, session.id) : null;
     const pointer = await this.suggest(session.id, prompt, projectId);
