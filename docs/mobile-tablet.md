@@ -43,7 +43,7 @@ The core is deliberately shared: it correlates each reply once and keeps the tra
 
 ## One workspace, two presentations
 
-The current window width selects the layout live: below 600dp is phone; 600–839dp is a collapsed tablet; 840dp and above is expanded. The session workspace uses TabletScaffold at tablet widths. Other destinations continue through PhoneScaffold. Following available width means rotation and resizing do not depend on a device's smallest-width bucket.
+The current window width selects the layout live: below 600dp is phone; 600–839dp is a collapsed tablet; 840dp and above is expanded. An expanded window less than 480dp high, such as a phone on its side, gets the short form of that layout. The on-screen keyboard's height is counted as part of the window, so typing never switches the layout. The session workspace uses TabletScaffold at tablet widths. Other destinations continue through PhoneScaffold. Following available width means rotation and resizing do not depend on a device's smallest-width bucket.
 
 ~~~mermaid
 flowchart TB
@@ -54,6 +54,7 @@ flowchart TB
   S -->|no| P
   S -->|yes, 600–839dp| C[TabletScaffold · collapsed]
   S -->|yes, 840dp and above| E[TabletScaffold · expanded]
+  E -->|below 480dp high| X[Short form: no todo pane]
   P --> A[Shared selected-session state and actions]
   C --> A
   E --> A
@@ -63,6 +64,7 @@ flowchart TB
 |---|---|
 | Phone | The session list and selected session use the phone flow; row actions open the existing action sheet. |
 | Tablet, collapsed | The list gives way to a session-title picker; the open-todos chip shows the selected session's todo sheet. |
+| Tablet, expanded and short | As expanded, but the list has its whole column: the todo pane is left out and the header's open-todos count opens the todo sheet. PC stats, pair button and filter scroll with the rows, because fixed they left the rows no room. |
 | Tablet, expanded | Sessions sit above the selected session's open and waiting todos on a draggable, height-persisted splitter. The detail pane keeps the header, action bar, Chat / Artifacts / Plans tabs (Plans carries the sequence lanes, + Sequence and Clear unused), chat, and composer together. |
 
 Both presentations share session selection, chat/composer behavior, context-ring popovers, cache banners, and the SessionActions catalogue. The tablet action bar and phone action sheet are two presentations of that same catalogue. The todo view is scoped to the selected session and omits completed items.

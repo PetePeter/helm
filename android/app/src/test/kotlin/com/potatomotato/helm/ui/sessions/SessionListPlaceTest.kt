@@ -1,5 +1,6 @@
 package com.potatomotato.helm.ui.sessions
 
+import com.potatomotato.helm.ui.sessions.SessionListPlace.Spot
 import com.potatomotato.helm.ui.sessions.SessionListPlace.VisibleRow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -33,6 +34,20 @@ class SessionListPlaceTest {
     @Test
     fun `the first visible row closing leaves the others in place`() {
         assertEquals(2, correction("abcefgh"))
+    }
+
+    @Test
+    fun `a place keeps its row with and without an item over the rows`() {
+        val place = Spot(12, 30)
+        assertEquals(Spot(13, 30), SessionListPlace.inList(place, above = 1))
+        assertEquals(place, SessionListPlace.inRows(Spot(13, 30), above = 1))
+        assertEquals(place, SessionListPlace.inRows(SessionListPlace.inList(place, above = 0), above = 0))
+    }
+
+    @Test
+    fun `at the top the item over the rows shows, and scrolling inside it hides no row`() {
+        assertEquals(Spot(0, 0), SessionListPlace.inList(Spot(0, 0), above = 1))
+        assertEquals(Spot(0, 0), SessionListPlace.inRows(Spot(0, 300), above = 1))
     }
 
     @Test

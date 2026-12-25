@@ -47,12 +47,11 @@ internal fun TabletScaffold(
     val setTodosOpen: (Boolean) -> Unit = { open -> state.homeState.todosSheetOpen = open }
     val shellState = TabletShellState(pickerOpen, todosOpen)
     val session = state.open
+    val expanded = layout == TabletLayout.Expanded || layout == TabletLayout.ExpandedShort
     val atRoot = session == null && state.homeState.destination == com.potatomotato.helm.ui.Destination.Thread
     LaunchedEffect(layout) {
-        if (layout == TabletLayout.Expanded) {
-            pickerOpen = false
-            setTodosOpen(false)
-        }
+        if (expanded) pickerOpen = false
+        if (layout == TabletLayout.Expanded) setTodosOpen(false)
     }
     BackHandler(enabled = atRoot) { state.homeState.backAtRoot(state.homeState.leaving) }
     LaunchedEffect(atRoot) { if (!atRoot) state.homeState.leaving = false }
@@ -63,7 +62,7 @@ internal fun TabletScaffold(
         if (back.clearSessionSelection) state.homeState.leaveSession()
     }
     // The list stays on screen here, so Back is only taken for the way to the shared chat.
-    BackHandler(enabled = layout == TabletLayout.Expanded && state.homeState.returnsToPlan) { state.homeState.leaveSession() }
+    BackHandler(enabled = expanded && state.homeState.returnsToPlan) { state.homeState.leaveSession() }
 
     // The task board and the Factory page are root surfaces of their own: they
     // take the whole shell instead of sitting beside a session pane.
@@ -91,7 +90,7 @@ internal fun TabletScaffold(
     ) {
         TabletShellFrame(
             topBar = {
-                if (layout != TabletLayout.Expanded) TabletHomeAppBar(state, actions)
+                if (!expanded) TabletHomeAppBar(state, actions)
             },
             content = {
                 when (layout) {
@@ -126,12 +125,19 @@ internal fun TabletScaffold(
                             setTodosOpen(next.todosOpen)
                         }
                     }
-                    TabletLayout.Expanded -> ExpandedSession(state, actions, heightStore, shellState)
+                    TabletLayout.Expanded, TabletLayout.ExpandedShort -> ExpandedSession(
+                        state = state,
+                        actions = actions,
+                        heightStore = heightStore,
+                        shell = shellState,
+                        short = layout == TabletLayout.ExpandedShort,
+                        onOpenTodos = { setTodosOpen(true) },
+                    )
                 }
             },
         )
 
-        if (layout == TabletLayout.Collapsed && todosOpen && session != null) {
+        if (layout != TabletLayout.Expanded && todosOpen && session != null) {
             TodoSheet(todos = session.todos, onDismiss = { setTodosOpen(false) })
         }
     }
@@ -178,6 +184,9 @@ private fun ExpandedSession(
     actions: PhoneScaffoldActions,
     heightStore: TabletPaneHeightStore,
     shell: TabletShellState,
+    /** No room for the todo pane: the header's todo count opens the sheet instead. */
+    short: Boolean,
+    onOpenTodos: () -> Unit,
 ) {
     BoxWithConstraints(modifier = state.modifier.fillMaxSize().background(HelmColors.Bg)) {
         val listWidth = (maxWidth * 0.34f).coerceIn(300.dp, 420.dp)
@@ -204,11 +213,12 @@ private fun ExpandedSession(
                     selectedId = state.homeState.selectedSessionId,
                     modifier = modifier,
                     pcStats = { SessionsPcStats(state) },
+                    topScrolls = short,
                     // A huddle opens over the whole shell, which takes this list off screen.
-                    listState = state.homeState.sessionListState,
+                    listState = state.homeState.sessionListState(above = if (short) 1 else 0),
                 )
             },
-            todos = { modifier ->
+            todos = if (short) null else { modifier ->
                 TodoPane(state.open?.todos.orEmpty(), modifier)
             },
             detail = { modifier ->
@@ -233,7 +243,8 @@ private fun ExpandedSession(
                                 shell = shell,
                                 onTogglePicker = {},
                                 onPickSession = {},
-                                onOpenTodos = {},
+                                onOpenTodos = onOpenTodos,
+                                todosTappable = short,
                                 actionBar = actionBar,
                             )
                         },

@@ -7,6 +7,17 @@ package com.potatomotato.helm.ui.sessions
  * did (stay, or shift because rows came or went above) is what the list does.
  */
 internal object SessionListPlace {
+    /** A lazy list's first visible item and how far it is scrolled off. */
+    data class Spot(val index: Int, val offset: Int)
+
+    /** [spot] of a list with [above] items over its rows, counted in rows alone. Over the rows means at the top. */
+    fun inRows(spot: Spot, above: Int): Spot =
+        if (spot.index < above) Spot(0, 0) else Spot(spot.index - above, spot.offset)
+
+    /** The way back for a list with [above] items over its rows. The very top shows those items too. */
+    fun inList(rows: Spot, above: Int): Spot =
+        if (rows == Spot(0, 0)) rows else Spot(rows.index + above, rows.offset)
+
     data class VisibleRow(val index: Int, val key: Any)
 
     /** The index to put first, or null when the list ends up right by itself. */

@@ -13,6 +13,7 @@ import com.potatomotato.helm.ui.plans.PlanBoardForm
 import com.potatomotato.helm.ui.plans.PlanSpawn
 import com.potatomotato.helm.ui.plans.chat.PlanTab
 import com.potatomotato.helm.ui.sessions.SessionListFilter
+import com.potatomotato.helm.ui.sessions.SessionListPlace
 import com.potatomotato.helm.ui.sessions.SessionRows
 
 /**
@@ -128,6 +129,29 @@ internal class HelmHomeState {
     /** The phone list's scroll place. Here because an open chat takes the list off screen. */
     var sessionListState = LazyListState()
         private set
+
+    /** How many items over the session rows [sessionListState] counts. */
+    private var sessionListAbove = 0
+
+    /**
+     * The list's place for a layout with [above] items over the rows. A restored place is moved by
+     * them here; one that was drawn is moved by the list itself, which knows its rows by key.
+     */
+    fun sessionListState(above: Int): LazyListState {
+        if (above != sessionListAbove) {
+            if (sessionListState.layoutInfo.visibleItemsInfo.isEmpty()) {
+                val spot = SessionListPlace.inList(sessionRowSpot(), above)
+                sessionListState = LazyListState(spot.index, spot.offset)
+            }
+            sessionListAbove = above
+        }
+        return sessionListState
+    }
+
+    private fun sessionRowSpot() = SessionListPlace.inRows(
+        SessionListPlace.Spot(sessionListState.firstVisibleItemIndex, sessionListState.firstVisibleItemScrollOffset),
+        sessionListAbove,
+    )
 
     /** The session-list filter; HelmHome seeds it from the device store on first composition. */
     var sessionListFilter by mutableStateOf(SessionListFilter.All)
@@ -449,8 +473,8 @@ internal class HelmHomeState {
                     it.factoryReturn?.sessionId.orEmpty(), it.factoryReturn?.sessionTab?.name.orEmpty(),
                     it.factoryReturn?.homeTab?.name.orEmpty(), it.openWalkthroughId.orEmpty(),
                     if (it.broadcastOpen) "1" else "0", it.planTab.name,
-                    it.sessionListState.firstVisibleItemIndex.toString(),
-                    it.sessionListState.firstVisibleItemScrollOffset.toString(),
+                    // In rows: after a turn the list may have other items over them.
+                    it.sessionRowSpot().index.toString(), it.sessionRowSpot().offset.toString(),
                     it.planReturn?.planId.orEmpty(), it.planReturn?.sessionId.orEmpty(),
                     it.planReturn?.sessionTab?.name.orEmpty(), if (it.planReturn?.actionsOnly == true) "1" else "0",
                 ) + it.planForm?.saved().orEmpty()

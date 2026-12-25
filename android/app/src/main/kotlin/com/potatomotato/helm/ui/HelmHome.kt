@@ -68,6 +68,7 @@ import com.potatomotato.helm.ui.plans.PlanSpawn
 import com.potatomotato.helm.ui.tablet.LayoutChooser
 import com.potatomotato.helm.ui.tablet.TabletLayout
 import com.potatomotato.helm.ui.tablet.TabletScaffold
+import com.potatomotato.helm.ui.theme.keyboardHeight
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -519,7 +520,7 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
                 ) { homeState.openWalkthroughId = null }
                 return@BoxWithConstraints
             }
-            val layout = LayoutChooser.forWidth(maxWidth.value.toInt())
+            val layout = LayoutChooser.forWindow(maxWidth.value.toInt(), (maxHeight + keyboardHeight()).value.toInt())
             val tabletSessions = layout != TabletLayout.Phone &&
                 homeState.homeTab == HomeTab.Sessions && homeState.destination == Destination.Thread
             KeyboardWorkspaceHost(

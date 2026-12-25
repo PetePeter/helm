@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -76,15 +78,13 @@ fun SessionListScreen(
     factories: List<com.potatomotato.helm.data.FactorySummary> = emptyList(),
     /** The PC stats row, directly under the app bar; draws nothing when there is nothing to show. */
     pcStats: @Composable () -> Unit = {},
+    /** In a low window everything above the rows scrolls with them, so they are never squeezed out. */
+    topScrolls: Boolean = false,
     listState: LazyListState = rememberLazyListState(),
 ) {
     val keyboardFocus = LocalKeyboardFocusState.current
 
-    Column(
-        modifier = modifier.fillMaxSize()
-            .keyboardFocusTarget(keyboardFocus?.sessionListRequester)
-            .background(HelmColors.Bg),
-    ) {
+    val top: @Composable () -> Unit = {
         pcStats()
 
         // Only while there is nothing to pair WITH: once a desktop is connected
@@ -99,11 +99,21 @@ fun SessionListScreen(
         }
 
         if (filter.visible) FilterChips(filter.filter, filter.onSelect)
+    }
+
+    Column(
+        modifier = modifier.fillMaxSize()
+            .keyboardFocusTarget(keyboardFocus?.sessionListRequester)
+            .background(HelmColors.Bg),
+    ) {
+        if (!topScrolls) top()
 
         // The spawner stays pinned below either branch: zero sessions is exactly
         // when the user most needs to start one.
         if (sessions.isEmpty()) {
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            val scroll = if (topScrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier
+            Column(modifier = Modifier.weight(1f).fillMaxWidth().then(scroll)) {
+                if (topScrolls) top()
                 EmptyList(sessionListState(linkState, sessions, reach), hiddenByFilter = filter.hidesAll)
             }
         } else SessionRowsContent(
@@ -116,6 +126,7 @@ fun SessionListScreen(
             onOpen = onOpen,
             onLongPress = onLongPress,
             modifier = Modifier.weight(1f).fillMaxWidth(),
+            top = top.takeIf { topScrolls },
             factories = factories,
             listState = listState,
         )

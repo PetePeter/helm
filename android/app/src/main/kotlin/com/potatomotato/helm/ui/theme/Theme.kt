@@ -2,13 +2,18 @@ package com.potatomotato.helm.ui.theme
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.Box
 
 /**
@@ -85,4 +90,10 @@ fun HelmTheme(content: @Composable () -> Unit) {
             content()
         }
     }
+}
+
+/** What the on-screen keyboard takes from the content's height; 0 while it is away. */
+@Composable
+internal fun keyboardHeight(): Dp = with(LocalDensity.current) {
+    (WindowInsets.ime.getBottom(this) - WindowInsets.systemBars.getBottom(this)).coerceAtLeast(0).toDp()
 }

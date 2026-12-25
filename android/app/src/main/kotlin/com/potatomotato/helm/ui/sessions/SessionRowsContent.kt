@@ -49,27 +49,33 @@ internal fun SessionRowsContent(
     compact: Boolean = false,
     /** The desktop's factory summaries: the FM and SM rows' progress bars. */
     factories: List<FactorySummary> = emptyList(),
+    /** What scrolls above the first row, if anything. */
+    top: (@Composable () -> Unit)? = null,
     /** Pass one that outlives this list to come back to the same place. */
     listState: LazyListState = rememberLazyListState(),
 ) {
     val rows = remember(sessions, collapsedGroups) { SessionRows.build(sessions, collapsedGroups) }
+    // The rows' places in the lazy list count what is above them.
+    val before = if (top == null) 0 else 1
     val etas = remember(rows) { rows.mapNotNull { (it as? RowEntry.Session)?.session?.eta } }
     val nowMs = rememberEtaNow(etas)
     // Before the next measure, while the layout info still tells what was on
     // screen: also when the list returns after its rows changed out of sight.
     SideEffect {
         val visible = listState.layoutInfo.visibleItemsInfo.map { SessionListPlace.VisibleRow(it.index, it.key) }
+        val keys = List(before) { TOP_KEY } + rows.map { it.listKey }
         val offset = listState.firstVisibleItemScrollOffset
-        SessionListPlace.correction(visible, offset, rows.map { it.listKey })
+        SessionListPlace.correction(visible, offset, keys)
             ?.let { listState.requestScrollToItem(it, offset) }
     }
-    LaunchedEffect(selectedId, rows) {
+    LaunchedEffect(selectedId, rows, before) {
         rows.indexOfFirst { it.isAt(selectedId) }
             .takeIf { it >= 0 }
-            ?.let { listState.animateScrollToItem(it) }
+            ?.let { listState.animateScrollToItem(it + before) }
     }
 
     LazyColumn(state = listState, modifier = modifier.fillMaxSize().background(HelmColors.Bg)) {
+        top?.let { item(key = TOP_KEY) { Column { it() } } }
         for (entry in rows) {
             when (entry) {
                 is RowEntry.Header -> item(key = entry.listKey) {
@@ -106,6 +112,8 @@ internal fun SessionRowsContent(
         }
     }
 }
+
+private const val TOP_KEY = "top"
 
 /** Whether [selectedId], a session or a stop, is this row. */
 private fun RowEntry.isAt(selectedId: String?): Boolean = when (this) {

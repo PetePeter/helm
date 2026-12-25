@@ -37,6 +37,8 @@ internal fun TabletSessionHeader(
     onTogglePicker: () -> Unit,
     onPickSession: (String) -> Unit,
     onOpenTodos: () -> Unit,
+    /** Off where the todos are on screen already. */
+    todosTappable: Boolean = collapsed,
     actionBar: (@Composable () -> Unit)? = null,
 ) {
     val nowMs = rememberEtaNow(listOfNotNull(session?.eta))
@@ -83,7 +85,7 @@ internal fun TabletSessionHeader(
             if (session != null) {
                 Box(
                     modifier = Modifier
-                        .clickable(enabled = collapsed, onClick = onOpenTodos)
+                        .clickable(enabled = todosTappable, onClick = onOpenTodos)
                         .heightIn(min = HelmSize.TouchTarget)
                         .padding(horizontal = HelmSpacing.Sm),
                     contentAlignment = Alignment.Center,

@@ -57,18 +57,19 @@ internal fun TabletExpandedShell(
     modifier: Modifier = Modifier,
     sessionsHeader: @Composable () -> Unit,
     sessions: @Composable (Modifier) -> Unit,
-    todos: @Composable (Modifier) -> Unit,
+    /** Null in a low window: the list then has the whole column. */
+    todos: (@Composable (Modifier) -> Unit)?,
     detail: @Composable (Modifier) -> Unit,
 ) {
     Row(modifier.fillMaxSize()) {
         Column(Modifier.width(listWidth).fillMaxHeight()) {
             sessionsHeader()
-            TabletSplitter(
-                store = heightStore,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                sessions = sessions,
-                todos = todos,
-            )
+            val below = Modifier.weight(1f).fillMaxWidth()
+            if (todos == null) {
+                Box(below) { sessions(Modifier.fillMaxSize()) }
+            } else {
+                TabletSplitter(store = heightStore, modifier = below, sessions = sessions, todos = todos)
+            }
         }
         Box(Modifier.width(1.dp).fillMaxHeight().background(HelmColors.Line))
         Box(Modifier.weight(1f).fillMaxHeight()) { detail(Modifier.fillMaxSize()) }
