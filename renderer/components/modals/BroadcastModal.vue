@@ -168,13 +168,21 @@ defineExpose({ handleButton });
 <style scoped>
 /* The approved picture: a quiet grey frame without header and footer lines, for this window only. */
 .broadcast-modal {
-  max-width: 520px;
+  /* Drag the corner to resize. The limits keep it inside the Helm window, less the .modal margin. */
+  width: 1040px;
+  height: 680px;
+  min-width: 360px;
+  min-height: min(420px, calc(100vh - 16px));
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  resize: both;
   gap: var(--spacing-md);
   padding: var(--spacing-lg);
   border: 1px solid var(--context-menu-border);
-  overflow-y: auto;
 }
-.broadcast-modal > * { flex-shrink: 0; }
+/* The text box takes the spare height; names and results scroll, so the buttons never leave the window. */
+.broadcast-modal__head,
+.broadcast-modal__footer { flex-shrink: 0; }
 
 .broadcast-modal__hint,
 .broadcast-modal__skipped {
@@ -184,6 +192,8 @@ defineExpose({ handleButton });
 .broadcast-modal__head { display: grid; gap: var(--spacing-xs); }
 
 .broadcast-modal__text {
+  flex: 1 1 0;
+  min-height: 72px;
   width: 100%;
   padding: var(--spacing-sm) var(--spacing-md);
   background: var(--bg-primary);
@@ -193,7 +203,7 @@ defineExpose({ handleButton });
   font-family: inherit;
   font-size: var(--font-size-md);
   line-height: 1.5;
-  resize: vertical;
+  resize: none;
 }
 .broadcast-modal__text:focus { border-color: var(--accent); outline: none; }
 .broadcast-modal__text:read-only { color: var(--text-secondary); }
@@ -202,6 +212,8 @@ defineExpose({ handleButton });
 .broadcast-modal__outcome {
   display: grid;
   gap: var(--spacing-sm);
+  min-height: 0;
+  overflow-y: auto;
   font-size: var(--font-size-md);
 }
 .broadcast-modal__outcome:empty { display: none; }
@@ -242,4 +254,6 @@ defineExpose({ handleButton });
 /* :focus, not :focus-visible: the gamepad moves the focus from script. */
 .broadcast-modal__names-toggle:focus,
 .broadcast-modal__footer .app-button:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Drawn inwards: the scrolling parent would cut an outer ring off. */
+.broadcast-modal__names-toggle:focus { outline-offset: -2px; }
 </style>

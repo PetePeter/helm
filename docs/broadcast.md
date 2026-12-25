@@ -15,6 +15,10 @@ The window then says who got it, who sees it after the current turn, and names a
 reach. If it reached nobody, the text stays so you can try again. Closing the window does not stop a send:
 open it again to see how it stands. In Chat the notice carries a **Broadcast** tag.
 
+Drag the bottom right corner to resize the window; the text box takes the extra room. It never grows past the
+Helm window, and the buttons stay in view while a long list of names scrolls. The size is not remembered: it
+opens at 1040 x 680 each time, or smaller when the Helm window is.
+
 The state is in `renderer/composables/useBroadcast.ts`, the words are in `renderer/broadcast-view.ts` and
 the window is `renderer/components/modals/BroadcastModal.vue`. While a delivery is `sending` it asks again
 every 2 seconds with the same request id. A new id for the same notice is made only once it is final:
