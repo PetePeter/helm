@@ -360,4 +360,137 @@ describe('ChatPane', () => {
     expect((composer.element as HTMLTextAreaElement).value).toBe('');
     expect(wrapper.findAll('.chat-pane__text').map(node => node.text())).toContain('send this');
   });
+
+  describe('keeping the reader\'s place', () => {
+    const MESSAGE_PX = 100;
+    let paneHeight: number;
+    let resizeCallbacks: Set<() => void>;
+    let replies: number;
+
+    /** jsdom has no layout: give the thread a height per message and a real, clamped scroll position. */
+    function layOutThread(): void {
+      const prototype = HTMLElement.prototype;
+      const messageCount = (el: HTMLElement) => el.querySelectorAll('.chat-pane__message').length;
+      vi.spyOn(prototype, 'clientHeight', 'get').mockImplementation(() => paneHeight);
+      vi.spyOn(prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
+        return paneHeight === 0 ? 0 : Math.max(paneHeight, messageCount(this) * MESSAGE_PX);
+      });
+      Object.defineProperty(prototype, 'scrollTo', {
+        configurable: true,
+        value(this: HTMLElement, { top }: { top: number }) { userScroll(this, top); },
+      });
+    }
+
+    function userScroll(el: HTMLElement, top: number): void {
+      if (paneHeight === 0) return;
+      el.scrollTop = Math.max(0, Math.min(top, el.scrollHeight - el.clientHeight));
+      el.dispatchEvent(new Event('scroll'));
+    }
+
+    const threadEl = () => wrapper!.get('.chat-pane__thread').element as HTMLElement;
+    const fromEnd = () => threadEl().scrollHeight - threadEl().clientHeight - threadEl().scrollTop;
+    const resize = () => { for (const callback of resizeCallbacks) callback(); };
+
+    async function reply(sessionId = 'one'): Promise<void> {
+      replies += 1;
+      const seq = 1000 + replies;
+      for (const listener of chatEntryListeners) {
+        listener({ seq, record: { sessionId, sessionName: sessionId, text: `reply ${seq}`, at: seq } });
+      }
+      await flushPromises();
+    }
+
+    beforeEach(async () => {
+      paneHeight = 400;
+      replies = 0;
+      resizeCallbacks = new Set();
+      vi.stubGlobal('ResizeObserver', class {
+        constructor(private readonly callback: () => void) {}
+        observe(): void { resizeCallbacks.add(this.callback); }
+        disconnect(): void { resizeCallbacks.delete(this.callback); }
+      });
+      history.mockImplementation(async (sessionId: string) => Array.from({ length: 20 }, (_, index) => ({
+        seq: index + 1,
+        record: { sessionId, sessionName: sessionId, text: `${sessionId} ${index}`, at: index },
+      })));
+      layOutThread();
+      wrapper = mount(ChatPane, { props: { paneActive: true }, global: { plugins: [createPinia()] } });
+      await flushPromises();
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+
+    it('stays put when another session gets a message or the session list updates', async () => {
+      userScroll(threadEl(), 500);
+      await reply('two');
+      expect(threadEl().scrollTop).toBe(500);
+      appState.sessions = appState.sessions.map(session => ({ ...session }));
+      await flushPromises();
+      expect(threadEl().scrollTop).toBe(500);
+    });
+
+    it('stays put when a message arrives while the user reads further up', async () => {
+      userScroll(threadEl(), 500);
+      await reply();
+      resize();
+      expect(threadEl().scrollTop).toBe(500);
+    });
+
+    it('follows a new message when the user is near the end', async () => {
+      userScroll(threadEl(), threadEl().scrollHeight - paneHeight - 40);
+      await reply();
+      expect(fromEnd()).toBe(0);
+    });
+
+    it('shows the end of the other chat on a session switch', async () => {
+      userScroll(threadEl(), 500);
+      appState.activeSessionId = 'two';
+      await flushPromises();
+      expect(fromEnd()).toBe(0);
+    });
+
+    it('shows the user\'s own message, then keeps the place they scroll to while it is delivered', async () => {
+      const delivery = deferred<{ ok: true }>();
+      chatSend.mockReturnValueOnce(delivery.promise);
+      userScroll(threadEl(), 500);
+      await wrapper!.get('.chat-pane__input').setValue('mine');
+      await wrapper!.get('.chat-pane__composer').trigger('submit');
+      await flushPromises();
+      expect(fromEnd()).toBe(0);
+
+      userScroll(threadEl(), 500);
+      const { originId } = chatSend.mock.calls[0][0];
+      for (const listener of chatEntryListeners) {
+        listener({ seq: 2000, record: { sessionId: 'one', sessionName: 'First', text: 'mine', at: 1, originId } });
+      }
+      delivery.resolve({ ok: true });
+      await flushPromises();
+      expect(threadEl().scrollTop).toBe(500);
+    });
+
+    it('stays at the end when the composer grows or the hidden pane is shown again', async () => {
+      paneHeight = 250;
+      resize();
+      expect(fromEnd()).toBe(0);
+
+      paneHeight = 0;
+      resize();
+      await reply();
+      paneHeight = 400;
+      resize();
+      expect(fromEnd()).toBe(0);
+    });
+
+    it('opens at the end when the history was loaded before the pane', async () => {
+      const pinia = createPinia();
+      await useChatStore(pinia).loadSessions(['one']);
+      wrapper!.unmount();
+      wrapper = mount(ChatPane, { props: { paneActive: true }, global: { plugins: [pinia] } });
+      await nextTick();
+      expect(fromEnd()).toBe(0);
+    });
+  });
 });

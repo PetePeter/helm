@@ -51,6 +51,14 @@ export interface ChatScrollGeometry {
   clientHeight: number;
 }
 
+/** Closer to the end than this counts as reading along. */
+const NEAR_END_PX = 60;
+
+/** Whether the reader is at (or nearly at) the newest message, so the thread should follow new ones. */
+export function isNearThreadEnd(thread: ChatScrollGeometry): boolean {
+  return thread.scrollHeight - thread.scrollTop - thread.clientHeight < NEAR_END_PX;
+}
+
 /** A page step keeps one line of overlap so the reader does not lose their place. */
 const CHAT_PAGE_OVERLAP = 0.9;
 

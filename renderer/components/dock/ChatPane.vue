@@ -9,7 +9,7 @@ import { getActivityColor } from '../../state-colors.js';
 import { getCliDisplayName, resolveCliTypeRecord } from '../../utils.js';
 import { formatSessionContextUsage, sessionContextUsageTitle } from '../../session-context-usage.js';
 import ContextSparkline from '../sidebar/ContextSparkline.vue';
-import { chatOriginLabel, chatScrollTarget, formatChatFileSize, splitChatLinks } from '../../chat-view.js';
+import { chatOriginLabel, chatScrollTarget, formatChatFileSize, isNearThreadEnd, splitChatLinks } from '../../chat-view.js';
 import { registerKeyHandler } from '../../keyboard/router.js';
 import { PANE_CHAT } from '../../dock-types.js';
 import { artifactsClient, dialogClient, systemClient } from '../../ipc/clients.js';
@@ -200,10 +200,42 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', resizeComposer);
 });
 watch(draft, () => { void nextTick(resizeComposer); });
-watch(() => [appStore.state.activeSessionId, messages.value.length], async () => {
+
+/** The thread keeps showing the newest message until the user scrolls away from the end. */
+let followingEnd = true;
+
+function onThreadScroll(): void {
+  // A hidden pane has no size, so its position says nothing about the user.
+  if (thread.value?.clientHeight) followingEnd = isNearThreadEnd(thread.value);
+}
+
+function followEnd(): void {
+  if (followingEnd) thread.value?.scrollTo({ top: thread.value.scrollHeight });
+}
+
+// Separate sources, compared by value: `messages` is a new array on every unrelated store update.
+watch([
+  () => selectedSession.value?.id,
+  () => messages.value.at(-1)?.id,
+  () => messages.value.length,
+], async ([sessionId, lastId], [previousSessionId, previousLastId]) => {
+  const ownNewMessage = lastId !== previousLastId && messages.value.at(-1)?.status === 'sending';
+  if (sessionId !== previousSessionId || ownNewMessage) followingEnd = true;
   await nextTick();
-  thread.value?.scrollTo({ top: thread.value.scrollHeight });
+  followEnd();
 });
+
+// Resizing (the composer grows, a hidden pane is shown again) moves the end without a scroll event.
+const threadResize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(followEnd);
+watch(thread, el => {
+  threadResize?.disconnect();
+  if (!el) return;
+  threadResize?.observe(el);
+  followingEnd = true;
+  followEnd();
+});
+onBeforeUnmount(() => threadResize?.disconnect());
+
 watch(() => [props.paneActive, selectedSession.value?.id] as const, ([active, sessionId]) => {
   chat.setViewedSession(active ? sessionId ?? null : null);
 }, { immediate: true });
@@ -257,7 +289,7 @@ watch(() => appStore.state.activeSessionId, async (sessionId, previousSessionId)
         </div>
       </header>
 
-      <div ref="thread" class="chat-pane__thread" aria-live="polite" @contextmenu="onThreadContextMenu">
+      <div ref="thread" class="chat-pane__thread" aria-live="polite" @scroll.passive="onThreadScroll" @contextmenu="onThreadContextMenu">
         <div v-if="chat.historyErrorFor(selectedSession.id)" class="chat-pane__history-error" role="alert">
           Chat history could not be loaded: {{ chat.historyErrorFor(selectedSession.id) }}
         </div>

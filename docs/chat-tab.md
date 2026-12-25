@@ -45,6 +45,11 @@ stay unwrapped because their host already posts the model response to chat;
 ComfyUI uses its generation submission path. An envelope would add reply
 instructions to routes that already handle their own responses.
 
+The thread follows new messages only while the user is at or near its end. Once
+they scroll up, nothing that arrives or changes moves the view, until they return
+to the end, send a message, or switch to another session. The plan conversation
+uses the same near-end rule (`isNearThreadEnd` in `renderer/chat-view.ts`).
+
 Right-clicking a message or the composer opens the shared terminal context
 menu. Its Text group copies a selected message/composer range or pastes into the
 composer at the saved caret; message-list paste appends to the draft. The

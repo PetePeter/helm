@@ -3,6 +3,7 @@
 import { nextTick, onMounted, ref, watch } from 'vue';
 import AppButton from '../common/AppButton.vue';
 import PlanChatText from './PlanChatText.vue';
+import { isNearThreadEnd } from '../../chat-view.js';
 import { planPersonStyle } from '../../plans/plan-person-colors.js';
 import { entryTime, factsAddedText, sessionEntryLabel, userEntryStatus } from '../../plans/plan-chat-text.js';
 import { useNow } from '../../composables/useNow.js';
@@ -12,8 +13,6 @@ const props = defineProps<{ entries: PlanChatEntryView[]; more: boolean; loading
 const emit = defineEmits<{ older: [] }>();
 const now = useNow();
 const thread = ref<HTMLElement | null>(null);
-/** Closer to the end than this counts as reading along. */
-const NEAR_END_PX = 60;
 
 function toEnd(): void {
   thread.value?.scrollTo?.({ top: thread.value.scrollHeight });
@@ -24,7 +23,7 @@ watch(() => props.entries, async (next, previous) => {
   const el = thread.value;
   if (!el) return;
   const fromEnd = el.scrollHeight - el.scrollTop;
-  const readingAlong = fromEnd - el.clientHeight < NEAR_END_PX;
+  const readingAlong = isNearThreadEnd(el);
   const olderCameIn = previous.length > 0 && next.length > previous.length && next.at(-1)?.id === previous.at(-1)?.id;
   await nextTick();
   if (olderCameIn) el.scrollTop = el.scrollHeight - fromEnd;
