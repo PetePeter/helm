@@ -9,11 +9,11 @@ import type { ProfileMcpServiceFactory } from '../../mcp/profile-mcp-service-fac
 import { spawnConfiguredSession } from '../../session/configured-session-spawn.js';
 import type { RecycleBinEntry, RecycleBinRestorer } from '../../types/recycle-bin.js';
 import { logger } from '../../utils/logger.js';
-import { createHandoverNudge, HandoverDelivery, handoverLossNotice, type HandoverDeliveryOptions } from '../../session/handover-delivery.js';
+import type { HandoverDelivery, HandoverDeliveryOptions } from '../../session/handover-delivery.js';
+import { createSessionHandoverDelivery } from '../../session/session-handover-delivery.js';
 import type { NotificationManager } from '../../session/notification-manager.js';
 import { OperatorTaskWatcher } from '../../session/operator-task-watcher.js';
 import { deliverPromptSequenceToSession } from '../../session/sequence-delivery.js';
-import { USER_CHOICE_WAIT_MS } from '../../session/choice-prompt-hold.js';
 import { getMainProcessAdminGuard, type AdminGuard } from './admin-guard.js';
 import { reattachRestoredSession } from '../../session/runtime-group-restore.js';
 
@@ -162,25 +162,7 @@ export function createAdminHandoverDelivery(
   adminGuard: AdminGuard = getMainProcessAdminGuard(),
 ): HandoverDelivery {
   adminGuard.requireAdmin(runtime.userProfileId);
-  const deliverPrompt = createAdminPromptDelivery(runtime, ptyManager, adminGuard);
-  return new HandoverDelivery(
-    ptyManager,
-    runtime.sessionManager,
-    async (sessionId, text, onWaiting) => {
-      await deliverPrompt(sessionId, text, {
-        choicePrompt: { limitMs: USER_CHOICE_WAIT_MS, onWaiting },
-        verifyDelivery: { label: 'handover', delayMs: verifyDelayMs, retrySubmit: true },
-      });
-    },
-    (sessionId, reason, detail) => {
-      const { title, body } = handoverLossNotice(runtime.sessionManager.getSession(sessionId)?.name ?? sessionId, reason, detail);
-      notificationManager.notifyLlmDirected(sessionId, title, body);
-    },
-    {
-      ...options,
-      nudge: options.nudge ?? createHandoverNudge(ptyManager, runtime.sessionManager),
-    },
-  );
+  return createSessionHandoverDelivery(runtime, ptyManager, notificationManager, options, verifyDelayMs);
 }
 
 export function createAdminOperatorTaskWatcher(

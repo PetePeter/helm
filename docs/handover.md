@@ -18,6 +18,7 @@ after.
 The text is **opaque**. Helm never parses it, so the calling agent picks the
 medium: inline prose, a file path, or an artifact reference all work equally.
 That keeps Helm out of the business of deciding what a good handover looks like.
+It is pasted literally on every profile: a key name in braces, such as `{Enter}`, stays text.
 
 ## Flow
 
@@ -162,6 +163,7 @@ than the interruption.
 | File | Role |
 |------|------|
 | `src/session/handover-delivery.ts` | `HandoverDelivery` — arm, floor/ceiling, PTY-silence delivery, loss reporting |
+| `src/session/session-handover-delivery.ts` | `createSessionHandoverDelivery` — the one factory for every profile: literal paste, loss notice, Esc |
 | `src/mcp/services/helm-session-delivery-service.ts` | `compactSession` — arms then delivers the compact sequence; `offloadIfLarge` |
 | `src/electron/ipc/handover-handlers.ts` | `handover:cancel` / `handover:send-now` / `handover:pending` + event forwarding |
 | `renderer/composables/useHandover.ts` | Reactive mirror of pending handovers |

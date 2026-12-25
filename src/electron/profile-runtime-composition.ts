@@ -4,7 +4,8 @@ import { dirname, join } from 'node:path';
 import { statSync } from 'node:fs';
 import type { ConfigLoader } from '../config/loader.js';
 import type { UserProfileRecord, UserProfileStore } from '../config/user-profile-store.js';
-import { createHandoverNudge, HandoverDelivery, handoverLossNotice } from '../session/handover-delivery.js';
+import type { HandoverDelivery } from '../session/handover-delivery.js';
+import { createSessionHandoverDelivery } from '../session/session-handover-delivery.js';
 import type { NotificationManager } from '../session/notification-manager.js';
 import type { PtyManager } from '../session/pty-manager.js';
 import { ProfileRuntimeRegistry } from '../session/profile-runtime-registry.js';
@@ -29,7 +30,6 @@ import { bindWalkthroughIssues } from '../session/walkthrough-issues.js';
 import { createWalkthroughStore } from '../session/walkthrough-persistence.js';
 import type { SessionRemovedEvent } from '../types/session.js';
 import { deliverPromptSequenceToSession } from '../session/sequence-delivery.js';
-import { USER_CHOICE_WAIT_MS } from '../session/choice-prompt-hold.js';
 import type { HookReceiver } from '../session/hooks/hook-receiver.js';
 import type { HookEvent } from '../session/hooks/hook-normaliser.js';
 import { HookTracker } from '../session/hooks/hook-tracker.js';
@@ -298,7 +298,7 @@ export class ProfileRuntimeComposition {
       if (this.hookTrackers.has(userProfileId)) continue;
       const handover = this.userProfileStore.isAdmin(userProfileId)
         ? adminHandover
-        : this.createHandoverDelivery(runtime, notificationManager);
+        : createSessionHandoverDelivery(runtime, this.ptyManager, notificationManager);
       this.handoverDeliveries.set(userProfileId, handover);
       this.deliveryServices.get(userProfileId)?.setHandoverDelivery(handover);
 
@@ -632,31 +632,5 @@ export class ProfileRuntimeComposition {
       scorer,
       onSuggested: (sessionId, keys, terms, projectId) => usage.noteSuggestion(sessionId, keys, terms, projectId),
     }));
-  }
-
-  private createHandoverDelivery(runtime: ProfileRuntime, notifications: NotificationManager): HandoverDelivery {
-    const { sessionManager, configLoader } = runtime;
-    return new HandoverDelivery(
-      this.ptyManager,
-      sessionManager,
-      async (sessionId, text, onWaiting) => {
-        await deliverPromptSequenceToSession({
-          sessionId,
-          text,
-          ptyManager: this.ptyManager,
-          sessionManager,
-          configLoader,
-          // A handover is a note for the session to READ: braces in it are text, never keys to press.
-          literal: true,
-          choicePrompt: { limitMs: USER_CHOICE_WAIT_MS, onWaiting },
-          verifyDelivery: { label: 'handover', delayMs: 4000, retrySubmit: true },
-        });
-      },
-      (sessionId, reason, detail) => {
-        const { title, body } = handoverLossNotice(sessionManager.getSession(sessionId)?.name ?? sessionId, reason, detail);
-        notifications.notifyLlmDirected(sessionId, title, body);
-      },
-      { nudge: createHandoverNudge(this.ptyManager, sessionManager) },
-    );
   }
 }
