@@ -32,6 +32,7 @@ vi.mock('../../../renderer/ipc/clients.js', () => {
 
 import MqttTab from '../../../renderer/components/settings/pages/MqttTab.vue';
 import { MqttTriggerManager } from '../../../src/session/mqtt-trigger-manager.js';
+import { useModalStack } from '../../../renderer/composables/useModalStack.js';
 import { useAppStore } from '../../../renderer/stores/app.js';
 
 let wrapper: VueWrapper | null = null;
@@ -64,6 +65,57 @@ async function fillRule(w: VueWrapper): Promise<void> {
 
 const respawnToggle = (w: VueWrapper) => w.findAll('.toggle-row').find(row => row.text().includes('Respawn if closed'))!.find('input');
 const button = (w: VueWrapper, text: string) => w.findAll('button').find(b => b.text() === text)!;
+
+describe('MqttTab topic picker', () => {
+  const json = (...paths: string[]) => ({ type: 'json' as const, paths: paths.map(path => ({ path, type: 'string' })) });
+  const press = async (w: VueWrapper, ...buttons: string[]) => {
+    for (const button of buttons) { useModalStack().handleInput(button); await w.vm.$nextTick(); }
+  };
+  const names = () => [...document.querySelectorAll('.topic-row__name')].map(el => el.textContent);
+
+  beforeEach(() => {
+    backend.topics = [
+      { topic: 'timbre/p1/sms/received', count: 0, retained: false, example: true, sample: '{}', shape: json('contact', 'number') },
+      { topic: 'timbre/p1/sms/sent', count: 0, retained: false, example: true, sample: '{}', shape: json('contact') },
+      { topic: 'timbre/status', count: 1, retained: true, sample: 'online', shape: { type: 'string' } },
+    ];
+  });
+
+  async function openPicker(): Promise<VueWrapper> {
+    const w = await mountTab();
+    await button(w, 'Browse topics').trigger('click');
+    await flushPromises();
+    return w;
+  }
+  const topicValue = (w: VueWrapper) => (w.find('#mqtt-rule-topic').element as HTMLInputElement).value;
+  const promptValue = (w: VueWrapper) => (w.find('#mqtt-rule-prompt').element as HTMLTextAreaElement).value;
+
+  it('drills down by gamepad, ticks a field and fills topic and prompt', async () => {
+    const w = await openPicker();
+    expect(names()).toEqual(['timbre', 'p1', 'status']);
+    await press(w, 'DPadDown', 'DPadRight', 'DPadDown', 'DPadRight', 'DPadDown'); // p1 > sms > received
+    expect(names()).toEqual(['timbre', 'p1', 'sms', 'received', 'sent', 'status']);
+    await press(w, 'DPadRight', 'DPadDown', 'A', 'B', 'A'); // details: tick number, back, use
+    expect(topicValue(w)).toBe('timbre/p1/sms/received');
+    expect(promptValue(w)).toBe('{payload.number}');
+    expect(useModalStack().isOpen.value).toBe(false);
+  });
+
+  it('a folder is used as a wildcard, and left walks back up', async () => {
+    const w = await openPicker();
+    await press(w, 'DPadDown', 'DPadRight', 'DPadDown', 'DPadLeft', 'DPadRight', 'A'); // sms -> p1 -> details: Use
+    expect(topicValue(w)).toBe('timbre/p1/#');
+  });
+
+  it('the filter reveals nested hits without unfolding', async () => {
+    const w = await openPicker();
+    const input = document.querySelector<HTMLInputElement>('.picker-search-input')!;
+    input.value = 'RECEIVED';
+    input.dispatchEvent(new Event('input'));
+    await w.vm.$nextTick();
+    expect(names()).toEqual(['timbre', 'p1', 'sms', 'received']);
+  });
+});
 
 describe('MqttTab session bindings', () => {
   it('"Respawn if closed" creates a bound rule, and editing it shows the toggle on', async () => {

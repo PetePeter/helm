@@ -76,7 +76,7 @@ describe('a role holder\'s MCP surface', () => {
     'mobile_pair_start', 'mobile_pair_confirm', 'mobile_device_list', 'mobile_device_allow', 'helm_restart',
     'project_create', 'project_rename', 'project_delete', 'project_dir_add', 'project_dir_remove',
     'skill_create', 'skill_update', 'skill_delete', 'peer_list', 'peer_tools', 'peer_call', 'peer_attach', 'peer_spawn',
-    'recycle_bin_restore', 'scheduler_delete', 'scheduler_cancel', 'mqtt_rule_delete', 'session_group_close',
+    'recycle_bin_empty', 'recycle_bin_restore', 'scheduler_delete', 'scheduler_cancel', 'mqtt_rule_delete', 'session_group_close',
   ];
   it.each(denied)('refuses %s to every factory role but the factory manager (full access)', (tool) => {
     const { gate } = setup();

@@ -725,6 +725,8 @@ export async function callMcpTool(
           ...(limit !== undefined ? { limit } : {}),
         });
       }
+      case 'recycle_bin_empty':
+        return service.emptyRecycleBin(args.confirm === undefined ? undefined : asString(args.confirm, 'confirm must be a string'));
       case 'recycle_bin_restore':
         return service.restoreRecycleBin({
           id: asString(args.id, 'id is required'),

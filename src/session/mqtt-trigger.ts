@@ -104,6 +104,25 @@ export function payloadShape(rawPayload: string): MqttPayloadShape {
   return { type: 'json', paths };
 }
 
+/** The level a publisher files its example messages under: `timbre/schema/<rest>` describes `timbre/<rest>`. */
+const SCHEMA_LEVEL = 'schema';
+const EXAMPLE_MARKERS = ['example', 'retained'];
+
+/**
+ * A publisher documents its events with retained examples (`"example": true`)
+ * on a parallel `schema` topic. No real event ever arrives there, so discovery
+ * reports the topic the example describes. Returns null for any other message.
+ */
+export function describedTopic(topic: string, rawPayload: string): { topic: string; payload: string } | null {
+  const levels = topic.split('/');
+  if (levels[1] !== SCHEMA_LEVEL || levels.length < 3) return null;
+  let parsed: unknown;
+  try { parsed = JSON.parse(rawPayload); } catch { return null; }
+  if (parsed === null || typeof parsed !== 'object' || (parsed as { example?: unknown }).example !== true) return null;
+  const fields = Object.entries(parsed).filter(([key]) => !EXAMPLE_MARKERS.includes(key));
+  return { topic: [levels[0], ...levels.slice(2)].join('/'), payload: JSON.stringify(Object.fromEntries(fields)) };
+}
+
 /** The placeholders a rule prompt can use; the Settings editor lists and inserts these. */
 export const MQTT_PROMPT_PLACEHOLDERS: readonly { name: string; meaning: string }[] = [
   { name: 'topic', meaning: 'The topic the message arrived on' },
@@ -121,11 +140,15 @@ export function promptPlaceholderIssues(prompt: string): { carriesData: boolean;
   };
 }
 
-/** A filter ending in `/` never matches the same topic without it — a common, silent miss. */
+/** Filters that look right but silently miss: a trailing `/`, or an example-only `schema` topic. */
 export function topicFilterWarning(filter: string): string | null {
   const trimmed = filter.trim();
   if (trimmed.length > 1 && trimmed.endsWith('/')) {
     return `Ends with "/": it will not match "${trimmed.slice(0, -1)}". MQTT treats those as different topics.`;
+  }
+  const levels = trimmed.split('/');
+  if (levels[1] === SCHEMA_LEVEL && levels.length > 2) {
+    return `"${trimmed}" usually carries only example messages. Real ones arrive on "${[levels[0], ...levels.slice(2)].join('/')}".`;
   }
   return null;
 }

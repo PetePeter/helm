@@ -54,6 +54,7 @@ export function getAvailableTools(): McpToolSummary[] {
     { name: 'session_group_close', title: 'Close Session Group', description: 'Delete a runtime session group by id; member sessions fall back to directory grouping.' },
     { name: 'session_list', title: 'List Sessions', description: 'List currently known Helm sessions, optionally filtered to one working directory or project.' },
     { name: 'recycle_bin_search', title: 'Search Recycle Bin', description: 'Find recoverable sessions from your profile within the rolling 3-day window.' },
+    { name: 'recycle_bin_empty', title: 'Empty Recycle Bin', description: 'Preview the count, then confirm permanent removal with the preview token.' },
     { name: 'recycle_bin_restore', title: 'Restore Recycle Bin Entry', description: 'Restore a search result through the shared atomic path; an optional name checks the saved name and never renames.' },
     { name: 'session_get', title: 'Get Session', description: 'Get a session by ID or exact display name.' },
     { name: 'session_send_text', title: 'Send Text To Session', description: 'Send text to a running session PTY, with optional reply routing through HELM_MSG metadata.' },

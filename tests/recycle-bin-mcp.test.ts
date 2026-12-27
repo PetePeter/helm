@@ -24,6 +24,7 @@ function makeEntry(overrides: Partial<RecycleBinEntry> = {}): RecycleBinEntry {
 function makeService(entries: RecycleBinEntry[], restore = vi.fn(async () => entries[0] ?? null)) {
   return new HelmRecycleBinService(
     {
+      empty: () => { entries.length = 0; },
       list: () => entries,
       peek: id => entries.find(entry => entry.id === id) ?? null,
     },
@@ -33,6 +34,19 @@ function makeService(entries: RecycleBinEntry[], restore = vi.fn(async () => ent
 }
 
 describe('HelmRecycleBinService', () => {
+  it('requires confirmation for the exact profile snapshot even when the count stays unchanged', () => {
+    const rows = Array.from({ length: 101 }, (_, i) => makeEntry({ id: String(i) }));
+    const service = makeService(rows);
+    const preview = service.empty();
+    expect(preview.count).toBe(101);
+    expect(rows).toHaveLength(101);
+    rows[0] = makeEntry();
+    expect(() => service.empty(preview.confirmationToken)).toThrow(/Preview again/);
+    expect(rows).toHaveLength(101);
+    expect(service.empty(service.empty().confirmationToken)).toEqual({ emptied: 101 });
+    expect(rows).toHaveLength(0);
+  });
+
 
   it('projects safe search results without CLI resume credentials', () => {
     const service = makeService([makeEntry()]);

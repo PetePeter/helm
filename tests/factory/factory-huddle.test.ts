@@ -83,7 +83,7 @@ describe('finishing a huddle', () => {
     expect(h.sessions.has(joined.sessionId)).toBe(true);
 
     const entry = { ...h.sessions.get(joined.sessionId)!, sessionId: joined.sessionId, closedAt: 1 };
-    h.service.setRecycleBinService({ list: () => [entry] as never, peek: () => null }, 'p1', async () => null);
+    h.service.setRecycleBinService({ empty: () => {}, list: () => [entry] as never, peek: () => null }, 'p1', async () => null);
     h.sessionManager.removeSession(joined.sessionId, { force: true });
     await h.service.factorySwept();
     await expect(cleanup()).rejects.toThrow(/repro\.js/);
@@ -176,7 +176,7 @@ describe('finishing a huddle', () => {
     // The lead landed as a squash and its branch is gone: no ancestry proves the joined branch empty any more.
     expect(await branchExists(h.workDir, worker.worktree!.branch)).toBe(false);
     const entry = { ...h.sessions.get(joined.sessionId)!, sessionId: joined.sessionId, closedAt: 1 };
-    h.service.setRecycleBinService({ list: () => [entry] as never, peek: () => null }, 'p1', async () => null);
+    h.service.setRecycleBinService({ empty: () => {}, list: () => [entry] as never, peek: () => null }, 'p1', async () => null);
     h.sessionManager.removeSession(joined.sessionId, { force: true });
     const closed = await h.service.factoryCleanup(sm.sessionId, joined.sessionId);
     expect(closed.steps.filter(step => !step.ok)).toEqual([]);

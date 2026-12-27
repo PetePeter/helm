@@ -839,7 +839,7 @@ export class HelmControlService extends EventEmitter {
 
   /** Wire this profile's recycle-bin search and the shared main-process restorer. */
   setRecycleBinService(
-    manager: Pick<RecycleBinManager, 'list' | 'peek'>,
+    manager: Pick<RecycleBinManager, 'list' | 'peek' | 'empty'>,
     profileId: string,
     restoreEntry: RecycleBinRestorer,
   ): void {
@@ -866,6 +866,11 @@ export class HelmControlService extends EventEmitter {
   searchRecycleBin(options?: RecycleBinSearchOptions): ReturnType<HelmRecycleBinService['search']> {
     if (!this.recycleBinService) throw new Error('Recycle bin is unavailable');
     return this.recycleBinService.search(options);
+  }
+
+  emptyRecycleBin(confirm?: string) {
+    if (!this.recycleBinService) throw new Error('Recycle bin is unavailable');
+    return this.recycleBinService.empty(confirm);
   }
 
   restoreRecycleBin(input: RecycleBinRestoreInput): ReturnType<HelmRecycleBinService['restore']> {

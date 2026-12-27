@@ -97,4 +97,6 @@ export interface MqttTopicInfo {
   retained: boolean;
   sample: string;
   shape: MqttPayloadShape;
+  /** Known only from a published example (count 0): nothing live was seen on this topic during the scan. */
+  example?: true;
 }

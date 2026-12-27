@@ -9,7 +9,7 @@ import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import mqtt, { type MqttClient } from 'mqtt';
 import { logger } from '../utils/logger.js';
-import { assertTopicFilter, payloadShape, renderTriggerPrompt, topicMatches } from './mqtt-trigger.js';
+import { assertTopicFilter, describedTopic, payloadShape, renderTriggerPrompt, topicMatches } from './mqtt-trigger.js';
 import { lostAtPromptReason, type LostAtPromptEvent } from './startup-prompt-routing.js';
 import type {
   CreateMqttRuleParams, MqttBrokerConfig, MqttConnectionStatus, MqttRule, MqttRuleTarget,
@@ -119,7 +119,14 @@ export class MqttTriggerManager extends EventEmitter {
       logger.warn(`[MqttTrigger] Broker error: ${err.message}`);
       this.setStatus('error');
     });
-    client.on('message', (topic, payload) => { void this.handleMessage(topic, payload.toString('utf8')); });
+    client.on('message', (topic, payload, packet) => {
+      // The broker replays its stored message on every subscribe: old state, not something that just happened.
+      if (packet.retain) {
+        logger.info(`[MqttTrigger] Ignored stored message on ${topic}`);
+        return;
+      }
+      void this.handleMessage(topic, payload.toString('utf8'));
+    });
   }
 
   stop(): void {
@@ -249,6 +256,7 @@ export class MqttTriggerManager extends EventEmitter {
    * Listen on `filter` for `durationMs` with a separate short-lived client, so
    * the scan's subscription (and the retained messages it pulls) never fires
    * rules. Returns each topic seen, sorted, with its latest (untrusted) payload sample.
+   * Published examples are reported as the topic they describe, unless that topic was seen live.
    */
   async discover(options: { filter?: string; durationMs?: number }): Promise<MqttTopicInfo[]> {
     if (!this.state.broker.enabled) throw new Error('MQTT broker is not enabled');
@@ -256,19 +264,29 @@ export class MqttTriggerManager extends EventEmitter {
     assertTopicFilter(filter);
     const durationMs = Math.min(Math.max(options.durationMs ?? DEFAULT_DISCOVER_MS, 0), MAX_DISCOVER_MS);
     const seen = new Map<string, MqttTopicInfo>();
+    const examples = new Map<string, MqttTopicInfo>();
     const client = (this.deps.connect ?? defaultConnect)(this.state.broker);
     try {
       // A silent or refusing broker surfaces as 'error' (connectTimeout / ECONNREFUSED).
       await new Promise<void>((resolve, reject) => {
         client.once('error', reject);
         client.on('message', (topic, payload, packet) => {
+          const text = payload.toString('utf8');
+          const described = describedTopic(topic, text);
+          if (described) {
+            if (examples.size >= MAX_DISCOVER_TOPICS) return;
+            examples.set(described.topic, {
+              topic: described.topic, count: 0, retained: false, example: true,
+              sample: truncateSample(described.payload), shape: payloadShape(described.payload),
+            });
+            return;
+          }
           const count = (seen.get(topic)?.count ?? 0) + 1;
           if (count === 1 && seen.size >= MAX_DISCOVER_TOPICS) return;
           // The latest message wins: it is the topic's current state.
-          const text = payload.toString('utf8');
           seen.set(topic, {
             topic, count, retained: packet.retain === true,
-            sample: text.length > MAX_SAMPLE_CHARS ? `${text.slice(0, MAX_SAMPLE_CHARS)}…[truncated]` : text,
+            sample: truncateSample(text),
             shape: payloadShape(text),
           });
         });
@@ -284,7 +302,7 @@ export class MqttTriggerManager extends EventEmitter {
       client.on('error', () => {});
       client.end(true);
     }
-    return [...seen.values()].sort((a, b) => a.topic.localeCompare(b.topic));
+    return [...new Map([...examples, ...seen]).values()].sort((a, b) => a.topic.localeCompare(b.topic));
   }
 
   // --- Internals ----------------------------------------------------------
@@ -340,6 +358,10 @@ export class MqttTriggerManager extends EventEmitter {
     this.deps.persist(this.state);
     this.emit('changed');
   }
+}
+
+function truncateSample(text: string): string {
+  return text.length > MAX_SAMPLE_CHARS ? `${text.slice(0, MAX_SAMPLE_CHARS)}…[truncated]` : text;
 }
 
 function copyRule(rule: MqttRule): MqttRule { return { ...rule, target: { ...rule.target } }; }

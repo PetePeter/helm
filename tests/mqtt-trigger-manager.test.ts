@@ -233,7 +233,33 @@ describe('MqttTriggerManager over a real broker', () => {
     });
   });
 
+  it('a stored (retained) message never fires a rule; a live one on the same topic does', async () => {
+    await publisher.publishAsync('ha/mode', 'old', { retain: true });
+    manager.createRule({ name: 'mode', topic: 'ha/mode', prompt: '{payload}', target: { kind: 'session', sessionId: 'orchestrator' }, minIntervalMs: 0 });
+    await connectWith('ha/mode');
+    // Published with the retain flag too: to a live subscriber it is still a fresh event.
+    await publisher.publishAsync('ha/mode', 'new', { retain: true });
+    await waitFor(() => sessions.delivered.length > 0);
+    expect(sessions.delivered).toHaveLength(1);
+    expect(sessions.delivered[0].text).toContain('"new"');
+  });
+
   describe('discover', () => {
+    it('lists the real topic an example describes, never the schema topic, and prefers live data', async () => {
+      const example = (fields: object) => JSON.stringify({ example: true, retained: false, ...fields });
+      await publisher.publishAsync('timbre/schema/p1/sms/received', example({ contact: 'Example' }), { retain: true });
+      await publisher.publishAsync('timbre/schema/p1/call/state', example({ values: ['idle'] }), { retain: true });
+      await publisher.publishAsync('timbre/p1/call/state', 'idle', { retain: true });
+      await publisher.publishAsync('db/schema/version', '7', { retain: true });
+      manager.setBroker({ enabled: true, url });
+
+      expect(await manager.discover({ durationMs: 200 })).toEqual([
+        { topic: 'db/schema/version', count: 1, retained: true, sample: '7', shape: { type: 'number' } },
+        { topic: 'timbre/p1/call/state', count: 1, retained: true, sample: 'idle', shape: { type: 'string' } },
+        { topic: 'timbre/p1/sms/received', count: 0, retained: false, example: true, sample: '{"contact":"Example"}', shape: { type: 'json', paths: [{ path: 'contact', type: 'string' }] } },
+      ]);
+    });
+
     it('reports retained and live topics with counts, samples and shapes, without firing rules', async () => {
       await publisher.publishAsync('ha/light', JSON.stringify({ state: 'on' }), { retain: true });
       manager.createRule({ name: 'door', topic: 'ha/door', prompt: 'ring', target: { kind: 'session', sessionId: 'orchestrator' }, minIntervalMs: 0 });

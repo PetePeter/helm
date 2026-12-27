@@ -29,6 +29,8 @@ graph LR
 | `minIntervalMs` | Triggers sooner than this after the last fired one are dropped. Defaults to 5000. |
 | `enabled` | Disabled rules are not subscribed to. |
 
+**Retained messages never fire a rule.** The broker replays its stored message on every subscribe, so a restart or reconnect would otherwise look like a new event. A retained topic still triggers on each change while Helm is connected; its value at connect time does not.
+
 Messages that no enabled rule matches are ignored. Every trigger, drop and failure is logged under `[MqttTrigger]`.
 
 ## Session bindings
@@ -54,6 +56,7 @@ graph LR
 - **Why a separate connection:** subscribing `#` on the trigger client would pull retained messages and duplicate deliveries into rule matching. The scan uses its own short-lived client, so it never fires a rule.
 - Retained state arrives at once, so Home Assistant entities show up even when they are quiet.
 - Samples are publisher data: untrusted, shown as text only.
+- **Examples become the real topic.** Events are not retained, so a quiet one is invisible to a scan. Timbre documents its events with retained examples (`"example": true`) on `timbre/schema/<rest>`; a rule on that topic never sees a real event. `describedTopic` reports them as `timbre/<rest>` with `example: true` and count 0, minus the marker fields. If the real topic was also seen, the live data wins. The editor warns about a hand-typed `schema` topic.
 
 ## Untrusted payload containment
 
@@ -68,7 +71,7 @@ graph LR
   - **Why the warnings:** a prompt with no placeholder sends the agent only its own text, and a topic filter ending in `/` never matches the same topic without it. Both fail silently at runtime, so the editor and the rule list flag them (`promptPlaceholderIssues`, `topicFilterWarning`), along with malformed tokens such as `{payload.}` that would be sent literally.
   - Editing a rule leaves its target out of the update when unchanged, so a reuse rule keeps the session it spawned.
   - A session target has a **Respawn if closed** toggle (pinned vs bound). A bound rule whose session is alive is edited as that session with the toggle on.
-  - **Browse topics** runs a discovery scan. Clicking a topic fills the Topic field; clicking a key path inserts its `{payload.path}` placeholder.
+  - **Browse topics** opens a popup tree (`MqttTopicPickerModal`) of a discovery scan, with a filter. Using a topic fills the Topic field and adds the ticked fields to the prompt as `{payload.path}`; using a folder fills `folder/#`. Works by gamepad, keyboard and mouse.
 - **MCP:** `mqtt_rule_create` and `mqtt_rule_update` (target `targetSession:"caller"`, `sessionId` with optional `onClose: delete | respawn`, or `cliType` + `dirPath`; update changes only the fields given), `mqtt_rule_get`, `mqtt_rule_list` (optional `targetSession:"caller"` / `sessionId` filter), `mqtt_rule_delete` and `mqtt_discover`. Spawn folders pass the same working-directory gate as every other spawn. Create, update and delete are hard-denied to Fleet peers and phones, because a rule has an owner-trusted template and outlives a revoked caller. Get, list and discover are reads.
 
 ## Storage and lifetime
@@ -84,3 +87,4 @@ Rules and broker config are per user profile, stored in `mqtt-triggers.yaml` in 
 | `src/session/mqtt-trigger-persistence.ts` | YAML load/save |
 | `src/electron/ipc/mqtt-handlers.ts` | `mqtt:*` IPC and `mqtt:changed` push |
 | `renderer/components/settings/pages/MqttTab.vue` | Settings page |
+| `renderer/components/modals/MqttTopicPickerModal.vue`, `renderer/utils/mqtt-topic-tree.ts` | Topic picker popup and its tree model |

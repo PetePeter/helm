@@ -173,7 +173,7 @@ describe('factory_cleanup', () => {
   /** A bin the test fills the way the real one is filled by recordRemovedSession when a session closes. */
   function withBin(h: ReturnType<typeof makeFactoryHarness>) {
     const entries: Array<Record<string, any>> = [];
-    h.service.setRecycleBinService({ list: () => entries as never, peek: () => null }, 'p1', async () => null);
+    h.service.setRecycleBinService({ empty: () => {}, list: () => entries as never, peek: () => null }, 'p1', async () => null);
     return entries;
   }
 

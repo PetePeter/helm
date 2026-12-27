@@ -51,7 +51,7 @@ const ROLE_HOLDER_DENIED: Array<string | RegExp> = [
   'project_create', 'project_rename', 'project_delete', 'project_dir_add', 'project_dir_remove', 'project_dir_prune_missing', 'project_memory_private',
   'skill_create', 'skill_update', 'skill_delete', 'skill_clear_reviews',
   'peer_call', 'peer_attach', 'peer_spawn', 'peer_list', 'peer_tools',
-  'recycle_bin_restore',
+  'recycle_bin_empty', 'recycle_bin_restore',
   'scheduler_cancel', 'scheduler_delete', 'mqtt_rule_delete', 'session_group_close',
 ];
 

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { RecycleBinManager } from '../../session/recycle-bin-manager.js';
 import type { RecycleBinEntry, RecycleBinRestorer } from '../../types/recycle-bin.js';
 
@@ -28,7 +29,7 @@ export interface RecycleBinRestoreInput {
 /** Profile-scoped MCP facade over the recycle-bin manager and shared restorer. */
 export class HelmRecycleBinService {
   constructor(
-    private readonly recycleBin: Pick<RecycleBinManager, 'list' | 'peek'>,
+    private readonly recycleBin: Pick<RecycleBinManager, 'list' | 'peek' | 'empty'>,
     private readonly profileId: string,
     private readonly restoreEntry: RecycleBinRestorer,
   ) {}
@@ -48,6 +49,15 @@ export class HelmRecycleBinService {
       .sort((a, b) => b.closedAt - a.closedAt)
       .slice(0, limit)
       .map(entry => projectEntry(entry));
+  }
+
+  empty(confirm?: string) {
+    const ids = this.recycleBin.list().map(entry => entry.id).sort();
+    const token = createHash('sha256').update(JSON.stringify([this.profileId, ids])).digest('hex');
+    if (confirm === undefined) return { count: ids.length, confirmationToken: token };
+    if (confirm !== token) throw new Error('Recycle bin changed or invalid token. Preview again.');
+    this.recycleBin.empty();
+    return { emptied: ids.length };
   }
 
   async restore(input: RecycleBinRestoreInput): Promise<{ sessionId: string }> {

@@ -11,6 +11,7 @@ import EmptyState from '../../common/EmptyState.vue';
 import SettingsCard from '../primitives/SettingsCard.vue';
 import FieldRow from '../primitives/FieldRow.vue';
 import ToggleRow from '../primitives/ToggleRow.vue';
+import MqttTopicPickerModal from '../../modals/MqttTopicPickerModal.vue';
 import PlaceholderHelp from '../../common/PlaceholderHelp.vue';
 import { eventsClient, mqttClient, projectsClient } from '../../../ipc/clients.js';
 import { useAppStore } from '../../../stores/app.js';
@@ -59,15 +60,28 @@ function insertPlaceholder(token: string): void {
   requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(start + token.length, start + token.length); });
 }
 
-/** Broker browser: what the last scan found. null = not scanned yet. */
+/** Topic picker: what the last scan found. null = not scanned yet. */
+const pickerOpen = ref(false);
 const topics = ref<MqttTopicInfo[] | null>(null);
 const scanning = ref(false);
 
-async function browseTopics(): Promise<void> {
+function browseTopics(): void {
+  pickerOpen.value = true;
+  void scanTopics();
+}
+
+async function scanTopics(): Promise<void> {
+  if (scanning.value) return;
   scanning.value = true;
   const found = await run(() => mqttClient.mqttDiscover({}));
   scanning.value = false;
   if (found) topics.value = found;
+}
+
+function useTopic(topic: string, fields: string[]): void {
+  rule.topic = topic;
+  const missing = fields.map(field => braced(`payload.${field}`)).filter(token => !rule.prompt.includes(token));
+  if (missing.length) insertPlaceholder(missing.join(' '));
 }
 
 /** A bound rule is stored as a reuse spawn holding a live session; the form shows it as that session. */
@@ -235,20 +249,9 @@ onUnmounted(() => offChanged?.());
       <FieldRow label="Topic" hint="+ matches one level, # the rest." for="mqtt-rule-topic">
         <div class="mqtt-topic-input">
           <input id="mqtt-rule-topic" v-model="rule.topic" class="input focusable" placeholder="timbre/+/call/agent_question" />
-          <AppButton size="sm" class="focusable" :disabled="scanning || snapshot?.status !== 'connected'" @click="browseTopics">{{ scanning ? 'Scanning…' : 'Browse topics' }}</AppButton>
+          <AppButton size="sm" class="focusable" :disabled="snapshot?.status !== 'connected'" @click="browseTopics">Browse topics</AppButton>
         </div>
         <p v-if="topicWarning" class="mqtt-warn" role="alert">{{ topicWarning }}</p>
-        <div v-if="topics" class="mqtt-topics" aria-label="Broker topics">
-          <p v-if="!topics.length" class="mqtt-intro">Nothing published in the last few seconds.</p>
-          <div v-for="item in topics" :key="item.topic" class="mqtt-topic">
-            <button type="button" class="mqtt-topic__name focusable" :title="item.sample" @click="rule.topic = item.topic">{{ item.topic }}</button>
-            <span class="mqtt-topic__meta">{{ item.count }}×{{ item.retained ? ' · retained' : '' }}</span>
-            <template v-if="item.shape.type === 'json'">
-              <button v-for="field in item.shape.paths" :key="field.path" type="button" class="mqtt-chip focusable" :title="field.type" @mousedown.prevent @click="insertPlaceholder(braced(`payload.${field.path}`))">{{ field.path }} <span class="mqtt-topic__type">{{ field.type }}</span></button>
-            </template>
-            <span v-else class="mqtt-topic__type">{{ item.shape.type }}</span>
-          </div>
-        </div>
       </FieldRow>
       <FieldRow label="Prompt" hint="Message data reaches the agent only through placeholders." for="mqtt-rule-prompt">
         <div class="mqtt-placeholders" aria-label="Insert placeholder">
@@ -297,6 +300,16 @@ onUnmounted(() => offChanged?.());
         <AppButton variant="primary" class="focusable" :disabled="!canCreate" @click="saveRule">{{ editingId ? 'Save rule' : 'Add rule' }}</AppButton>
       </div>
     </SettingsCard>
+
+    <MqttTopicPickerModal
+      v-model:visible="pickerOpen"
+      :topics="topics"
+      :scanning="scanning"
+      :error="error"
+      :current="rule.topic"
+      @rescan="scanTopics"
+      @select="useTopic"
+    />
   </div>
 </template>
 
@@ -314,11 +327,6 @@ onUnmounted(() => offChanged?.());
 .mqtt-interval { width: 6em; }
 .mqtt-topic-input { display: flex; gap: var(--spacing-sm); align-items: center; }
 .mqtt-topic-input .input { flex: 1; }
-.mqtt-topics { margin-top: var(--spacing-sm); max-height: 16em; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--spacing-xs) var(--spacing-sm); }
-.mqtt-topic { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-xs); padding: var(--spacing-xs) 0; font-size: var(--font-size-sm); }
-.mqtt-topic__name { font-family: var(--font-mono); background: none; border: none; padding: 0; color: var(--text-primary); cursor: pointer; text-decoration: underline dotted; }
-.mqtt-topic__name:hover, .mqtt-topic__name:focus-visible { color: var(--accent); }
-.mqtt-topic__meta, .mqtt-topic__type { color: var(--text-secondary); }
 .mqtt-rule { padding: var(--spacing-sm) 0; border-bottom: 1px solid var(--border); }
 .mqtt-rule:last-child { border-bottom: none; }
 .mqtt-rule__head { display: flex; align-items: center; gap: var(--spacing-sm); flex-wrap: wrap; font-size: var(--font-size-sm); }
