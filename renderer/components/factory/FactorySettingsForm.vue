@@ -85,6 +85,7 @@ const POOL_ROWS = [
   { id: 'sequence-manager', label: 'Sequence managers' },
   { id: 'worker', label: 'Workers' },
   { id: 'reviewer', label: 'Reviewers' },
+  { id: 'investigator', label: 'Investigators' },
 ] as const;
 type PoolRoleId = typeof POOL_ROWS[number]['id'];
 const poolChoices = (role: PoolRoleId) => tools.value.filter(tool => !draft.toolPools[role].some(row => row.cliType === tool));
@@ -264,7 +265,7 @@ async function save(): Promise<void> {
     <fieldset class="factory-settings__section">
       <legend>Member tools (each tool's max at once; amber / red context tokens, blank = the tool's own)</legend>
       <div v-for="role in POOL_ROWS" :key="role.id" class="factory-settings__field" :data-pool="role.id">
-        <span>{{ role.label }}<template v-if="!draft.toolPools[role.id].length"> — chosen by its manager</template></span>
+        <span>{{ role.label }}<template v-if="!draft.toolPools[role.id].length">{{ role.id === 'investigator' ? ' — none: workers cannot call one' : ' — chosen by its manager' }}</template></span>
         <div v-for="(row, index) in draft.toolPools[role.id]" :key="row.cliType" class="factory-settings__row">
           <select v-model="row.cliType" class="focusable" :aria-label="`${role.label} tool ${index + 1}`">
             <option :value="row.cliType">{{ getCliDisplayName(row.cliType) }}</option>

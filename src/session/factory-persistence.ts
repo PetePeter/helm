@@ -53,7 +53,7 @@ function isFactory(value: unknown): value is Factory {
 /** The ask, huddle request, merge and event lists are display state: a malformed entry is dropped with a warning, never the factory with it. */
 function dropBadEntries(value: unknown): unknown {
   if (!isRecord(value)) return value;
-  const keep = (key: 'asks' | 'settledAsks' | 'huddleRequests' | 'merges' | 'events', valid: (entry: unknown) => boolean): Record<string, unknown> => {
+  const keep = (key: 'asks' | 'settledAsks' | 'huddleRequests' | 'parked' | 'merges' | 'events', valid: (entry: unknown) => boolean): Record<string, unknown> => {
     const list = value[key];
     if (list === undefined) return {};
     const good = Array.isArray(list) ? list.filter(valid) : [];
@@ -61,8 +61,12 @@ function dropBadEntries(value: unknown): unknown {
     if (dropped) logger.warn(`[Factory] Dropped ${dropped} malformed ${key} entr${dropped === 1 ? 'y' : 'ies'} of factory ${String(value.id)}`);
     return good.length ? { [key]: good } : {};
   };
-  const { asks: _asks, settledAsks: _settled, huddleRequests: _huddles, merges: _merges, events: _events, ...rest } = value;
-  return { ...rest, ...keep('asks', isPending), ...keep('settledAsks', isSettled), ...keep('huddleRequests', isHuddleRequest), ...keep('merges', isMerge), ...keep('events', isFactoryEvent) };
+  const { asks: _asks, settledAsks: _settled, huddleRequests: _huddles, parked: _parked, merges: _merges, events: _events, ...rest } = value;
+  return { ...rest, ...keep('asks', isPending), ...keep('settledAsks', isSettled), ...keep('huddleRequests', isHuddleRequest), ...keep('parked', isParkedPlan), ...keep('merges', isMerge), ...keep('events', isFactoryEvent) };
+}
+
+function isParkedPlan(value: unknown): boolean {
+  return isRecord(value) && typeof value.at === 'number' && ['planId', 'plan', 'branch', 'reason'].every(key => typeof value[key] === 'string');
 }
 
 /** Before conflicts were logged, every merge entry was a landed merge and carried no state. */

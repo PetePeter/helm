@@ -68,7 +68,7 @@ describe('factory autonomy (UAT U3: a personal "halt for confirmation" rule stal
   it('every factory role, even with an edited brief, is told it runs unattended and its parent\'s approval is the confirmation', () => {
     roles.set({ id: 'worker', brief: 'Do the plan.' });
     const factoryRoles = roles.list().filter(r => r.id !== ADHOC_ROLE_ID);
-    expect(factoryRoles.map(r => r.id).sort()).toEqual(['factory-manager', 'reviewer', 'sequence-manager', 'worker']);
+    expect(factoryRoles.map(r => r.id).sort()).toEqual(['factory-manager', 'investigator', 'reviewer', 'sequence-manager', 'worker']);
     for (const r of factoryRoles) {
       const ctx = resolveRoleContext(session({ factoryRoleId: r.id }), sources(r.id));
       expect(renderRoleStart(ctx!)).toContain(FACTORY_AUTONOMY);

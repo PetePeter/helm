@@ -41,10 +41,11 @@ import { resolveWorkingDirectory } from './services/working-dir-gate.js';
 import { isMobileSessionId } from '../mobile/mobile-identity.js';
 import { isFleetSessionId } from './peer/fleet-session-id.js';
 import type { MqttTriggerManager } from '../session/mqtt-trigger-manager.js';
-import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID, SEQUENCE_MANAGER_ROLE_ID, type RoleManager } from '../session/role-manager.js';
+import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID, INVESTIGATOR_ROLE_ID, SEQUENCE_MANAGER_ROLE_ID, type RoleManager } from '../session/role-manager.js';
 import { sessionCreateRoleBlock } from '../session/role-enforcement.js';
 import { canDeliver, type MessagingParty } from '../session/factory-messaging.js';
 import { inferCliProvider, isShellCliType } from '../session/hooks/hook-providers.js';
+import { isInvestigator, type InvestigateInput } from '../session/factory-investigations.js';
 import { huddleRecords } from '../session/plan-huddle.js';
 import type { FactoryManager, CreateFactoryParams, UpdateFactoryParams, FactoryKeepWarmChange } from '../session/factory-manager.js';
 import { applyKeepWarmChange } from '../session/factory-keep-warm.js';
@@ -52,7 +53,7 @@ import { FACTORY_POOL_ROLES, type FactoryContextLimits, type FactoryPoolRole, ty
 import type { Factory, FactoryStatus, FactorySummary, HuddleRecord, QuotaAccountView, RoleDefinition, RoleUsage } from '../types/factory.js';
 import { quotaCapVerdict } from '../session/quota-cap.js';
 import type { TrashFolder } from '../session/trash-folder.js';
-import { HelmFactoryService, type FactoryMergeResult, type FactorySyncResult, type FactorySpawnParams, type FactorySpawnResult } from './services/helm-factory-service.js';
+import { HelmFactoryService, type CancelInput, type FactoryCancelResult, type FactoryMergeResult, type FactorySyncResult, type FactorySpawnParams, type FactorySpawnResult } from './services/helm-factory-service.js';
 import type { HuddleDeclineGround, HuddleRequestInput } from '../session/huddle-requests.js';
 import { UNTRUSTED_PAYLOAD_NOTE } from '../session/mqtt-trigger.js';
 import type { CreateMqttRuleParams, MqttRule, MqttTopicInfo, UpdateMqttRuleParams } from '../types/mqtt-trigger.js';
@@ -1585,6 +1586,7 @@ export class HelmControlService extends EventEmitter {
   completePlan(id: string, completionNotes?: string, completedBySessionId?: string): PlanItem | null {
     const by = completedBySessionId ? this.sessionManager.getSession(completedBySessionId) : null;
     if (by?.factoryLeadBranch) throw new Error('You joined a huddle, so you do not complete its plan: it completes when the lead\'s branch lands. Report your findings to your parent; it closes your session.');
+    if (by && isInvestigator(by)) throw new Error('An investigator does not complete the plan: answer the worker with factory_investigate_answer.');
     return this.planService.completePlan(id, completionNotes, completedBySessionId);
   }
 
@@ -2174,6 +2176,8 @@ export class HelmControlService extends EventEmitter {
     const ownSettings = caller?.factoryRoleId === FACTORY_MANAGER_ROLE_ID && caller.factoryId === id
       && fields.length > 0 && fields.every(field => FM_SETTINGS.has(field));
     if (!ownSettings) this.requireNoFactoryRole(callerSessionId, 'factory_update');
+    // Listing a tool there is the user's permission to spend it, so no manager gives it to itself.
+    if (ownSettings && update.toolPools && INVESTIGATOR_ROLE_ID in update.toolPools) throw new Error('Only the user sets the investigator tools (Settings, Investigators): ask with factory_ask.');
     return this.requireFactories().update(id, {
       ...update, ...(update.toolPools ? { toolPools: this.patchedToolPools(id, update.toolPools) } : {}),
       ...(update.contextLimits ? { contextLimits: this.patchedContextLimits(this.requireFactories().mustGet(id).contextLimits ?? {}, update.contextLimits) } : {}),
@@ -2256,6 +2260,22 @@ export class HelmControlService extends EventEmitter {
 
   factoryHuddleRequest(callerSessionId: string | undefined, input: HuddleRequestInput) {
     return this.factoryService.huddleRequests.ask(callerSessionId, input);
+  }
+
+  factoryInvestigate(callerSessionId: string | undefined, input: InvestigateInput) {
+    return this.factoryService.investigate(callerSessionId, input);
+  }
+
+  factoryInvestigateAnswer(callerSessionId: string | undefined, input: { answer: string }) {
+    return this.factoryService.investigations.answer(callerSessionId, input);
+  }
+
+  factoryPark(callerSessionId: string | undefined, sessionRef: string, reason: string) {
+    return this.factoryService.park(callerSessionId, sessionRef, reason);
+  }
+
+  factoryCancel(callerSessionId: string | undefined, input: CancelInput): Promise<FactoryCancelResult> {
+    return this.factoryService.cancel(callerSessionId, input);
   }
 
   factoryHuddleDecline(callerSessionId: string | undefined, input: { planId: string; because: HuddleDeclineGround; detail: string }) {

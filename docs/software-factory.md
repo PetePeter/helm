@@ -21,6 +21,7 @@ changes. A role is `id`, `name`, `skills[]`, `write` (`none` | `worktree` | `any
 | `sequence-manager` | none | yes | Runs one stream of work for the factory manager; spawns workers and reviewers. |
 | `worker` | worktree | no | One task, inside its own git worktree. |
 | `reviewer` | none | no | Runs the tests on a checkout of one worker's branch, reads and reports. |
+| `investigator` | none | no | Extra brains for a stuck worker: works in that worker's worktree, answers it, and closes ([below](#investigators)). |
 
 The built-in roles come from code only (`BUILTIN_ROLES` in `role-manager.ts`); nothing is
 seeded. `roles.yaml` in the per-profile config dir (never the repo tree) stores only what the
@@ -461,6 +462,55 @@ stateDiagram-v2
 - **Refused**, before any note is written: a session that is no worker, a joined worker, more workers than the
   plan has room for, and a second request on the same plan.
 - A CLI switch hands the request to the worker's replacement.
+
+### Investigators
+
+A worker that is stuck calls a stronger model itself: `factory_investigate {question, tried, huddle?}`. Code:
+`investigate` in `helm-factory-service.ts` and `src/session/factory-investigations.ts`.
+
+```mermaid
+sequenceDiagram
+    participant W as Worker
+    participant H as Helm
+    participant I as Investigator
+    W->>H: factory_investigate
+    H->>I: starts in the worker's worktree
+    H-->>W: at once, the worker keeps working
+    I->>H: factory_investigate_answer
+    H->>W: the answer, as a message and a note
+    H->>I: closes
+```
+
+- **The pool is the permission.** Only the user sets the `investigator` tool pool (⚙ Settings → Investigators); a
+  factory manager's `factory_update` may not. An empty pool means nobody can call one, and workers are not told
+  about it. The caps limit how many run at once; the quota cap holds too.
+- **No worker slot**: it is outside `maxWorkers`, or a full factory could not help its stuck worker.
+- **It is the worker's child** and stands in its worktree, so it sees uncommitted work. It is closed when the
+  worker lands, is parked, is cancelled or closes. One per plan.
+- **Huddle**: with `huddle: true` it also claims the plan, so it shares the notebook and conversation, and stays
+  until the worker can go on. The worker leads and writes the fix either way.
+- **The answer** reaches the worker first; if that fails the investigator stays and can try again. The note is of
+  kind `guess`: nobody has checked it. One that closes without an answer is reported to the worker.
+- A manager starts one for its own worker with `worker`. `factory_spawn` refuses the role.
+
+### Parking and cancelling a worker
+
+| | `factory_park` | `factory_cancel` |
+|---|---|---|
+| For | a blocked worker | work that is not wanted |
+| By | the manager that spawned it | the factory manager, or the manager of the plan's sequence |
+| Worktree and branch | kept, uncommitted files too | deleted, landed or not |
+| Plan | blocked, with the reason | blocked, `Cancelled: ...` |
+| Next `factory_spawn` | goes on in the same worktree | starts from a clean branch |
+
+- **Parked plans** are kept in `Factory.parked` and shown by `factory_status`. The branch is recorded, so a plan
+  renamed meanwhile still finds its work. Managers are told to follow them up before any new plan.
+- **Cancelling takes two calls.** The first changes nothing and lists the commits and files only this work has. The
+  second passes the branch name as `confirm`. Helm logs each deleted branch's tip, so commits can still be
+  restored from git for a while; files never committed cannot.
+- `factory_cancel` takes `sessionId` or `planId`. A worker that joined a huddle goes alone; otherwise everyone on
+  the plan goes. A lead with others on its plan cannot be parked.
+- The rules for managers and workers are in `role-context.ts`, not in the briefs, so an edited brief has them too.
 
 **Context limits per role and tool.** In ⚙ Settings and the New factory form, each member tool row (and the
 factory manager's tool) takes its own amber/red token limits (`Factory.contextLimits`, role → tool →
@@ -1247,7 +1297,7 @@ phones, and to any session that belongs to a factory, since a role is the confin
 takes `mcpAllow`, the foreign MCP tools the role may call). `factory_create`, `factory_list`,
 `factory_get`, `factory_update`, `factory_delete`, `factory_close_check`, `factory_set_paused` (the mutators are local only too, except that a paired phone may pause and resume:
 a factory decides what Helm pushes). `factory_spawn`, `factory_merge`, `factory_cleanup`,
-`factory_attach`, `factory_ask`, `factory_settle`, `factory_huddle_request`, `factory_huddle_decline`, `factory_add_sequence` are hard-denied to peers and phones too.
+`factory_attach`, `factory_ask`, `factory_settle`, `factory_huddle_request`, `factory_huddle_decline`, `factory_investigate`, `factory_investigate_answer`, `factory_park`, `factory_cancel`, `factory_add_sequence` are hard-denied to peers and phones too.
 `session_create` accepts `roleId` and `factoryId` only from the user (see "Creating sessions");
 a `worktree` role must be spawned by `factory_spawn` (it needs its own worktree), not into the
 shared checkout.

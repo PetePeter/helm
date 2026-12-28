@@ -76,6 +76,7 @@ function nodeFor(factory: Factory, source: FactoryStatusSource): FactoryNode {
     asks: (factory.asks ?? []).map(ask => ({ ...ask })),
     settledAsks: (factory.settledAsks ?? []).map(ask => ({ ...ask })),
     ...huddleRequestNodes(factory, id => source.sessions.find(s => s.id === id)?.name),
+    ...(factory.parked?.length ? { parked: structuredClone(factory.parked) } : {}),
     ...huddlesOf(members, source),
     merges: (factory.merges ?? []).map(merge => ({ ...merge })),
     events: factoryEvents(factory, id => members.find(s => s.id === id)?.name),

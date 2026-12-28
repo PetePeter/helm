@@ -1223,6 +1223,24 @@ export async function callMcpTool(
           workers: asFiniteNumber(args.workers, 'workers must be a number'),
           questions: asStringArray(args.questions, 'questions must be a list of strings'),
         });
+      case 'factory_investigate':
+        return service.factoryInvestigate(authContext.sessionId, {
+          question: asString(args.question, 'question is required'),
+          tried: asString(args.tried, 'tried is required'),
+          ...(args.huddle !== undefined ? { huddle: asBoolean(args.huddle, 'huddle must be a boolean') } : {}),
+          ...(args.worker !== undefined ? { worker: asString(args.worker, 'worker must be a string') } : {}),
+        });
+      case 'factory_investigate_answer':
+        return service.factoryInvestigateAnswer(authContext.sessionId, { answer: asString(args.answer, 'answer is required') });
+      case 'factory_park':
+        return service.factoryPark(authContext.sessionId, asString(args.sessionId, 'sessionId is required'), asString(args.reason, 'reason is required'));
+      case 'factory_cancel':
+        return service.factoryCancel(authContext.sessionId, {
+          ...(args.planId !== undefined ? { planId: asString(args.planId, 'planId must be a string') } : {}),
+          ...(args.sessionId !== undefined ? { sessionId: asString(args.sessionId, 'sessionId must be a string') } : {}),
+          reason: asString(args.reason, 'reason is required'),
+          ...(args.confirm !== undefined ? { confirm: asString(args.confirm, 'confirm must be a string') } : {}),
+        });
       case 'factory_huddle_decline':
         return service.factoryHuddleDecline(authContext.sessionId, {
           planId: asString(args.planId, 'planId is required'),

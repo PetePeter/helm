@@ -8,9 +8,9 @@
 
 import type { FactorySessionView } from './factory-navigator.js';
 
-export type FactoryRoleId = 'factory-manager' | 'sequence-manager' | 'worker' | 'reviewer' | 'adhoc';
+export type FactoryRoleId = 'factory-manager' | 'sequence-manager' | 'worker' | 'reviewer' | 'investigator' | 'adhoc';
 
-export type FactoryRoleTone = 'fm' | 'sm' | 'worker' | 'reviewer' | 'adhoc';
+export type FactoryRoleTone = 'fm' | 'sm' | 'worker' | 'reviewer' | 'investigator' | 'adhoc';
 
 export interface FactoryRoleInfo {
   /** Short badge text on the row. */
@@ -31,6 +31,7 @@ const ROLES: Readonly<Record<FactoryRoleId, FactoryRoleInfo>> = {
   'sequence-manager': { tag: 'SM', label: 'Sequence manager', tone: 'sm', opensChat: true, collapsible: true },
   worker: { tag: 'W', label: 'Worker', tone: 'worker', opensChat: false, collapsible: false },
   reviewer: { tag: 'R', label: 'Reviewer', tone: 'reviewer', opensChat: false, collapsible: false },
+  investigator: { tag: 'I', label: 'Investigator', tone: 'investigator', opensChat: false, collapsible: false },
   adhoc: { tag: 'ADHOC', label: 'Ad-hoc session', tone: 'adhoc', opensChat: false, collapsible: false },
 };
 

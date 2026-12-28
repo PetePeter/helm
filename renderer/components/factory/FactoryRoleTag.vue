@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * A factory member's role badge (FM / SM / W / R / ADHOC). One component so the
+ * A factory member's role badge (FM / SM / W / R / I / ADHOC). One component so the
  * Factory pane and the Session List tree can never disagree on how a role looks.
  */
 import type { FactoryRoleInfo } from '../../factory/factory-roles.js';
@@ -26,5 +26,6 @@ defineProps<{ role: FactoryRoleInfo }>();
 .factory-role--sm { color: var(--info); border-color: color-mix(in srgb, var(--info) 40%, transparent); }
 .factory-role--worker { color: var(--status-coding); border-color: color-mix(in srgb, var(--status-coding) 40%, transparent); }
 .factory-role--reviewer { color: var(--status-blocked); border-color: color-mix(in srgb, var(--status-blocked) 40%, transparent); }
+.factory-role--investigator { color: var(--status-ready); border-color: color-mix(in srgb, var(--status-ready) 40%, transparent); }
 .factory-role--adhoc { color: var(--text-primary); border-color: color-mix(in srgb, var(--text-primary) 30%, transparent); }
 </style>

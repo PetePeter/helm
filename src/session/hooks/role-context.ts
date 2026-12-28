@@ -8,7 +8,8 @@ import type { Factory, RoleDefinition } from '../../types/factory.js';
 import type { SessionInfo } from '../../types/session.js';
 import type { PlanItem } from '../../types/plan.js';
 import { nextLead, nextLeadText } from '../huddle-handover.js';
-import { FACTORY_MANAGER_ROLE_ID, SEQUENCE_MANAGER_ROLE_ID } from '../role-manager.js';
+import { hasInvestigators } from '../factory-investigations.js';
+import { FACTORY_MANAGER_ROLE_ID, INVESTIGATOR_ROLE_ID, SEQUENCE_MANAGER_ROLE_ID } from '../role-manager.js';
 
 export interface RoleContextInput {
   session: SessionInfo;
@@ -51,6 +52,7 @@ const MESSAGING: Record<string, string> = {
   [SEQUENCE_MANAGER_ROLE_ID]: 'your factory manager, and the workers and reviewers you spawned. Nobody outside the factory.',
   worker: 'your sequence manager (the session that spawned you) and the reviewers working with it. Nobody outside the factory.',
   reviewer: 'the session that spawned you and the workers you review. Nobody outside the factory.',
+  [INVESTIGATOR_ROLE_ID]: 'the worker you help. Nobody outside the factory.',
 };
 
 const FINISHING: Record<string, string> = {
@@ -61,7 +63,15 @@ const FINISHING: Record<string, string> = {
   worker:
     'Commit your work with factory_commit (never git commit: your sandbox cannot write git metadata), then tell your parent you are done with session_send_text. When it tells you to sync, call factory_sync, resolve any conflict and conclude it with factory_commit, re-run the tests and report. Do not merge, push or touch branches any other way: your parent lands it with factory_merge. If you are stuck or need a decision, message your parent.',
   reviewer: 'Your working directory is a detached checkout of the branch you review. Run the tests the plan needs there, then report the test result and your findings to the session that spawned you with session_send_text, then stop. You change no source files.',
+  [INVESTIGATOR_ROLE_ID]: 'Call factory_investigate_answer with your conclusion. It goes to the worker and into the plan\'s notebook, and Helm closes your session.',
 };
+
+/** Here and not in the briefs: a brief the user edited is kept as it is, and these are how Helm works. */
+const PARKING =
+  'Is a worker blocked on something neither it nor you can clear now? Do not let it hold a slot: have it report where it stands, then call factory_park (reason). Its session closes, its worktree and branch stay as they are, uncommitted files included, and the plan is marked blocked. Parked plans (factory_status parked) come first: as soon as the block clears, before any new plan, call factory_spawn for that plan and the new worker goes on in the same worktree. '
+  + 'A worker whose work is not wanted or went the wrong way: you may cancel it with factory_cancel (sessionId, or planId for everyone on the plan, and reason), which closes it and deletes its worktree and branch for good. The first call only lists what would be lost: read it, then confirm. Do not cancel work that is only blocked: park it.';
+const CALL_INVESTIGATOR =
+  'Extra brains: call factory_investigate (question, tried) after two failed attempts at the same problem, or when you cannot explain the root cause. A stronger model looks at it in your worktree while you go on with what is not blocked; its answer arrives as a message. Pass huddle true to work it out together instead of getting one answer. One at a time per plan. Not for what you can look up yourself.';
 
 const FINISHING_JOINED =
   'You joined a huddle. Record what you find in the plan\'s notebook. Were you given a part to write? Change only that part, commit it with factory_commit, call factory_sync to bring in the lead\'s branch, resolve any conflict in your own worktree and conclude it with factory_commit, re-run the tests, then tell your parent with session_send_text: it merges your branch into the lead\'s with factory_merge. Without a part, your notes are the result and you may finish with no commits: tell your parent, which closes you with factory_cleanup. Never complete the plan: it completes when the lead\'s branch lands.';
@@ -85,6 +95,8 @@ export function renderRoleStart(input: RoleContextInput): string {
   const finishing = session.factoryLeadBranch ? FINISHING_JOINED : FINISHING[role.id];
   if (input.leadsNext) lines.push(nextLeadText(session.factoryLeadBranch!));
   else if (finishing) lines.push(`How to finish: ${finishing}`);
+  if (role.id === FACTORY_MANAGER_ROLE_ID || role.id === SEQUENCE_MANAGER_ROLE_ID) lines.push(PARKING);
+  if (role.id === 'worker' && hasInvestigators(factory)) lines.push(CALL_INVESTIGATOR);
   if (role.skills.length > 0) lines.push(`Activate your role skills now with skill_activate: ${role.skills.join(', ')}. They come on top of the skills Helm already offers.`);
   return lines.join('\n');
 }

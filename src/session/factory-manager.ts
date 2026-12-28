@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { appendEvent } from './factory-event-log.js';
 import { normalizeToolPools } from './factory-tool-pools.js';
 import { normalizeFactoryContextLimits } from './context-limits.js';
-import { DEFAULT_MAX_WORKERS, MAX_FACTORY_WORKERS, MAX_UAT_EVERY, type Factory, type FactoryEvent, type FactoryHuddleRequest, type FactoryMerge, type FactoryMergeLanded, type FactoryPending, type FactoryUatRound } from '../types/factory.js';
+import { DEFAULT_MAX_WORKERS, MAX_FACTORY_WORKERS, MAX_UAT_EVERY, type Factory, type FactoryEvent, type FactoryHuddleRequest, type FactoryParkedPlan, type FactoryMerge, type FactoryMergeLanded, type FactoryPending, type FactoryUatRound } from '../types/factory.js';
 
 /** The note on an ask the user answered without the asker calling factory_settle. */
 export const ANSWERED_OUTSIDE = 'answered outside factory_ask';
@@ -254,6 +254,12 @@ export class FactoryManager extends EventEmitter {
   setHuddleRequests(id: string, requests: readonly FactoryHuddleRequest[]): void {
     const { huddleRequests: _old, ...rest } = this.mustGet(id);
     this.put(requests.length ? { ...rest, huddleRequests: [...requests] } : rest);
+  }
+
+  /** The plans whose worktree waits for a next worker (factory_park). An empty list drops the field. */
+  setParked(id: string, parked: readonly FactoryParkedPlan[]): void {
+    const { parked: _old, ...rest } = this.mustGet(id);
+    this.put(parked.length ? { ...rest, parked: [...parked] } : rest);
   }
 
   /** The session that asked has gone (closed, crashed, removed): it can never settle its ask, so the ask is dropped. Its huddle request goes with it. */

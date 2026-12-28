@@ -14,7 +14,7 @@ export type RoleWriteScope = typeof ROLE_WRITE_SCOPES[number];
 export const ROLE_ID_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/;
 export const MAX_ROLE_BRIEF_CHARS = 4000;
 /** The shipped roles: restored on every load, so never deletable. `adhoc` is also never editable. */
-export const BUILTIN_ROLE_IDS: readonly string[] = ['adhoc', 'factory-manager', 'sequence-manager', 'worker', 'reviewer'];
+export const BUILTIN_ROLE_IDS: readonly string[] = ['adhoc', 'factory-manager', 'sequence-manager', 'worker', 'reviewer', 'investigator'];
 
 export interface RoleDefinition {
   /** Stable lowercase id; what a session's `factoryRoleId` stores. */
@@ -63,6 +63,8 @@ export interface Factory {
   settledAsks?: FactorySettledAsk[];
   /** Workers waiting for their manager to add workers to their plan, at most one per plan, oldest first (session/huddle-requests.ts). */
   huddleRequests?: FactoryHuddleRequest[];
+  /** Blocked plans whose worker was closed while its worktree waits for the next one, at most one per plan, oldest first (factory_park). */
+  parked?: FactoryParkedPlan[];
   /** Paused by the user: factory_spawn and factory_merge are refused; running workers carry on. Separate from the quota cap. */
   paused?: boolean;
   /** The last few merges Helm made (factory_merge), oldest first (capped; see MERGES_KEPT). */
@@ -96,7 +98,7 @@ export interface FactoryUatRound {
 export type FactoryContextLimits = Partial<Record<string, Partial<Record<string, ContextLimits>>>>;
 
 /** Roles whose tools the user sets per factory; the factory manager's is chosen when it is started. */
-export const FACTORY_POOL_ROLES = ['sequence-manager', 'worker', 'reviewer'] as const;
+export const FACTORY_POOL_ROLES = ['sequence-manager', 'worker', 'reviewer', 'investigator'] as const;
 export type FactoryPoolRole = typeof FACTORY_POOL_ROLES[number];
 export interface FactoryPoolTool {
   cliType: string;
@@ -111,7 +113,7 @@ export type FactoryToolPools = Partial<Record<FactoryPoolRole, FactoryPoolTool[]
  * What the floor's event log shows. merge / conflict / ask / settle are derived from the merge and ask
  * lists (session/factory-event-log.ts); the rest are recorded in `Factory.events`, one point each.
  */
-export const FACTORY_EVENT_KINDS = ['spawn', 'merge', 'conflict', 'ask', 'settle', 'pause', 'resume', 'pushRetry', 'sealBlock', 'closeRefused', 'trust'] as const;
+export const FACTORY_EVENT_KINDS = ['spawn', 'merge', 'conflict', 'ask', 'settle', 'pause', 'resume', 'pushRetry', 'sealBlock', 'closeRefused', 'trust', 'park', 'cancel'] as const;
 export type FactoryEventKind = typeof FACTORY_EVENT_KINDS[number];
 
 /** One line of the floor's event log. */
@@ -168,6 +170,17 @@ export interface FactoryPending {
 }
 
 /** A lead worker's open request for a huddle. Ends when answered, or when its plan or worker is gone. */
+/** A blocked plan without a worker: its branch and worktree are kept as the worker left them. */
+export interface FactoryParkedPlan {
+  planId: string;
+  /** The plan's P-id, what factory_spawn is called with. */
+  plan: string;
+  branch: string;
+  /** What it is blocked on. */
+  reason: string;
+  at: number;
+}
+
 export interface FactoryHuddleRequest {
   planId: string;
   /** The plan's P-id, what factory_spawn is called with. */
@@ -297,6 +310,8 @@ export interface FactoryNode {
   settledAsks: FactorySettledAsk[];
   /** Open huddle requests with the name of who asked, oldest first; absent when there are none. */
   huddleRequests?: Array<FactoryHuddleRequest & { askedBy: string }>;
+  /** Parked plans to follow up, oldest first; absent when there are none. */
+  parked?: FactoryParkedPlan[];
   /** Plans with a huddle at work; absent when there are none. */
   huddles?: FactoryHuddle[];
   /** Recent merges, oldest first. */

@@ -1920,8 +1920,8 @@ export const MCP_TOOLS: McpTool[] = [
         uatPrompt: { type: 'string', description: 'Project-specific UAT instructions added to Helm\'s round brief.' },
         contextLimits: {
           type: 'object',
-          description: 'Context limits (tokens) per role, per CLI type, overriding the CLI type\'s own for this factory\'s members: { role: { cliType: { amber, red } } }. Roles: factory-manager, sequence-manager, worker, reviewer. CLI type by id or name (tool_list). A role given replaces its limits ({} clears them); a role left out keeps its limits. User only.',
-          properties: Object.fromEntries(['factory-manager', 'sequence-manager', 'worker', 'reviewer'].map(role => [role, {
+          description: 'Context limits (tokens) per role, per CLI type, overriding the CLI type\'s own for this factory\'s members: { role: { cliType: { amber, red } } }. Roles: factory-manager, sequence-manager, worker, reviewer, investigator. CLI type by id or name (tool_list). A role given replaces its limits ({} clears them); a role left out keeps its limits. User only.',
+          properties: Object.fromEntries(['factory-manager', 'sequence-manager', 'worker', 'reviewer', 'investigator'].map(role => [role, {
             type: 'object',
             additionalProperties: {
               type: 'object',
@@ -1966,8 +1966,8 @@ export const MCP_TOOLS: McpTool[] = [
         uatPrompt: { type: 'string', description: 'Project-specific UAT instructions (how to build, launch and check this project), added to Helm\'s own round brief. Empty clears it.' },
         toolPools: {
           type: 'object',
-          description: 'Which CLI types each role may run, with a cap per tool; factory_spawn then picks from the pool (the spawner\'s cliTypeId when it has room, else the first with room). Keys: sequence-manager, worker, reviewer. A role given replaces its pool, [] clears it (the spawner chooses again), a role left out keeps its pool. Live members keep their tool.',
-          properties: Object.fromEntries(['sequence-manager', 'worker', 'reviewer'].map(role => [role, {
+          description: 'Which CLI types each role may run, with a cap per tool; factory_spawn then picks from the pool (the spawner\'s cliTypeId when it has room, else the first with room). Keys: sequence-manager, worker, reviewer, investigator (set by the user only: it is the permission for factory_investigate). A role given replaces its pool, [] clears it (the spawner chooses again), a role left out keeps its pool. Live members keep their tool.',
+          properties: Object.fromEntries(['sequence-manager', 'worker', 'reviewer', 'investigator'].map(role => [role, {
             type: 'array',
             items: {
               type: 'object',
@@ -1979,8 +1979,8 @@ export const MCP_TOOLS: McpTool[] = [
         },
         contextLimits: {
           type: 'object',
-          description: 'Context limits (tokens) per role, per CLI type, overriding the CLI type\'s own for this factory\'s members: { role: { cliType: { amber, red } } }. Roles: factory-manager, sequence-manager, worker, reviewer. CLI type by id or name (tool_list). A role given replaces its limits ({} clears them); a role left out keeps its limits. User only.',
-          properties: Object.fromEntries(['factory-manager', 'sequence-manager', 'worker', 'reviewer'].map(role => [role, {
+          description: 'Context limits (tokens) per role, per CLI type, overriding the CLI type\'s own for this factory\'s members: { role: { cliType: { amber, red } } }. Roles: factory-manager, sequence-manager, worker, reviewer, investigator. CLI type by id or name (tool_list). A role given replaces its limits ({} clears them); a role left out keeps its limits. User only.',
+          properties: Object.fromEntries(['factory-manager', 'sequence-manager', 'worker', 'reviewer', 'investigator'].map(role => [role, {
             type: 'object',
             additionalProperties: {
               type: 'object',
@@ -2086,6 +2086,63 @@ export const MCP_TOOLS: McpTool[] = [
         questions: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'The open questions or separate parts, one each, so that each can be taken by one worker.' },
       },
       required: ['why', 'workers', 'questions'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'factory_investigate',
+    title: 'Call an Investigator',
+    description: 'Factory worker: get extra brains on one hard question. Starts an investigator (a tool from the factory\'s investigator pool, usually a stronger model) in YOUR worktree at once, without your manager and without a worker slot. It reads and runs tests, changes nothing, and its answer arrives as a message; you write the fix. Call it after two failed attempts at the same problem or when you cannot explain the root cause. One at a time per plan. Refused when the user listed no investigator tools or all are busy. A manager can start one for a worker it spawned: pass worker.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        question: { type: 'string', description: 'The one question to answer, with the symptom and where you see it.' },
+        tried: { type: 'string', description: 'What you tried and what came out, so it is not done again.' },
+        huddle: { type: 'boolean', description: 'True: it joins the plan\'s notebook and conversation and stays until you can go on. Default false: one answer, then it closes.' },
+        worker: { type: 'string', description: 'Manager only: the worker (session id or name) to help.' },
+      },
+      required: ['question', 'tried'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'factory_investigate_answer',
+    title: 'Answer an Investigation',
+    description: 'Investigator only: send your conclusion to the worker that called you. It also goes into the plan\'s notebook, and Helm then closes your session.',
+    inputSchema: {
+      type: 'object',
+      properties: { answer: { type: 'string', description: 'The cause, the evidence (file and line), the suggested fix, and what you ruled out.' } },
+      required: ['answer'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'factory_park',
+    title: 'Park a Blocked Worker',
+    description: 'Manager of the worker: close a worker that is blocked and KEEP its worktree and branch exactly as they are, uncommitted files included. Its plan is marked blocked with the reason and its slot is free. factory_status lists it under parked. Follow up as soon as the block clears: factory_spawn (roleId worker, same planId) puts a new worker in the same worktree.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sessionId: { type: 'string', description: 'The worker (id or name).' },
+        reason: { type: 'string', description: 'What it is blocked on, and what has to happen first. The next worker reads this.' },
+      },
+      required: ['sessionId', 'reason'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'factory_cancel',
+    title: 'Cancel a Worker',
+    description: 'Factory manager, or the manager of the plan\'s sequence: cancel a worker and drop its work. Closes it (with planId: everyone on the plan, or a parked plan nobody is on) and DELETES the worktree and branch, committed or not. A worker that joined a huddle goes alone and its plan carries on. The first call changes nothing and lists what would be lost; call again with confirm set to the branch name it gives. The plan stays, blocked as cancelled. For work that is only blocked use factory_park.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sessionId: { type: 'string', description: 'The worker (id or name). This or planId.' },
+        planId: { type: 'string', description: 'The plan (P-id or UUID): everyone on it, or its parked work.' },
+        reason: { type: 'string', description: 'Why the work is dropped.' },
+        confirm: { type: 'string', description: 'The branch name from the first call.' },
+      },
+      required: ['reason'],
       additionalProperties: false,
     },
   },
