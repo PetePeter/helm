@@ -62,7 +62,7 @@ export function huddleLeadFor(planName: string, workers: readonly SessionInfo[],
 export function huddleWorkerBrief(planName: string, lead: SessionInfo & { factoryBranch: string }, part?: string): string {
   return `You join a huddle: "${lead.name}" leads plan ${planName}, and your branch is cut from its branch ${lead.factoryBranch}. `
     + (part
-      ? `Your part is: ${part}. Change only what belongs to it: the others work on the rest. When it is done, commit it, call factory_sync to bring in the lead's branch, re-run your tests and report to your parent, which merges your branch into the lead's. `
+      ? `Your part is: ${part}. Change only what belongs to it: the others work on the rest. When it is done, commit it, call factory_sync to bring in the lead's branch, run only affected or missing checks and report to your parent, which merges your branch into the lead's. `
       : 'You are here to investigate: record what you find in the plan\'s notebook, then report to your parent. Your notes are the result, so you may finish with no commits. Leave the fix to the lead, unless your parent gives you a part of it. ')
     + 'Do not complete the plan: it completes when the lead\'s branch lands.';
 }

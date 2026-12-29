@@ -71,7 +71,16 @@ describe('factory autonomy (UAT U3: a personal "halt for confirmation" rule stal
     expect(factoryRoles.map(r => r.id).sort()).toEqual(['factory-manager', 'investigator', 'reviewer', 'sequence-manager', 'worker']);
     for (const r of factoryRoles) {
       const ctx = resolveRoleContext(session({ factoryRoleId: r.id }), sources(r.id));
-      expect(renderRoleStart(ctx!)).toContain(FACTORY_AUTONOMY);
+      const prompt = renderRoleStart(ctx!);
+      expect(prompt).toContain(FACTORY_AUTONOMY);
+      expect(prompt).toContain('Reuse plan evidence');
+      expect(prompt).toContain('mandatory');
+      expect(prompt).not.toMatch(/re-run (its|the|your) tests/i);
+      if (r.id.endsWith('-manager')) {
+        expect(prompt).toContain('one joint check');
+        expect(prompt).toContain('at GO');
+      }
+      if (r.id === 'investigator') expect(prompt).toContain('Investigator tests are optional');
     }
   });
 });

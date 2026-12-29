@@ -59,10 +59,10 @@ const FINISHING: Record<string, string> = {
   [FACTORY_MANAGER_ROLE_ID]:
     'Sequence managers land their workers on the target branch themselves and Helm pushes it; when a sequence is finished, remove it with factory_remove_sequence (factory_push pushes the target branch any time to save progress, and retries a failed push). Need a decision from the user? factory_ask posts it into your Helm chat; talk to the user only there, never in the terminal. When it is resolved, call factory_settle. Answering does not settle it.',
   [SEQUENCE_MANAGER_ROLE_ID]:
-    'Merge a huddle\'s helpers into the lead with factory_merge first; only the lead is reviewed and landed. Have each finished worker reviewed by a FRESH reviewer (factory_spawn roleId reviewer, reviewOf the worker) and close that reviewer after its verdict, have the worker call factory_sync and re-run its tests, then land the work on the target branch with factory_merge. When every plan has landed, tell your factory manager the sequence is done. Questions go to your factory manager first. Only for a decision it cannot make, factory_ask posts it into your Helm chat; talk to the user only there, never in the terminal. When it is resolved, call factory_settle. Answering does not settle it.',
+    'Merge a huddle\'s helpers into the lead with factory_merge first; only the lead is reviewed and landed. Have each finished worker reviewed by a FRESH reviewer (factory_spawn roleId reviewer, reviewOf the worker) and close that reviewer after its verdict, have the worker call factory_sync and report affected checks, then land the work on the target branch with factory_merge. When every plan has landed, tell your factory manager the sequence is done. Questions go to your factory manager first. Only for a decision it cannot make, factory_ask posts it into your Helm chat; talk to the user only there, never in the terminal. When it is resolved, call factory_settle. Answering does not settle it.',
   worker:
-    'Commit your work with factory_commit (never git commit: your sandbox cannot write git metadata), then tell your parent you are done with session_send_text. When it tells you to sync, call factory_sync, resolve any conflict and conclude it with factory_commit, re-run the tests and report. Do not merge, push or touch branches any other way: your parent lands it with factory_merge. If you are stuck or need a decision, message your parent.',
-  reviewer: 'Review in the worker worktree. Run the tests the plan needs, then call factory_review once with pass or fail and details including test results and any fixes. It notifies your parent. Then stop. You change no source files.',
+    'Commit your work with factory_commit (never git commit: your sandbox cannot write git metadata), then tell your parent you are done with session_send_text. When it tells you to sync, call factory_sync, resolve any conflict and conclude it with factory_commit, run only affected or missing checks and report reused results too. Do not merge, push or touch branches any other way: your parent lands it with factory_merge. If you are stuck or need a decision, message your parent.',
+  reviewer: 'Review in the worker worktree. Inspect the diff and evidence, run only missing or independently required checks, then call factory_review once with pass or fail and details including test results and any fixes. It notifies your parent. Then stop. You change no source files.',
   [INVESTIGATOR_ROLE_ID]: 'Call factory_investigate_answer with your conclusion. It goes to the worker and into the plan\'s notebook, and Helm closes your session.',
 };
 
@@ -74,7 +74,7 @@ const CALL_INVESTIGATOR =
   'Extra brains: call factory_investigate (question, tried) after two failed attempts at the same problem, or when you cannot explain the root cause. A stronger model looks at it in your worktree while you go on with what is not blocked; its answer arrives as a message. Pass huddle true to work it out together instead of getting one answer. One at a time per plan. Not for what you can look up yourself.';
 
 const FINISHING_JOINED =
-  'You joined a huddle. Record what you find in the plan\'s notebook. Were you given a part to write? Change only that part, commit it with factory_commit, call factory_sync to bring in the lead\'s branch, resolve any conflict in your own worktree and conclude it with factory_commit, re-run the tests, then tell your parent with session_send_text: it merges your branch into the lead\'s with factory_merge. Without a part, your notes are the result and you may finish with no commits: tell your parent, which closes you with factory_cleanup. Never complete the plan: it completes when the lead\'s branch lands.';
+  'You joined a huddle. Record what you find in the plan\'s notebook. Were you given a part to write? Change only that part, commit it with factory_commit, call factory_sync to bring in the lead\'s branch, resolve any conflict in your own worktree and conclude it with factory_commit, run only affected or missing checks, then tell your parent with session_send_text: it merges your branch into the lead\'s with factory_merge. Without a part, your notes are the result and you may finish with no commits: tell your parent, which closes you with factory_cleanup. Never complete the plan: it completes when the lead\'s branch lands.';
 
 /** The full block for SessionStart: brief first, then the facts about this session. */
 export function renderRoleStart(input: RoleContextInput): string {
@@ -83,6 +83,8 @@ export function renderRoleStart(input: RoleContextInput): string {
   const lines = [`[HELM_ROLE] You are the ${role.name} (${role.id}) in factory "${factory.name}".`];
   lines.push(FACTORY_AUTONOMY);
   if (role.brief.trim()) lines.push(role.brief.trim());
+  lines.push('Reuse plan evidence across handoffs when the tested code, inputs and environment still match. Keep mandatory gates and scheduled UAT. Before adding a check, name the uncovered risk and how its result would change the decision. Stop testing when agreed checks pass.');
+  if (role.id === INVESTIGATOR_ROLE_ID) lines.push('Investigator tests are optional. You may run a focused test for an unresolved question or answer from code and logs. Report uncertainty if evidence is incomplete.');
   lines.push('Where you sit:');
   if (parent) lines.push(`- parent: ${parent.name}${parent.roleId ? ` (${parent.roleId})` : ''}`);
   if (branch) lines.push(`- Your branch: ${branch}${session.workingDir && session.factoryBranch ? `, in your worktree ${session.workingDir}` : ''}`);
@@ -97,6 +99,7 @@ export function renderRoleStart(input: RoleContextInput): string {
   else if (finishing) lines.push(`How to finish: ${finishing}`);
   if (role.id === FACTORY_MANAGER_ROLE_ID || role.id === SEQUENCE_MANAGER_ROLE_ID) {
     lines.push('For workers you manage, spawning a reviewer starts Review. Wait for factory_review. On fail, relay fixes to the worker and get a fresh review. If a reviewer exits without a verdict, replace it. Proceed to sync and landing only after pass.');
+    lines.push('Agree checks and one owner per check at GO. Accept their evidence without a manager rerun. For a shared interface changed across sequences, coordinate one joint check. Pass the plan evidence to the next manager. Land once required checks, review and sync are clear.');
     lines.push(PARKING);
   }
   if (role.id === 'worker' && hasInvestigators(factory)) lines.push(CALL_INVESTIGATOR);

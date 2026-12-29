@@ -1301,7 +1301,7 @@ export class HelmFactoryService {
     if (await factoryGit.mergeInProgress(home.dir)) throw new Error(`The lead "${name}" has a sync waiting to be concluded: it resolves the conflicts and calls factory_commit, then call factory_merge again. Nothing was changed.`);
     if (await factoryGit.hasTrackedChanges(home.dir)) throw new Error(`The lead "${name}" has uncommitted changes in ${home.dir}: ask it to commit them with factory_commit and stop, then call factory_merge again. Nothing was changed.`);
     if (!(await factoryGit.isAncestor(projectDir, home.branch, branch))) {
-      throw new Error(`${branch} is behind the lead's branch ${home.branch}: nothing was merged. Tell "${joined.name}" to call factory_sync, resolve any conflict in its own worktree, re-run its tests and report back, then call factory_merge again.`);
+      throw new Error(`${branch} is behind the lead's branch ${home.branch}: nothing was merged. Tell "${joined.name}" to call factory_sync, resolve any conflict in its own worktree, run only affected or missing checks and report back, then call factory_merge again.`);
     }
   }
 
@@ -1336,7 +1336,7 @@ export class HelmFactoryService {
   private async landOnTrunk(child: SessionInfo, factory: Factory, projectDir: string, branch: string): Promise<factoryGit.MergeOutcome> {
     const trunk = factory.targetBranch;
     if (!(await factoryGit.isAncestor(projectDir, trunk, branch))) {
-      throw new Error(`${branch} is behind ${trunk}, which has moved since: nothing was merged. Tell "${child.name}" to call factory_sync, re-run its tests and report back, then call factory_merge again.`);
+      throw new Error(`${branch} is behind ${trunk}, which has moved since: nothing was merged. Tell "${child.name}" to call factory_sync, run only affected or missing checks and report back, then call factory_merge again.`);
     }
     const plan = child.currentPlanId ? this.deps.planManager.getItem(child.currentPlanId) : null;
     const commit = await factoryGit.landSquashed({
@@ -1395,15 +1395,15 @@ export class HelmFactoryService {
       if (result.outcome === 'conflicts') {
         const files = result.conflicts.join(', ');
         return { ok: false, outcome: result.outcome, branch, from, conflicts: result.conflicts, detail: resolves
-          ? `Conflicts in ${files}. The merge is waiting in your worktree: edit those files to resolve it, then call factory_commit to conclude it, re-run the tests, and tell your parent the sync had conflicts.`
+          ? `Conflicts in ${files}. The merge is waiting in your worktree: edit those files to resolve it, then call factory_commit to conclude it, run checks affected by the resolution, and tell your parent the sync had conflicts.`
           : `Conflicts in ${files}. The merge was undone and nothing changed. ${this.conflictFix(member, from)}` };
       }
       if (succeeds) return this.takeOver({ factory, projectDir, member, branch, leadBranch: from, dir, oldDir });
       // The branch still has no work of its own: move its recorded start along, or factory_merge would take it for one that landed.
       if (result.outcome === 'fast-forward') this.deps.sessionManager.updateSession(member.id, { factoryBaseSha: result.sha });
       return { ok: true, outcome: result.outcome, branch, from, sha: result.sha, detail: result.outcome === 'up-to-date'
-        ? `${branch} already has everything on ${from}.`
-        : `${from} is now in ${branch}: re-run the tests before this branch lands.` };
+        ? `${branch} already has everything on ${from}. Reuse passing results if the tested revision, inputs and environment still match. Keep mandatory gates.`
+        : `${from} is now in ${branch}: run affected checks before landing. Reuse unaffected results and keep mandatory gates.` };
     });
   }
 
@@ -1424,7 +1424,7 @@ export class HelmFactoryService {
     return {
       ok: true, outcome: 'merged', branch: leadBranch, from: leadBranch, sha: await factoryGit.branchTip(projectDir, leadBranch),
       detail: `You lead the plan now: ${leadBranch} is your branch, in the worktree you are in, with the old lead's work and yours.${left ? ` ${left}` : ''} `
-        + 'Re-run the tests and finish the plan as its lead: commit with factory_commit, tell your parent when it is done, and call factory_sync when it asks you to.',
+        + 'Run only affected or missing checks and finish the plan as its lead: commit with factory_commit, tell your parent when it is done, and call factory_sync when it asks you to.',
     };
   }
 
@@ -1850,7 +1850,7 @@ export class HelmFactoryService {
     if (child.factoryRoleId && this.roles().get(child.factoryRoleId)?.canSpawn) {
       return `Message "${child.name}": it spawns a worker to merge ${into} into its branch and resolve the conflicts, lands that worker with factory_merge, then tells you. Then call factory_merge again.`;
     }
-    return `Message "${child.name}": it calls factory_sync to bring ${into} into its branch, resolves the conflicts, concludes with factory_commit, re-runs its tests and reports back. Have the result reviewed again, then call factory_merge.`;
+    return `Message "${child.name}": it calls factory_sync to bring ${into} into its branch, resolves the conflicts, concludes with factory_commit, runs affected checks and reports back. Have the result reviewed again, then call factory_merge.`;
   }
 
   /**
@@ -2632,7 +2632,7 @@ function parkedBrief(parked: FactoryParkedPlan): string {
 
 function defaultPrompt(role: RoleDefinition, plan: PlanItem | null, sequence: string | undefined, reviewed: string | null): string {
   if (reviewed) {
-    return `Review branch ${reviewed}${plan ? ` against plan ${plan.humanId} "${plan.title}"` : ''}: this directory is that worker's worktree: do not commit or change files. Run the tests the plan needs here, then call factory_review with pass or fail and your evidence.`;
+    return `Review branch ${reviewed}${plan ? ` against plan ${plan.humanId} "${plan.title}"` : ''}: this directory is that worker's worktree: do not commit or change files. Inspect the diff and evidence, run only missing or independently required checks, then call factory_review with pass or fail and your evidence.`;
   }
   if (ownsWorktree(role)) {
     return `Your task is plan ${plan!.humanId} "${plan!.title}". Read it with plan_get, implement it in this worktree, commit your work here, then report to the session that spawned you.`;

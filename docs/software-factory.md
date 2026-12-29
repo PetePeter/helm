@@ -1130,6 +1130,17 @@ problems or fix instructions and returns the plan to Coding. The manager relays 
 starts a fresh reviewer after corrections. A pass keeps the plan in Review through sync and
 landing. Close the reviewer after its verdict. If it exits silently, start a fresh reviewer.
 
+At GO, the manager and worker agree which checks are required and who owns each.
+The worker records the revision, inputs, commands, results and gaps in the plan notebook.
+Reviewers inspect the diff and evidence independently. A change of manager or reviewer
+does not invalidate passing evidence. After sync, run checks affected by changes to code,
+inputs or environment. Keep mandatory gates, independent checks and scheduled UAT.
+Before adding a check, identify the risk and how the result could change the decision.
+For changes spanning sequences, coordinate one joint check of the shared interface.
+Calling an investigator is optional. Investigators may answer from code and logs,
+report uncertainty or run a focused test at their discretion.
+These are instructions for agents. Helm does not automatically determine test coverage.
+
 Factory statistics count explicit failures per completed plan with a verdict. First pass uses
 the first recorded verdict. Older plans without verdicts and silent reviews remain unscored.
 Turn ends, edits, blocks and syncs do not count as failures.

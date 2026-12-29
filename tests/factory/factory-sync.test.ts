@@ -29,10 +29,10 @@ describe('factory_sync: bringing the target branch into a worker\'s branch', () 
     commit(h.workDir, 'other.txt', 'landed meanwhile\n');
 
     const result = await h.service.factorySync(worker.sessionId);
-    expect(result).toMatchObject({ ok: true, outcome: 'merged', from: 'main', branch: worker.worktree!.branch, sha: head(dir) });
+    expect(result).toMatchObject({ ok: true, outcome: 'merged', detail: expect.stringContaining('affected checks'), from: 'main', branch: worker.worktree!.branch, sha: head(dir) });
     expect(sh(dir, 'rev-parse', 'HEAD^1')).toBe(own);
     expect(sh(dir, 'rev-parse', 'HEAD^2')).toBe(head(h.workDir));
-    await expect(h.service.factorySync(worker.sessionId)).resolves.toMatchObject({ ok: true, outcome: 'up-to-date', sha: head(dir) });
+    await expect(h.service.factorySync(worker.sessionId)).resolves.toMatchObject({ ok: true, outcome: 'up-to-date', detail: expect.stringContaining('Reuse'), sha: head(dir) });
   });
 
   it('fast-forwards a worker with no commits, which factory_merge then still calls empty', async () => {
