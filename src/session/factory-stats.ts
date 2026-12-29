@@ -36,7 +36,7 @@ export interface FactoryStatsSummary {
   /** First coding → done, over done plans that were ever coded. */
   avgCycleMin: number | null;
   medianCycleMin: number | null;
-  /** Times a plan left review for anything but done, per done plan. */
+  /** Explicit failures per scored plan. */
   bouncesPerPlan: number | null;
   /** Factory sessions' ETAs started in the period. */
   etaTotal: number;
@@ -55,8 +55,8 @@ export interface FactoryStatsView {
   /** Done plans by the CLI that last held them. */
   byCli: Array<{
     cliType: string; label: string; done: number; avgCycleMin: number | null; medianCycleMin: number | null; bounces: number;
-    /** Done plans that never bounced out of review. */
-    firstPassPct: number;
+    /** Percentage passing their first recorded verdict. */
+    firstPassPct: number | null;
     /** This CLI's factory ETAs started in the period; null when it set none. */
     etaOnTimePct: number | null;
   }>;
@@ -78,6 +78,7 @@ interface PlanRun {
   cycleMs: number | null;
   stageMs: Record<Stage, number>;
   bounces: number;
+  firstVerdict?: 'pass' | 'fail';
   cliType?: string;
 }
 
@@ -92,11 +93,11 @@ function runOf(transitions: PlanTransition[], done: PlanTransition): PlanRun {
     const t = upTo[i];
     if (t.cliType) cliType = t.cliType;
     if (t.to === 'coding' && firstCoding === null) firstCoding = t.at;
-    if (t.from === 'review' && t.to !== 'done') bounces++;
+    if (t.reviewVerdict === 'fail') bounces++;
     const next = upTo[i + 1];
     if (next && isStage(t.to)) stageMs[t.to] += next.at - t.at;
   }
-  return { transitions: upTo, done, cycleMs: firstCoding === null ? null : done.at - firstCoding, stageMs, bounces, cliType };
+  return { transitions: upTo, firstVerdict: upTo.find(t => t.reviewVerdict)?.reviewVerdict, done, cycleMs: firstCoding === null ? null : done.at - firstCoding, stageMs, bounces, cliType };
 }
 
 /** Minutes in [from, to) when some plan was ready and none was coding. */
@@ -159,6 +160,7 @@ export function buildFactoryStatsView(
     }
   }
 
+  const scored = runs.filter(r => r.firstVerdict);
   const cycles = runs.flatMap(r => r.cycleMs === null ? [] : [r.cycleMs]);
   const factoryEtas = etas.filter(r => r.startedAt >= start && r.startedAt < end
     && r.factoryId !== undefined && (factoryId ? r.factoryId === factoryId : scopeIds.has(r.factoryId)));
@@ -173,7 +175,7 @@ export function buildFactoryStatsView(
       done: runs.length,
       avgCycleMin: cycles.length ? minutes(avg(cycles)!) : null,
       medianCycleMin: cycles.length ? minutes(median(cycles)!) : null,
-      bouncesPerPlan: runs.length ? Math.round((runs.reduce((n, r) => n + r.bounces, 0) / runs.length) * 10) / 10 : null,
+      bouncesPerPlan: scored.length ? Math.round((scored.reduce((n, r) => n + r.bounces, 0) / scored.length) * 10) / 10 : null,
       etaTotal: etaSummary.total,
       etaOnTimePct: etaSummary.total ? etaSummary.onTimePct : null,
       stalledMin: stalledMinutes(byPlan, start, Math.min(end, now)),
@@ -188,6 +190,7 @@ export function buildFactoryStatsView(
     },
     byCli: cliTypes.map(cliType => {
       const mine = runs.filter(r => (r.cliType ?? 'unknown') === cliType);
+      const reviewed = mine.filter(r => r.firstVerdict);
       const c = mine.flatMap(r => r.cycleMs === null ? [] : [r.cycleMs]);
       const eta = summarizeEstimates(factoryEtas.filter(r => r.cliType === cliType));
       return {
@@ -197,7 +200,7 @@ export function buildFactoryStatsView(
         avgCycleMin: c.length ? minutes(avg(c)!) : null,
         medianCycleMin: c.length ? minutes(median(c)!) : null,
         bounces: mine.reduce((n, r) => n + r.bounces, 0),
-        firstPassPct: Math.round((mine.filter(r => r.bounces === 0).length / mine.length) * 100),
+        firstPassPct: reviewed.length ? Math.round(100 * reviewed.filter(r => r.firstVerdict === 'pass').length / reviewed.length) : null,
         etaOnTimePct: eta.total ? eta.onTimePct : null,
       };
     }),

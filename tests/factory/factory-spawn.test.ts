@@ -314,6 +314,27 @@ describe('factory_spawn: a reviewer works in the worktree of the worker it revie
     return { ...t, worker, review, branch: worker.worktree!.branch };
   }
 
+  it('records only explicit verdicts from the current reviewer and sends failures to the manager', async () => {
+    const { h, plan, worker, review, sm } = await reviewed();
+    const state = () => h.planManager.getItem(plan.id)!;
+    expect(state().status).toBe('coding');
+    const first = await review();
+    expect(state().status).toBe('review');
+    const verdict = (id: string, result: string, details: string) => h.service.factoryReview(id, result, details);
+    await expect(verdict(worker.sessionId, 'fail', 'wrong role')).rejects.toThrow();
+    await expect(verdict(first.sessionId, 'fail', ' ')).rejects.toThrow();
+    expect(state().status).toBe('review');
+    await verdict(first.sessionId, 'fail', 'Fix missing save');
+    expect(h.delivered).toContainEqual({ sessionId: sm.sessionId, text: expect.stringContaining('Fix missing save') });
+    expect(state()).toMatchObject({ status: 'coding', factoryReview: { verdict: 'fail', details: 'Fix missing save' } });
+    await expect(verdict(first.sessionId, 'fail', 'again')).rejects.toThrow();
+    await h.service.closeSession(first.sessionId);
+    const second = await review();
+    await expect(verdict(first.sessionId, 'pass', '')).rejects.toThrow();
+    await verdict(second.sessionId, 'pass', 'OK');
+    expect(state()).toMatchObject({ status: 'review', factoryReview: { verdict: 'pass' } });
+  });
+
   it('refuses a reviewer with no reviewOf, or one naming a session that is not your own worker, and leaves nothing behind', async () => {
     const { h, fm, sm, review } = await reviewed();
     const before = h.sessions.size;

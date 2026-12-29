@@ -766,10 +766,21 @@ export class HelmFactoryService {
     const spawnOptions = { creatorSessionId: caller.id, roleId: role.id, factoryId: factory.id, initialPrompt: prompt, expectsResponse: true, ...(roleEnforcement ? { roleEnforcement } : {}) };
     const label = memberName(role, params.name, plan ? `${plan.humanId} ${plan.title}${seat ? ` (huddle ${seat.number})` : ''}` : sequence?.title ?? '');
     if (reviewed) {
+      const target = this.planOfWorker(reviewed);
+      if (!target || (plan && plan.id !== target.id) || !['coding', 'review'].includes(target.status)) {
+        throw new Error('Review the active plan of the named worker.');
+      }
+      const current = target.factoryReview;
+      if (current && !current.verdict && this.deps.sessionManager.hasSession(current.reviewerId)) {
+        throw new Error('Close the current reviewer before starting another review.');
+      }
       const created = this.deps.sessionService.spawnCli(cliTypeId, reviewed.workingDir, label, spawnOptions);
       this.deps.sessionManager.updateSession(created.id, { reportsTo: caller.id });
+      this.deps.planManager.setState(target.id, 'review', 'Awaiting reviewer verdict', {
+        workerId: reviewed.id, reviewerId: created.id,
+      });
       logger.info(`[Factory] reviewer ${created.id} in ${reviewed.name}'s worktree on ${reviewed.factoryBranch} (${reviewed.workingDir})`);
-      return { sessionId: created.id, factoryId: factory.id, roleId: role.id, ...(plan ? { planId: plan.id } : {}), ...(weak ? { roleWarning: weak.warning } : {}) };
+      return { sessionId: created.id, factoryId: factory.id, roleId: role.id, planId: target.id, ...(weak ? { roleWarning: weak.warning } : {}) };
     }
     if (!branch) {
       // Nothing of its own to merge, so no branch: a manager works from the target branch, in the main checkout.
@@ -953,6 +964,33 @@ export class HelmFactoryService {
       const other = worktrees.some(w => factoryGit.samePath(w.path, path) && w.branch !== branch);
       if (!other && !sessions.some(s => !!s.workingDir && factoryGit.samePath(s.workingDir, path))) return { branch, number };
     }
+  }
+
+  /** Record the verdict before notifying the manager so a retry cannot score twice. */
+  async review(callerId: string, verdict: string, details: string) {
+    const reviewer = this.deps.sessionManager.getSession(callerId);
+    const plan = this.deps.planManager.reviewFor(callerId);
+    const review = plan?.factoryReview;
+    const worker = review && this.deps.sessionManager.getSession(review.workerId);
+    if (!reviewer?.factoryId || !reviewer.createdBySessionId || !worker || worker.factoryId !== reviewer.factoryId
+      || worker.createdBySessionId !== reviewer.createdBySessionId || !plan || plan.status !== 'review'
+      || this.planOfWorker(worker)?.id !== plan.id || !review || review.verdict) {
+      throw new Error('Only the current reviewer can submit one verdict for this review.');
+    }
+    if (verdict !== 'pass' && verdict !== 'fail') throw new Error('Expected pass or fail.');
+    details = details.trim();
+    if (verdict === 'fail' && !details) throw new Error('Include the problems or fix instructions.');
+    const failed = verdict === 'fail';
+    const saved = this.deps.planManager.setState(plan.id, failed ? 'coding' : 'review',
+      failed ? details : 'Review passed, awaiting landing', { ...review, verdict, details });
+    if (!saved) throw new Error('Review is no longer active.');
+    const message = `${plan.humanId} review ${verdict} for ${worker.name}: ${details}`;
+    try {
+      await this.deps.messageSession(reviewer.createdBySessionId, { id: reviewer.id, name: reviewer.name }, message);
+    } catch {
+      return { recorded: true, warning: 'Manager notification failed. Forward the verdict via session_send_text.' };
+    }
+    return { recorded: true };
   }
 
   /** The worker a reviewer reviews: a session the caller spawned, with a branch and worktree of its own. */
@@ -2594,7 +2632,7 @@ function parkedBrief(parked: FactoryParkedPlan): string {
 
 function defaultPrompt(role: RoleDefinition, plan: PlanItem | null, sequence: string | undefined, reviewed: string | null): string {
   if (reviewed) {
-    return `Review branch ${reviewed}${plan ? ` against plan ${plan.humanId} "${plan.title}"` : ''}: this directory is that worker's worktree: do not commit or change files. Run the tests the plan needs here, then report the test result and your findings to the session that spawned you.`;
+    return `Review branch ${reviewed}${plan ? ` against plan ${plan.humanId} "${plan.title}"` : ''}: this directory is that worker's worktree: do not commit or change files. Run the tests the plan needs here, then call factory_review with pass or fail and your evidence.`;
   }
   if (ownsWorktree(role)) {
     return `Your task is plan ${plan!.humanId} "${plan!.title}". Read it with plan_get, implement it in this worktree, commit your work here, then report to the session that spawned you.`;

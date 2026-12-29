@@ -389,6 +389,22 @@ describe('HookTracker — hook events become session truth', () => {
     }
   });
 
+  it('leaves factory review transitions to reviewer spawn and verdict', () => {
+    const s = setup();
+    try {
+      s.addSession();
+      s.sessionManager.updateSession('s1', { factoryId: 'f' });
+      const id = s.claimPlan('s1', 'coding');
+      s.hookReceiver.emit('hook', hookEvent('claude', 'Stop'));
+      expect(s.planManager.getItem(id)!.status).toBe('coding');
+      s.planManager.setState(id, 'review');
+      s.hookReceiver.emit('hook', hookEvent('claude', 'PostToolUse', { tool_name: 'Edit', tool_input: { file_path: 'src/x.ts' } }));
+      expect(s.planManager.getItem(id)!.status).toBe('review');
+    } finally {
+      s.dispose();
+    }
+  });
+
   it('Stop with a claimed coding plan moves it to review', () => {
     const s = setup();
     try {

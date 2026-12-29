@@ -27,6 +27,14 @@ function setup() {
   return { h, factory, add, call, gate };
 }
 
+it('reserves Review for reviewer spawn inside a factory', () => {
+  const { gate } = setup();
+  for (const id of ['worker', 'sm', 'fm']) {
+    expect(() => gate('plan_set_state', { status: 'review' }, id)).toThrow(/factory_spawn/);
+  }
+  expect(() => gate('plan_set_state', { status: 'review' }, 'outsider')).not.toThrow();
+});
+
 /** Each takes a session reference; none was behind the seal. */
 const REF_TOOLS: Array<[string, (sessionId: string) => Record<string, unknown>]> = [
   ['session_mission_set', id => ({ sessionId: id, text: 'new mission' })],

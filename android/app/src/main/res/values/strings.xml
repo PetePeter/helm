@@ -218,7 +218,7 @@
     <string name="statistics_factory_done">Plans done</string>
     <string name="statistics_factory_avg_cycle">Avg cycle</string>
     <string name="statistics_factory_median_cycle">Median cycle</string>
-    <string name="statistics_factory_bounces">Review bounces / plan</string>
+    <string name="statistics_factory_bounces">Failures / reviewed plan</string>
     <string name="statistics_factory_eta">ETA on time</string>
     <string name="statistics_factory_stalled">Stalled (work waiting)</string>
     <string name="statistics_factory_stages">Avg time per stage</string>

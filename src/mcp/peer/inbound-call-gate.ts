@@ -82,6 +82,7 @@ export const HARD_DENY_TOOLS: ReadonlySet<string> = new Set<string>([
   'factory_park',
   'factory_cancel',
   'factory_commit',
+  'factory_review',
   'factory_sync',
   'factory_add_sequence',
   'factory_remove_sequence',

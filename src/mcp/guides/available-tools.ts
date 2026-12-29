@@ -155,6 +155,7 @@ export function getAvailableTools(): McpToolSummary[] {
     { name: 'factory_cancel', title: 'Cancel a Worker', description: 'FM or SM: close a worker (sessionId) or everyone on a plan (planId) and delete their worktrees and branches. The first call lists what would be lost; confirm with the branch name.' },
     { name: 'factory_huddle_decline', title: 'Decline a Huddle', description: 'Manager only: end a worker\'s huddle request for limits, quota or same files, and tell it why.' },
     { name: 'factory_commit', title: 'Commit Worktree', description: 'Worker only: commit everything in your own worktree (Helm runs git outside your sandbox); also concludes a factory_sync that stopped on conflicts.' },
+    { name: 'factory_review', title: 'Submit Factory Review', description: 'Assigned reviewer submits pass or fail with findings to the manager.' },
     { name: 'factory_sync', title: 'Sync Factory Branch', description: 'Bring the branch a member lands on (the target branch) into its own branch, so conflicts are resolved there. By the member itself or its parent; needed before factory_merge when the target has moved.' },
     { name: 'factory_settle', title: 'Settle Factory Question', description: 'Manager only: settle your pending question (optional answer note) and clear your surfaced flag.' },
     { name: 'factory_set_paused', title: 'Pause or Resume Factory', description: 'User only: pause a factory (no spawn, no merge) or resume it.' },

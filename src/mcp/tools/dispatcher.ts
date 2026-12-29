@@ -1253,6 +1253,9 @@ export async function callMcpTool(
         return service.factoryRemoveSequence(authContext.sessionId, asString(args.factoryId, 'factoryId is required'), asString(args.sequenceId, 'sequenceId is required'));
       case 'factory_commit':
         return service.factoryCommit(authContext.sessionId, asString(args.message, 'message must be a string'));
+      case 'factory_review':
+        return service.factoryReview(requireCallerSession(authContext, 'factory_review'),
+          asString(args.verdict, 'verdict is required'), typeof args.details === 'string' ? args.details : '');
       case 'factory_sync':
         return service.factorySync(requireCallerSession(authContext, 'factory_sync'), args.sessionId !== undefined ? asString(args.sessionId, 'sessionId must be a string') : undefined);
       case 'factory_settle':

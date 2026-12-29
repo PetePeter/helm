@@ -2010,7 +2010,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'factory_spawn',
     title: 'Spawn Factory Member',
-    description: 'Only if progress would otherwise stall, the factory manager can use roleId helper with stallReason and prompt to launch an ad-hoc session in the project checkout. Otherwise spawn a session working under a factory role; YOU become its superior (it reports to you). A worker gets its OWN git branch P-<plan number>-<slug> in a Helm-managed worktree, cut from the factory\'s targetBranch (pass planId; it claims the plan). A sequence manager (pass sequence) works from the targetBranch itself and has no branch or worktree; one per sequence. A reviewer has nothing to merge: pass reviewOf (one of YOUR workers); it starts in that worker\'s worktree, on its branch, to run the tests; closing it leaves the worktree alone. Start a fresh reviewer per review and close it after its verdict. Refused when your own role has canSpawn:false, when the factory already runs maxWorkers workers, when the CLI type\'s weekly quota is 85% used, or when that worktree/branch name already exists (another factory owns it). Land finished work with factory_merge. factoryId may be omitted when you are in a factory yourself.',
+    description: 'Only if progress would otherwise stall, the factory manager can use roleId helper with stallReason and prompt to launch an ad-hoc session in the project checkout. Otherwise spawn a session working under a factory role; YOU become its superior (it reports to you). A worker gets its OWN git branch P-<plan number>-<slug> in a Helm-managed worktree, cut from the factory\'s targetBranch (pass planId; it claims the plan). A sequence manager (pass sequence) works from the targetBranch itself and has no branch or worktree; one per sequence. A reviewer has nothing to merge: pass reviewOf (one of YOUR workers); it starts in that worker\'s worktree, on its branch, to run the tests; closing it leaves the worktree alone. Spawning starts Review. Start a fresh reviewer per review and close it after its factory_review verdict. Refused when your own role has canSpawn:false, when the factory already runs maxWorkers workers, when the CLI type\'s weekly quota is 85% used, or when that worktree/branch name already exists (another factory owns it). Land finished work with factory_merge. factoryId may be omitted when you are in a factory yourself.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2188,6 +2188,17 @@ export const MCP_TOOLS: McpTool[] = [
     title: 'Commit Worktree',
     description: 'Factory worker only. Commit everything changed in YOUR worktree on your branch (git add -A + commit, done by Helm outside your sandbox). Use this instead of git commit: a sandboxed CLI cannot write the worktree\'s git metadata. Refused when nothing changed. After a factory_sync that stopped on conflicts it concludes the merge, and is refused while conflict markers remain. Returns the commit sha.',
     inputSchema: { type: 'object', properties: { message: { type: 'string', description: 'The commit message.' } }, required: ['message'], additionalProperties: false },
+  },
+  {
+    name: 'factory_review',
+    title: 'Submit Factory Review',
+    description: 'Assigned reviewer only. Submit one verdict and notify the manager. Include test results and, for fail, concrete problems or fix instructions.',
+    inputSchema: {
+      type: 'object',
+      properties: { verdict: { type: 'string', enum: ['pass', 'fail'] }, details: { type: 'string' } },
+      required: ['verdict'],
+      additionalProperties: false,
+    },
   },
   {
     name: 'factory_sync',

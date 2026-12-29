@@ -49,6 +49,23 @@ describe('PlanManager plan:state feed', () => {
     expect(seen.at(-1)).toMatchObject({ planId: plan.id, sequenceId: seq.id, sessionId: 'worker-1' });
   });
 
+  it('reloads the assigned reviewer and records a passing verdict before landing', () => {
+    const dir = tempDir();
+    const paths = { plansDir: join(dir, 'plans') } as never;
+    const pm = new PlanManager(undefined, paths);
+    const plan = pm.create(dir, 'P', 'desc');
+    pm.claimPlan(plan.id, 'worker');
+    pm.setState(plan.id, 'coding');
+    const review = { workerId: 'worker', reviewerId: 'reviewer' };
+    pm.setState(plan.id, 'review', '', review);
+    const restored = new PlanManager(undefined, paths);
+    expect(restored.reviewFor('reviewer')?.id).toBe(plan.id);
+    const seen: PlanTransition[] = [];
+    restored.on('plan:state', (t: PlanTransition) => seen.push(t));
+    restored.setState(plan.id, 'review', '', { ...review, verdict: 'pass' });
+    expect(seen).toMatchObject([{ from: 'review', to: 'review', reviewVerdict: 'pass' }]);
+  });
+
   it('a no-op state set is not history', () => {
     const dir = tempDir();
     const pm = new PlanManager(undefined, { plansDir: join(dir, 'plans') } as never);
@@ -88,17 +105,24 @@ describe('buildFactoryStatsView', () => {
     tr('p1', 'planning', 'ready', 0),
     tr('p1', 'ready', 'coding', 10, { cliType: 'claude' }),
     tr('p1', 'coding', 'review', 40),
-    tr('p1', 'review', 'coding', 50),
+    tr('p1', 'review', 'coding', 50, { reviewVerdict: 'fail' }),
     tr('p1', 'coding', 'review', 60),
     tr('p1', 'review', 'done', 70),
     tr('p2', 'planning', 'ready', 0),
     tr('p2', 'ready', 'coding', 30, { cliType: 'codex' }),
     tr('p2', 'coding', 'review', 50),
-    tr('p2', 'review', 'done', 55),
+    tr('p2', 'review', 'done', 55, { reviewVerdict: 'pass' }),
     tr('p3', 'ready', 'coding', 0, { sequenceId: 'seq-b' }),
     tr('p3', 'coding', 'done', 5, { sequenceId: 'seq-b' }),
   ];
   const now = TUE + 24 * 60 * MIN;
+
+  it('leaves old transitions and reviews without verdicts unscored', () => {
+    const legacy = history.map(({ reviewVerdict, ...t }) => t);
+    const view = buildFactoryStatsView(legacy, [], FACTORIES, 'day', TUE, 'fa', id => id, now);
+    expect(view.summary.bouncesPerPlan).toBeNull();
+    expect(view.byCli.map(row => row.firstPassPct)).toEqual([null, null]);
+  });
 
   it('derives cycle, stage time, bounces and per-CLI rows for one factory', () => {
     const view = buildFactoryStatsView(history, [], FACTORIES, 'day', TUE, 'fa', id => id.toUpperCase(), now);

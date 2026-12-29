@@ -2314,6 +2314,10 @@ export class HelmControlService extends EventEmitter {
     return this.factoryService.setPaused(id, paused);
   }
 
+  factoryReview(callerId: string, verdict: string, details: string) {
+    return this.factoryService.review(callerId, verdict, details);
+  }
+
   factorySync(callerSessionId: string | undefined, sessionRef?: string): Promise<FactorySyncResult> {
     return this.factoryService.sync(callerSessionId, sessionRef);
   }

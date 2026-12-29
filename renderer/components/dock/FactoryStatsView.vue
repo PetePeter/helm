@@ -86,7 +86,7 @@ onBeforeUnmount(() => {
         <div class="estimates-tile">Plans done<b class="estimates-good">{{ view.summary.done }}</b></div>
         <div class="estimates-tile">Avg cycle<b>{{ mins(view.summary.avgCycleMin) }}</b></div>
         <div class="estimates-tile">Median cycle<b>{{ mins(view.summary.medianCycleMin) }}</b></div>
-        <div class="estimates-tile">Review bounces / plan<b>{{ view.summary.bouncesPerPlan ?? '—' }}</b></div>
+        <div class="estimates-tile">Failures / reviewed plan<b>{{ view.summary.bouncesPerPlan ?? '—' }}</b></div>
         <div class="estimates-tile">ETA on time<b>{{ view.summary.etaOnTimePct === null ? '—' : `${view.summary.etaOnTimePct}%` }}</b><small>{{ view.summary.etaTotal }} estimates</small></div>
         <div class="estimates-tile" title="A plan was ready and nobody was coding">Stalled<b :class="{ 'estimates-late': view.summary.stalledMin > 0 }">{{ mins(view.summary.stalledMin) }}</b></div>
       </div>
@@ -103,10 +103,10 @@ onBeforeUnmount(() => {
           </figure>
         </div>
         <table class="factory-table">
-          <thead><tr><th>CLI</th><th>Done</th><th>Avg cycle</th><th>Median cycle</th><th>Review bounces</th><th>First pass</th><th>ETA on time</th></tr></thead>
+          <thead><tr><th>CLI</th><th>Done</th><th>Avg cycle</th><th>Median cycle</th><th>Failed reviews</th><th>First pass</th><th>ETA on time</th></tr></thead>
           <tbody>
             <tr v-for="row in view.byCli" :key="row.cliType">
-              <td>{{ row.label }}</td><td>{{ row.done }}</td><td>{{ mins(row.avgCycleMin) }}</td><td>{{ mins(row.medianCycleMin) }}</td><td>{{ row.bounces }}</td><td>{{ row.firstPassPct }}%</td><td>{{ row.etaOnTimePct === null ? '—' : `${row.etaOnTimePct}%` }}</td>
+              <td>{{ row.label }}</td><td>{{ row.done }}</td><td>{{ mins(row.avgCycleMin) }}</td><td>{{ mins(row.medianCycleMin) }}</td><td>{{ row.bounces }}</td><td>{{ row.firstPassPct === null ? '\u2014' : `${row.firstPassPct}%` }}</td><td>{{ row.etaOnTimePct === null ? '—' : `${row.etaOnTimePct}%` }}</td>
             </tr>
           </tbody>
         </table>

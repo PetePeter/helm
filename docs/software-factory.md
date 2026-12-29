@@ -1122,10 +1122,17 @@ the user's own prompts say. A worker plans too, but sends the plan to its sequen
 waits for that SM's go, which arrives as a message; after the go it works through. Sequence
 managers and factory managers do not stop for plan approval.
 
-**Every worker is reviewed** (user's choice). The sequence manager starts a reviewer for each
-worker's finished branch (`reviewOf`). The reviewer runs the tests on its own checkout of that
-branch. The SM closes the reviewer after its verdict, sends the findings back to the worker to
-fix, has it sync and re-test, and only then lands it. A re-review gets a fresh reviewer.
+**Every worker is reviewed** (user's choice). The worker reports completion to its sequence
+manager or the factory manager running the sequence. The plan stays in Coding until the manager
+successfully spawns a reviewer with `reviewOf`. The reviewer works in the worker's worktree
+and calls `factory_review` once. Helm sends the verdict to the manager. A failure requires
+problems or fix instructions and returns the plan to Coding. The manager relays the fixes and
+starts a fresh reviewer after corrections. A pass keeps the plan in Review through sync and
+landing. Close the reviewer after its verdict. If it exits silently, start a fresh reviewer.
+
+Factory statistics count explicit failures per completed plan with a verdict. First pass uses
+the first recorded verdict. Older plans without verdicts and silent reviews remain unscored.
+Turn ends, edits, blocks and syncs do not count as failures.
 In the first UAT the brief said "when it needs one" and no reviewer ever ran.
 
 **Role-aware Helm prompts.** Helm's own reminders, such as the todos prompt, the stop

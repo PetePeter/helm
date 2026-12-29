@@ -94,6 +94,9 @@ describe('removing a sequence with the X', () => {
     const { h, f, fm, sequence, plan } = quiet();
     const worker = await h.service.factorySpawn(fm.id, { planId: plan.humanId!, roleId: 'worker', cliTypeId: 'claude-code' });
     const reviewer = await h.service.factorySpawn(fm.id, { roleId: 'reviewer', reviewOf: worker.sessionId, cliTypeId: 'claude-code' });
+    expect(h.planManager.getItem(plan.id)?.status).toBe('review');
+    await h.service.factoryReview(reviewer.sessionId, 'pass', 'Direct FM review passed');
+    expect(h.delivered).toContainEqual({ sessionId: fm.id, text: expect.stringContaining('Direct FM review passed') });
     const question = await h.service.factorySequenceRemovalQuestion(f.id, sequence.id);
     expect(new Set(question.members.map(m => m.sessionId))).toEqual(new Set([worker.sessionId, reviewer.sessionId]));
   });

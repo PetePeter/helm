@@ -67,6 +67,9 @@ export function assertFactoryToolAllowed(service: FactoryGateService, tool: stri
   const info = service.factoryCallerOf(caller);
   const roleHolder = Boolean(info?.roleId && info.roleId !== 'adhoc');
   // The factory manager has full access (the user's call): the deny-list and the worktree file rule are for the roles below it; the seal still binds it.
+  if (info?.factoryId && tool === 'plan_set_state' && args.status === 'review') {
+    throw new Error('Spawn a reviewer with factory_spawn to start a Factory review.');
+  }
   const fullAccess = info?.roleId === FACTORY_MANAGER_ROLE_ID;
   if (roleHolder && !fullAccess && deniedForRoleHolder(tool)) {
     throw new Error(`${tool} is not available under the factory role "${info!.roleId}": it reaches outside the factory (peers, phones, projects, skills, the recycle bin, other people's schedules). Ask the user, or use session_send_text.`);

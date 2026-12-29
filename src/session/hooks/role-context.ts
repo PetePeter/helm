@@ -62,7 +62,7 @@ const FINISHING: Record<string, string> = {
     'Merge a huddle\'s helpers into the lead with factory_merge first; only the lead is reviewed and landed. Have each finished worker reviewed by a FRESH reviewer (factory_spawn roleId reviewer, reviewOf the worker) and close that reviewer after its verdict, have the worker call factory_sync and re-run its tests, then land the work on the target branch with factory_merge. When every plan has landed, tell your factory manager the sequence is done. Questions go to your factory manager first. Only for a decision it cannot make, factory_ask posts it into your Helm chat; talk to the user only there, never in the terminal. When it is resolved, call factory_settle. Answering does not settle it.',
   worker:
     'Commit your work with factory_commit (never git commit: your sandbox cannot write git metadata), then tell your parent you are done with session_send_text. When it tells you to sync, call factory_sync, resolve any conflict and conclude it with factory_commit, re-run the tests and report. Do not merge, push or touch branches any other way: your parent lands it with factory_merge. If you are stuck or need a decision, message your parent.',
-  reviewer: 'Your working directory is a detached checkout of the branch you review. Run the tests the plan needs there, then report the test result and your findings to the session that spawned you with session_send_text, then stop. You change no source files.',
+  reviewer: 'Review in the worker worktree. Run the tests the plan needs, then call factory_review once with pass or fail and details including test results and any fixes. It notifies your parent. Then stop. You change no source files.',
   [INVESTIGATOR_ROLE_ID]: 'Call factory_investigate_answer with your conclusion. It goes to the worker and into the plan\'s notebook, and Helm closes your session.',
 };
 
@@ -95,7 +95,10 @@ export function renderRoleStart(input: RoleContextInput): string {
   const finishing = session.factoryLeadBranch ? FINISHING_JOINED : FINISHING[role.id];
   if (input.leadsNext) lines.push(nextLeadText(session.factoryLeadBranch!));
   else if (finishing) lines.push(`How to finish: ${finishing}`);
-  if (role.id === FACTORY_MANAGER_ROLE_ID || role.id === SEQUENCE_MANAGER_ROLE_ID) lines.push(PARKING);
+  if (role.id === FACTORY_MANAGER_ROLE_ID || role.id === SEQUENCE_MANAGER_ROLE_ID) {
+    lines.push('For workers you manage, spawning a reviewer starts Review. Wait for factory_review. On fail, relay fixes to the worker and get a fresh review. If a reviewer exits without a verdict, replace it. Proceed to sync and landing only after pass.');
+    lines.push(PARKING);
+  }
   if (role.id === 'worker' && hasInvestigators(factory)) lines.push(CALL_INVESTIGATOR);
   if (role.skills.length > 0) lines.push(`Activate your role skills now with skill_activate: ${role.skills.join(', ')}. They come on top of the skills Helm already offers.`);
   return lines.join('\n');

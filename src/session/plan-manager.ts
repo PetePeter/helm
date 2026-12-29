@@ -669,6 +669,13 @@ export class PlanManager extends EventEmitter {
     return { plans: [...this.items.values()].filter(owned), sequences: [...this.sequences.values()].filter(owned) };
   }
 
+  reviewFor(reviewerId: string): PlanItem | undefined {
+    for (const item of this.items.values()) {
+      if (item.factoryReview?.reviewerId === reviewerId) return item;
+    }
+    return undefined;
+  }
+
   /** Get all directories that currently have plans. */
   getAllPlanDirectories(): string[] {
     return [...new Set([...this.items.values()].filter((item) => !item.archivedAt).map((item) => item.dirPath))];
@@ -1003,7 +1010,7 @@ export class PlanManager extends EventEmitter {
    * Cannot transition to 'done' — only completeItem can do that.
    * 'blocked' state requires non-empty stateInfo (reason why blocked).
    */
-  setState(id: string, status: SettablePlanStatus, stateInfo = ''): PlanItem | null {
+  setState(id: string, status: SettablePlanStatus, stateInfo = '', review?: PlanItem['factoryReview']): PlanItem | null {
     // Validate status is a valid PlanStatus (not 'done')
     if (!SETTABLE_PLAN_STATUSES.includes(status)) {
       logger.warn(`[PlanManager] setState rejected invalid status '${status}' for ${id} — must be one of: planning, ready, coding, review, blocked`);
@@ -1019,7 +1026,8 @@ export class PlanManager extends EventEmitter {
     }
 
     const prevStatus = item.status;
-    this.transition(item, status);
+    if (review) item.factoryReview = review;
+    this.transition(item, status, review);
     // Handle stateInfo:
     // - If new state is 'blocked', store the provided stateInfo (reason)
     // - If transitioning from blocked to a non-paused state, preserve provided stateInfo (reason unblocked)
@@ -1368,17 +1376,19 @@ export class PlanManager extends EventEmitter {
   }
 
   /** Set a plan's status, stamp it, and report the change on 'plan:state' (history feed). */
-  private transition(item: PlanItem, to: PlanStatus): void {
+  private transition(item: PlanItem, to: PlanStatus, review?: PlanItem['factoryReview']): void {
     const at = Date.now();
     const from = item.status;
     item.status = to;
     item.updatedAt = at;
     item.stateUpdatedAt = at;
-    if (from !== to) this.emitTransition(item, from, to, at);
+    // A pass leaves the plan in review until landing but still needs a history entry.
+    if (from !== to || review) this.emitTransition(item, from, to, at, review);
   }
 
-  private emitTransition(item: PlanItem, from: PlanStatus | null, to: PlanStatus, at: number): void {
+  private emitTransition(item: PlanItem, from: PlanStatus | null, to: PlanStatus, at: number, review?: PlanItem['factoryReview']): void {
     const transition: PlanTransition = {
+      ...(review && { reviewerId: review.reviewerId, reviewVerdict: review.verdict, reviewDetails: review.details }),
       planId: item.id,
       ...(item.humanId ? { humanId: item.humanId } : {}),
       dirPath: item.dirPath,

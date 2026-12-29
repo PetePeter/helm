@@ -71,7 +71,15 @@ export interface PlanHuddleReason {
 }
 
 /** A single plan item (node in the DAG). */
+export interface FactoryReview {
+  reviewerId: string;
+  workerId: string;
+  verdict?: 'pass' | 'fail';
+  details?: string;
+}
+
 export interface PlanItem {
+  factoryReview?: FactoryReview;
   /** Unique identifier (UUID v4) */
   id: string;
   /** Human-readable stable identifier for UI/MCP references (for example, P-0007). */
@@ -120,6 +128,9 @@ export interface PlanItem {
 
 /** One plan status change, as appended to plan-history.jsonl. `from` is null at creation. */
 export interface PlanTransition {
+  reviewVerdict?: 'pass' | 'fail';
+  reviewerId?: string;
+  reviewDetails?: string;
   planId: string;
   humanId?: string;
   dirPath: string;
